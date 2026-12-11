@@ -1,5 +1,6 @@
 """Paper trading desk. Real BTC prices, simulated money. No broker, no real orders."""
-import json, math, os, sqlite3, threading, time, urllib.parse, urllib.request
+import hashlib, hmac, json, math, os, sqlite3, threading, time, urllib.parse, urllib.request
+from http.cookies import SimpleCookie
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -19,6 +20,17 @@ PULLBACK = 0.003           # ...and sell when price drops this far from its high
 COOL_OFF = 3600            # seconds without new buys after an automatic exit
 DATA = "https://data.alpaca.markets/v1beta3/crypto/us"
 HERE = Path(__file__).parent
+STORE = Path(os.environ.get("DATA_DIR") or HERE)  # on Railway, point this at the mounted volume
+SESSION_DAYS = 30
+FILES = {"/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"),
+         "/icon-192.png": ("icon-192.png", "image/png"), "/icon-512.png": ("icon-512.png", "image/png")}
+LOGIN_PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#333f4b"><title>Agent Desk · Sign in</title>
+<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#333f4b;color:#f5f8fa;font:16px system-ui,sans-serif}
+form{background:#414f5d;border-radius:28px;padding:28px;width:min(340px,86vw);display:flex;flex-direction:column;gap:14px;box-shadow:0 12px 40px #0006}
+input,button{font:inherit;min-height:48px;border-radius:999px;border:0;padding:0 18px}input{background:#333f4b;color:#f5f8fa}
+button{background:#cdf27e;color:#1c2630;font-weight:700}p{margin:0;color:#ffb4a8}h1{margin:0;font-size:20px}</style></head><body>
+<form method="post" action="/login"><h1>Agent Desk (paper)</h1>%s<input type="password" name="password" placeholder="Password" aria-label="Password" autocomplete="current-password" autofocus required><button>Sign in</button></form></body></html>"""
 
 
 def get_json(url, body=None, headers=None):
@@ -242,16 +254,67 @@ class Desk:
 refresh_now = threading.Event()
 
 
-def serve(desk, port, watch=None):
+def serve(desk, port, watch=None, password=None, host="127.0.0.1"):
+    secret = hashlib.sha256(("desk|" + (os.environ.get("SESSION_SECRET") or password or "")).encode()).digest()
+    fails = {}  # client address -> times of recent wrong passwords
+
+    def sign(exp):
+        return f"{exp}.{hmac.new(secret, str(exp).encode(), hashlib.sha256).hexdigest()}"
+
     class H(BaseHTTPRequestHandler):
-        def send(self, code, body, kind="application/json"):
+        def send(self, code, body, kind="application/json", headers=()):
             self.send_response(code)
             self.send_header("Content-Type", kind)
             self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("X-Frame-Options", "DENY")
+            for k, v in headers: self.send_header(k, v)
             self.end_headers()
             self.wfile.write(body)
 
+        def authed(self):
+            if not password: return True
+            try:
+                exp, mac = SimpleCookie(self.headers.get("Cookie", ""))["desk"].value.split(".")
+                return int(exp) > time.time() and hmac.compare_digest(sign(int(exp)), f"{exp}.{mac}")
+            except (KeyError, ValueError):
+                return False
+
+        def login_page(self, code=200, note=""):
+            self.send(code, (LOGIN_PAGE % (f"<p role='alert'>{note}</p>" if note else "")).encode(), "text/html; charset=utf-8")
+
+        def login(self):
+            who = (self.headers.get("X-Forwarded-For") or self.client_address[0]).split(",")[-1].strip()
+            recent = [t for t in fails.get(who, []) if t > time.time() - 600]
+            if len(recent) >= 5:
+                return self.login_page(429, "Too many tries. Wait 10 minutes.")
+            try:
+                size = int(self.headers.get("Content-Length", 0))
+                if not 0 < size <= 500: raise ValueError
+                given = urllib.parse.parse_qs(self.rfile.read(size).decode())["password"][0]
+            except (ValueError, KeyError, UnicodeDecodeError):
+                return self.login_page(400, "Enter the password.")
+            if not password or not hmac.compare_digest(hashlib.sha256(given.encode()).digest(), hashlib.sha256(password.encode()).digest()):
+                fails[who] = recent + [time.time()]
+                time.sleep(1)
+                return self.login_page(401, "Wrong password.")
+            fails.pop(who, None)
+            secure = "; Secure" if self.headers.get("X-Forwarded-Proto") == "https" else ""
+            cookie = f"desk={sign(int(time.time()) + SESSION_DAYS * 86400)}; Path=/; HttpOnly; SameSite=Strict; Max-Age={SESSION_DAYS * 86400}{secure}"
+            self.send(303, b"", headers=[("Location", "/"), ("Set-Cookie", cookie)])
+
         def do_GET(self):
+            if self.path == "/healthz":
+                return self.send(200, b"ok", "text/plain")
+            if self.path in FILES:
+                name, kind = FILES[self.path]
+                return self.send(200, (HERE / "static" / name).read_bytes(), kind)
+            if self.path == "/login":
+                return self.send(303, b"", headers=[("Location", "/")]) if self.authed() else self.login_page()
+            if self.path == "/logout":
+                return self.send(303, b"", headers=[("Location", "/login"), ("Set-Cookie", "desk=; Path=/; Max-Age=0")])
+            if not self.authed():
+                return self.send(303, b"", headers=[("Location", "/login")]) if self.path == "/" else self.send(401, b"{}")
             if self.path == "/":
                 self.send(200, (HERE / "static" / "index.html").read_bytes(), "text/html; charset=utf-8")
             elif self.path == "/api/state":
@@ -268,6 +331,10 @@ def serve(desk, port, watch=None):
                 self.send(404, b"{}")
 
         def do_POST(self):
+            if self.path == "/login":
+                return self.login()
+            if not self.authed():
+                return self.send(401, b"{}")
             # custom header stops other websites from posting to the desk
             if self.headers.get("X-Desk") != "1":
                 return self.send(403, b"{}")
@@ -297,12 +364,12 @@ def serve(desk, port, watch=None):
         def log_message(self, *a):
             pass
 
-    return ThreadingHTTPServer(("127.0.0.1", port), H)
+    return ThreadingHTTPServer((host, port), H)
 
 
 def main():
     use_llm = all(os.environ.get(k) for k in ("LLM_BASE_URL", "LLM_API_KEY", "LLM_MODEL"))
-    desk = Desk(HERE / "desk.db", llm_agent if use_llm else momentum_agent,
+    desk = Desk(STORE / "desk.db", llm_agent if use_llm else momentum_agent,
                 os.environ["LLM_MODEL"] if use_llm else "Momentum (rules)")
 
     def loop():
@@ -314,7 +381,7 @@ def main():
                 print(desk.error, e)
             time.sleep(15)
 
-    watch = Watch(HERE / "watch.db")
+    watch = Watch(STORE / "watch.db")
 
     def watch_loop():
         while True:
@@ -328,8 +395,13 @@ def main():
     threading.Thread(target=loop, daemon=True).start()
     threading.Thread(target=watch_loop, daemon=True).start()
     port = int(os.environ.get("PORT", 8000))
-    print(f"Paper desk on port {port}. Agent: {desk.name}")
-    serve(desk, port, watch).serve_forever()
+    host, password = os.environ.get("HOST", "127.0.0.1"), os.environ.get("APP_PASSWORD") or None
+    if host != "127.0.0.1" and not password:
+        raise SystemExit("Refusing to listen on the network without APP_PASSWORD.")
+    if password and len(password) < 12:
+        raise SystemExit("APP_PASSWORD must be at least 12 characters.")
+    print(f"Paper desk on port {port}. Agent: {desk.name}. Login {'on' if password else 'off (local only)'}.")
+    serve(desk, port, watch, password, host).serve_forever()
 
 
 if __name__ == "__main__":

@@ -30,6 +30,20 @@ Watch only: it cannot place or copy an order.
   and starts with a small sample that grows as the app keeps running.
 - Not yet included: executive-branch filings, fund 13F reports, wallet copy testing.
 
+## Deploy on Railway
+
+1. In Railway: New Project, Deploy from GitHub repo, pick `paperdesk`. It builds from the Dockerfile.
+2. Add a Volume to the service and mount it at `/data`. Without it the paper account resets on every deploy.
+3. Service Variables: `APP_PASSWORD` (12+ characters; use a long one, it is the only lock),
+   plus `APCA_API_KEY_ID` and `APCA_API_SECRET_KEY` (paper keys only) if you want the copy test.
+   Optional: `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL`.
+4. Settings, Networking, Generate Domain. Open it, sign in, then use your browser's
+   "Add to Home Screen" / "Install app".
+5. Keep it to one instance: the app keeps its state in a local file.
+
+The app refuses to listen on the network without `APP_PASSWORD`. Sessions last 30 days; open `/logout` to sign out.
+Five wrong passwords from one address lock sign-in for 10 minutes. Changing the password signs everyone out.
+
 ## Exit rules
 
 Checked in code at each price check (about every 15 seconds; longer while an AI agent is thinking),

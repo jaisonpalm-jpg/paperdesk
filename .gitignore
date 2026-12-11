@@ -1,4 +1,5 @@
 desk.db
-__pycache__/
 watch.db
+__pycache__/
 .env
+*.png.tmp

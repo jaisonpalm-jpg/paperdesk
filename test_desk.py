@@ -101,5 +101,11 @@ class DeskTests(unittest.TestCase):
         self.assertIn("cooling off", self.last(d))
 
 
+class ConfigTests(unittest.TestCase):
+    def test_price_feed_address_is_a_web_address(self):
+        import desk
+        self.assertTrue(desk.DATA.startswith("https://data.alpaca.markets/"))
+
+
 if __name__ == "__main__":
     unittest.main()

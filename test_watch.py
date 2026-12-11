@@ -92,5 +92,51 @@ class WatchTests(unittest.TestCase):
         self.assertEqual(rows[-1]["n"], 1)
 
 
+class LoginTests(unittest.TestCase):
+    PW = "correct horse battery"
+
+    def setUp(self):
+        self.s = desk.serve(desk.Desk(":memory:"), 0, None, self.PW)
+        threading.Thread(target=self.s.serve_forever, daemon=True).start()
+        self.base = f"http://127.0.0.1:{self.s.server_address[1]}"
+
+    def tearDown(self):
+        self.s.shutdown(); self.s.server_close()
+
+    def call(self, path, data=None, cookie=None, headers=None):
+        class NoRedirect(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, *a, **k): return None
+        req = urllib.request.Request(self.base + path, data=data, headers={**({"Cookie": cookie} if cookie else {}), **(headers or {})})
+        try:
+            r = urllib.request.build_opener(NoRedirect).open(req)
+        except urllib.error.HTTPError as e:
+            r = e
+        return r.code, r.headers, r.read()
+
+    def test_everything_needs_login_except_health_and_icons(self):
+        self.assertEqual(self.call("/api/state")[0], 401)
+        self.assertEqual(self.call("/")[0], 303)
+        self.assertEqual(self.call("/api/halt", b"{}", headers={"X-Desk": "1"})[0], 401)
+        for ok in ("/healthz", "/manifest.webmanifest", "/icon-192.png", "/login"):
+            self.assertEqual(self.call(ok)[0], 200)
+
+    def test_wrong_password_then_right_password(self):
+        code, _, body = self.call("/login", b"password=nope")
+        self.assertEqual(code, 401)
+        code, h, _ = self.call("/login", ("password=" + self.PW.replace(" ", "+")).encode(), headers={"X-Forwarded-Proto": "https"})
+        self.assertEqual(code, 303)
+        cookie = h["Set-Cookie"]
+        for flag in ("HttpOnly", "SameSite=Strict", "Secure"): self.assertIn(flag, cookie)
+        self.assertEqual(self.call("/api/state", cookie=cookie.split(";")[0])[0], 200)
+        self.assertEqual(self.call("/api/state", cookie="desk=9999999999.abc")[0], 401)
+        self.assertEqual(self.call("/api/state", cookie="desk=1.abc")[0], 401)
+
+    def test_lockout_after_five_wrong_tries(self):
+        with mock.patch("time.sleep"):
+            codes = [self.call("/login", b"password=bad")[0] for _ in range(6)]
+        self.assertEqual(codes, [401] * 5 + [429])
+        self.assertEqual(self.call("/login", ("password=" + self.PW.replace(" ", "+")).encode())[0], 429)
+
+
 if __name__ == "__main__":
     unittest.main()
