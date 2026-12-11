@@ -64,6 +64,42 @@ class DeskTests(unittest.TestCase):
         d.tick(market(price=100_000, bar=1)); d.tick(market(price=110_000, bar=2))
         self.assertAlmostEqual(d.snapshot()["vs_hold"], -0.10)
 
+    def held(self):
+        d = Desk(":memory:", buyer(2000)); d.tick(market())  # bought at 100,010
+        return d
+
+    def price(self, d, p, **kw):
+        d.tick(market(price=p, bar=1, **kw))  # same candle, so the agent stays out of it
+        return d.snapshot()
+
+    def test_stop_loss_sells_even_when_halted(self):
+        d = self.held(); d.set_halt(True)
+        self.assertGreater(self.price(d, 99_200)["btc"], 0)
+        s = self.price(d, 98_900)
+        self.assertEqual(s["btc"], 0)
+        self.assertIn("Stop-loss", s["log"][0]["why"])
+
+    def test_take_profit_waits_for_the_turn(self):
+        d = self.held()
+        for p in (101_500, 102_500, 102_300):  # up, higher, small dip
+            self.assertGreater(self.price(d, p)["btc"], 0)
+        s = self.price(d, 102_100)  # 0.39% off the high
+        self.assertEqual(s["btc"], 0)
+        self.assertIn("Take profit", s["log"][0]["why"])
+        self.assertGreater(s["cash"], 100_000)
+
+    def test_no_take_profit_before_target(self):
+        d = self.held()
+        self.price(d, 101_000)
+        self.assertGreater(self.price(d, 100_500)["btc"], 0)
+
+    def test_no_exit_on_stale_price_and_no_instant_rebuy(self):
+        d = self.held()
+        self.assertGreater(self.price(d, 90_000, age=999)["btc"], 0)
+        self.price(d, 98_000)
+        d.tick(market(price=98_000, bar=2))
+        self.assertIn("cooling off", self.last(d))
+
 
 if __name__ == "__main__":
     unittest.main()

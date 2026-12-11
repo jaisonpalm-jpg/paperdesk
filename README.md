@@ -30,6 +30,17 @@ Watch only: it cannot place or copy an order.
   and starts with a small sample that grows as the app keeps running.
 - Not yet included: executive-branch filings, fund 13F reports, wallet copy testing.
 
+## Exit rules
+
+Checked in code at each price check (about every 15 seconds; longer while an AI agent is thinking),
+and still active when agents are halted. Gains are after the assumed fees.
+
+- Stop-loss: sell all at -1.5%.
+- Take profit: once up 0.8%, sell all when price drops 0.3% from its high.
+- No new buys for an hour after either one.
+
+Change the numbers at the top of desk.py. A fast drop or a stopped app can mean a worse exit than shown.
+
 ## Test
 
     python3 -m unittest

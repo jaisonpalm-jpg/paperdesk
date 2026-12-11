@@ -12,6 +12,11 @@ MAX_EXPOSURE = 0.50        # share of equity in BTC
 DAILY_LOSS_STOP = 1_000.0  # blocks new buys for the rest of the UTC day
 FEE = 0.0025               # assumed fee per fill
 MAX_QUOTE_AGE = 120        # seconds
+# Exit rules. Gains are measured after both fees.
+STOP_LOSS = 0.015          # sell everything when the position is down this much
+TAKE_PROFIT_ARM = 0.008    # once up this much, start watching for the turn
+PULLBACK = 0.003           # ...and sell when price drops this far from its high
+COOL_OFF = 3600            # seconds without new buys after an automatic exit
 DATA = "https://data.alpaca.markets/v1beta3/crypto/us"
 HERE = Path(__file__).parent
 
@@ -115,6 +120,7 @@ class Desk:
         if not math.isfinite(usd) or usd <= 0: return "bad order size"
         if action == "SELL": return None if btc > 0 else "nothing to sell"
         if self.get("day_start", equity) - equity >= DAILY_LOSS_STOP: return "daily loss stop"
+        if now < self.get("cool_until", 0): return "cooling off after an exit"
         if usd > MAX_ORDER: return "over max order size"
         if usd * (1 + FEE) > cash: return "not enough paper cash"
         if btc * m["bid"] + usd > equity * MAX_EXPOSURE: return "over max exposure"
@@ -133,6 +139,7 @@ class Desk:
                     price = self.market["ask"]
                     cash, btc = cash - usd * (1 + FEE), btc + usd / price
                     self.put("cost", self.get("cost", 0.0) + usd * (1 + FEE))
+                    self.put("peak", None)  # new average price, so watch for a new high
                 else:
                     price = self.market["bid"]
                     qty = min(btc, usd / price)
@@ -146,6 +153,35 @@ class Desk:
             verdict = "Blocked: unknown action"
         self.db.execute("INSERT INTO log VALUES (?,?,?,?,?,?)", (now, action, usd, price, p["why"], verdict))
 
+    def gain(self):
+        """Open position's profit or loss as a share of what it cost, if sold now."""
+        btc, cost = self.get("btc", 0.0), self.get("cost", 0.0)
+        return btc * self.market["bid"] * (1 - FEE) / cost - 1 if self.market and btc > 0 and cost > 0 else None
+
+    def check_exits(self, now):
+        """Plain code, every price check, no agent involved. Runs even while halted."""
+        m, gain = self.market, self.gain()
+        if gain is None:
+            return self.put("peak", None)
+        if now - m["time"] > MAX_QUOTE_AGE or not 0 < m["bid"] <= m["ask"] <= m["bid"] * 1.01:
+            return  # never act on a stale or broken price
+        peak = self.get("peak", None)
+        why = None
+        if gain <= -STOP_LOSS:
+            why = f"Stop-loss: position down {-gain:.2%} after fees."
+        elif peak or gain >= TAKE_PROFIT_ARM:
+            peak = max(peak or 0, m["bid"])
+            self.put("peak", peak)
+            # the gain > 0 check leaves a gap down below break-even to the stop-loss
+            if m["bid"] <= peak * (1 - PULLBACK) and gain > 0:
+                why = f"Take profit: price turned down from {peak:,.0f}, locking in {gain:.2%} after fees."
+        if not why: return
+        cash, btc, _ = self.account()
+        usd = btc * m["bid"]
+        for k, v in (("cash", cash + usd * (1 - FEE)), ("btc", 0.0), ("cost", 0.0), ("peak", None), ("cool_until", now + COOL_OFF)):
+            self.put(k, v)
+        self.db.execute("INSERT INTO log VALUES (?,?,?,?,?,?)", (now, "SELL", usd, m["bid"], why, "Filled on paper"))
+
     def tick(self, market, now=None):
         given, now = now, now or time.time()
         with self.lock:
@@ -156,6 +192,7 @@ class Desk:
                 self.put("day", day); self.put("day_start", equity)
             if self.get("base", None) is None and market["bid"] > 0:
                 self.put("base", [market["bid"], equity])  # for "vs holding BTC"
+            self.check_exits(now)
             bars = market["bars"]
             due = len(bars) >= 32 and not self.get("halted", False) and bars[-1][0] != self.get("last_bar", 0)
             if due:
@@ -186,6 +223,9 @@ class Desk:
             m = self.market
             base = self.get("base", None)
             return {"thinking": self.thinking,
+                    "exits": {"stop": STOP_LOSS, "arm": TAKE_PROFIT_ARM, "pullback": PULLBACK, "gain": self.gain(),
+                              "watching": bool(self.get("peak", None)),
+                              "cooling": max(0, self.get("cool_until", 0) - time.time())},
                     "vs_hold": equity / base[1] - m["bid"] / base[0] if m and base else None,
                     "candles": m.get("candles", []) if m else [],
                     "agent": self.name, "halted": self.get("halted", False), "error": self.error,

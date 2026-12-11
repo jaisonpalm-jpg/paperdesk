@@ -101,7 +101,7 @@ input{font:inherit;color:var(--ink);background:var(--soft);border:1px solid var(
 </div>
 <aside class="side">
 <section class="card balance pop"><div class="mute small">Paper balance</div><div style="font-size:34px;font-weight:700" id="equity">–</div><div class="small" id="sub"></div><button id="halt">Halt all agents</button></section>
-<section class="card col review" id="review"><h2>Decision review</h2><div class="mute" id="why">No decision yet.</div><div class="inset"><div class="kv"><span>Order</span><span id="rorder">–</span></div><div class="kv"><span>Fill price</span><span id="rprice">–</span></div><div class="kv"><span>Risk gate</span><strong id="rgate">–</strong></div></div></section>
+<section class="card col review" id="review"><h2>Decision review</h2><div class="mute" id="why">No decision yet.</div><div class="inset"><div class="kv"><span>Order</span><span id="rorder">–</span></div><div class="kv"><span>Fill price</span><span id="rprice">–</span></div><div class="kv"><span>Risk gate</span><strong id="rgate">–</strong></div></div><div class="inset"><strong>Exit rules</strong><div class="small mute" id="exits">–</div><div id="position">–</div></div></section>
 <section class="card col floorcard"><div class="row"><h2>Team floor</h2><strong class="small" style="color:var(--accent)" id="fstate">–</strong></div>
 <div id="floor"><svg viewBox="0 0 300 270" role="img" aria-label="Team floor: one agent connected to the Bitcoin market, two seats not connected yet">
 <g fill="none" stroke-width="2" style="stroke:var(--line)"><path d="M60 60L150 135M240 60L150 135M150 215L150 135M60 60Q150 5 240 60"/></g>
@@ -164,6 +164,10 @@ async function refresh(){
   set('why',d?d.why:'No decision yet.');
   set('rorder',d?(d.action==='HOLD'?'Hold':d.action+' '+money(d.usd)):'–');
   set('rprice',d&&d.price?money(d.price):'–');set('rgate',d?gate(d):'–',d?tone(d):'');
+  const x=s.exits,p=v=>(v*100).toFixed(1)+'%';
+  set('exits',`Stop-loss at −${p(x.stop)}. Past +${p(x.arm)}, sells when price drops ${p(x.pullback)} from its high. After fees. Stays on while halted.`);
+  set('position',x.gain==null?(x.cooling?`No position · buys resume in ${Math.ceil(x.cooling/60)} min`:'No open position')
+      :`Open position ${x.gain>=0?'+':'−'}${(Math.abs(x.gain)*100).toFixed(2)}%${x.watching?' · watching for the turn':''}`,x.gain==null?'':x.gain>=0?'up':'down');
   const ys=s.candles.slice(-48).map(x=>x[4]);
   if(ys.length>1){const lo=Math.min(...ys),hi=Math.max(...ys);
     $('spark').innerHTML='<path fill="none" stroke-width="2" vector-effect="non-scaling-stroke" style="stroke:var(--accent)" d="M'+ys.map((y,i)=>i/(ys.length-1)*240+' '+(44-(y-lo)/((hi-lo)||1)*40)).join('L')+'"/>'}
