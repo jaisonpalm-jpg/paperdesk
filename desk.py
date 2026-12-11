@@ -1,0 +1,296 @@
+"""Paper trading desk. Real BTC prices, simulated money. No broker, no real orders."""
+import json, math, os, sqlite3, threading, time, urllib.parse, urllib.request
+from datetime import datetime, timedelta, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from watch import Watch
+
+SYMBOL = "BTC/USD"
+START_CASH = 100_000.0
+MAX_ORDER = 5_000.0        # dollars per buy
+MAX_EXPOSURE = 0.50        # share of equity in BTC
+DAILY_LOSS_STOP = 1_000.0  # blocks new buys for the rest of the UTC day
+FEE = 0.0025               # assumed fee per fill
+MAX_QUOTE_AGE = 120        # seconds
+DATA = "https://data.alpaca.markets/v1beta3/crypto/us"
+HERE = Path(__file__).parent
+
+
+def get_json(url, body=None, headers=None):
+    req = urllib.request.Request(url, data=json.dumps(body).encode() if body else None,
+                                 headers={"User-Agent": "paperdesk", "Content-Type": "application/json", **(headers or {})})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return json.load(r)
+
+
+def parse_time(s):
+    # Alpaca sends nanoseconds; seconds are enough here.
+    return datetime.strptime(s[:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc).timestamp()
+
+
+# chart range -> (candle size, how far back, how many to show)
+RANGES = {"1H": ("1Min", timedelta(hours=3), 60), "7D": ("2Hour", timedelta(days=7), 84), "1M": ("12Hour", timedelta(days=30), 60)}
+
+
+def candle(x):
+    return [parse_time(x["t"]), float(x["o"]), float(x["h"]), float(x["l"]), float(x["c"])]
+
+
+_cache = {}
+
+
+def fetch_candles(name):
+    if name in _cache and time.time() - _cache[name][0] < 60:
+        return _cache[name][1]
+    size, back, count = RANGES[name]
+    start = (datetime.now(timezone.utc) - back).strftime("%Y-%m-%dT%H:%M:%SZ")
+    q = urllib.parse.urlencode({"symbols": SYMBOL, "timeframe": size, "start": start, "limit": 1000, "sort": "desc"})
+    out = sorted(candle(x) for x in get_json(f"{DATA}/bars?{q}")["bars"].get(SYMBOL, []))[-count:]
+    _cache[name] = (time.time(), out)
+    return out
+
+
+def fetch_market():
+    start = (datetime.now(timezone.utc) - timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    q = urllib.parse.urlencode({"symbols": SYMBOL})
+    quote = get_json(f"{DATA}/latest/quotes?{q}")["quotes"][SYMBOL]
+    b = urllib.parse.urlencode({"symbols": SYMBOL, "timeframe": "15Min", "start": start, "limit": 200, "sort": "desc"})
+    bars = get_json(f"{DATA}/bars?{b}")["bars"][SYMBOL]
+    now = time.time()
+    closed = [(parse_time(x["t"]), float(x["c"])) for x in bars if parse_time(x["t"]) + 900 <= now]
+    return {"bid": float(quote["bp"]), "ask": float(quote["ap"]), "time": parse_time(quote["t"]), "bars": sorted(closed),
+            "candles": sorted(candle(x) for x in bars)[-96:]}
+
+
+# --- agents: they only PROPOSE. {"action": BUY|SELL|HOLD, "usd": n, "why": str} ---
+def momentum_agent(closes, position_value):
+    fast, slow = sum(closes[-8:]) / 8, sum(closes[-32:]) / 32
+    if fast > slow:
+        return {"action": "BUY", "usd": 2000, "why": f"2h average {fast:,.0f} is above 8h average {slow:,.0f}."}
+    if fast < slow and position_value > 0:
+        return {"action": "SELL", "usd": position_value, "why": f"2h average {fast:,.0f} fell below 8h average {slow:,.0f}."}
+    return {"action": "HOLD", "usd": 0, "why": "Trend is down and there is nothing to sell."}
+
+
+def llm_agent(closes, position_value):
+    prompt = ('You manage a paper BTC position. Reply with JSON only: '
+              '{"action":"BUY"|"SELL"|"HOLD","usd":number,"why":"one sentence"}. '
+              f"Position value: {position_value:.0f} USD. Last 32 closes (15 min, oldest first): {closes[-32:]}")
+    out = get_json(os.environ["LLM_BASE_URL"].rstrip("/") + "/chat/completions",
+                   {"model": os.environ["LLM_MODEL"], "messages": [{"role": "user", "content": prompt}]},
+                   {"Authorization": "Bearer " + os.environ["LLM_API_KEY"]})
+    text = out["choices"][0]["message"]["content"]
+    d = json.loads(text[text.index("{"):text.rindex("}") + 1])
+    return {"action": str(d["action"]).upper(), "usd": float(d.get("usd") or 0), "why": str(d.get("why", ""))[:300]}
+
+
+class Desk:
+    def __init__(self, db_path, agent=momentum_agent, name="Momentum"):
+        self.agent, self.name = agent, name
+        self.lock = threading.RLock()
+        self.market, self.error, self.thinking = None, "", False
+        self.db = sqlite3.connect(db_path, check_same_thread=False)
+        self.db.execute("CREATE TABLE IF NOT EXISTS state (k TEXT PRIMARY KEY, v TEXT)")
+        self.db.execute("CREATE TABLE IF NOT EXISTS log (t REAL, action TEXT, usd REAL, price REAL, why TEXT, verdict TEXT)")
+
+    def get(self, k, default):
+        row = self.db.execute("SELECT v FROM state WHERE k=?", (k,)).fetchone()
+        return json.loads(row[0]) if row else default
+
+    def put(self, k, v):
+        self.db.execute("INSERT OR REPLACE INTO state VALUES (?,?)", (k, json.dumps(v)))
+
+    def account(self):
+        cash, btc = self.get("cash", START_CASH), self.get("btc", 0.0)
+        bid = self.market["bid"] if self.market else 0
+        return cash, btc, cash + btc * bid
+
+    def risk_check(self, action, usd, now):
+        """Plain code. The agent cannot argue with it. Returns a block reason or None."""
+        m = self.market
+        cash, btc, equity = self.account()
+        if self.get("halted", False): return "desk is halted"
+        if now - m["time"] > MAX_QUOTE_AGE: return "price is stale"
+        if not 0 < m["bid"] <= m["ask"] <= m["bid"] * 1.01: return "quote looks wrong"
+        if not math.isfinite(usd) or usd <= 0: return "bad order size"
+        if action == "SELL": return None if btc > 0 else "nothing to sell"
+        if self.get("day_start", equity) - equity >= DAILY_LOSS_STOP: return "daily loss stop"
+        if usd > MAX_ORDER: return "over max order size"
+        if usd * (1 + FEE) > cash: return "not enough paper cash"
+        if btc * m["bid"] + usd > equity * MAX_EXPOSURE: return "over max exposure"
+        return None
+
+    def execute(self, p, now):
+        action, usd = p["action"], p["usd"]
+        price, verdict = 0.0, "No order"
+        if action in ("BUY", "SELL"):
+            blocked = self.risk_check(action, usd, now)
+            if blocked:
+                verdict = "Blocked: " + blocked
+            else:
+                cash, btc, _ = self.account()
+                if action == "BUY":
+                    price = self.market["ask"]
+                    cash, btc = cash - usd * (1 + FEE), btc + usd / price
+                    self.put("cost", self.get("cost", 0.0) + usd * (1 + FEE))
+                else:
+                    price = self.market["bid"]
+                    qty = min(btc, usd / price)
+                    if btc - qty < 1e-8: qty = btc
+                    usd = qty * price
+                    self.put("cost", self.get("cost", 0.0) * (1 - qty / btc))
+                    cash, btc = cash + usd * (1 - FEE), btc - qty
+                self.put("cash", cash); self.put("btc", btc)
+                verdict = "Filled on paper"
+        elif action != "HOLD":
+            verdict = "Blocked: unknown action"
+        self.db.execute("INSERT INTO log VALUES (?,?,?,?,?,?)", (now, action, usd, price, p["why"], verdict))
+
+    def tick(self, market, now=None):
+        given, now = now, now or time.time()
+        with self.lock:
+            self.market = market
+            equity = self.account()[2]
+            day = datetime.fromtimestamp(now, timezone.utc).strftime("%Y-%m-%d")
+            if self.get("day", "") != day:
+                self.put("day", day); self.put("day_start", equity)
+            if self.get("base", None) is None and market["bid"] > 0:
+                self.put("base", [market["bid"], equity])  # for "vs holding BTC"
+            bars = market["bars"]
+            due = len(bars) >= 32 and not self.get("halted", False) and bars[-1][0] != self.get("last_bar", 0)
+            if due:
+                self.put("last_bar", bars[-1][0])  # one decision per candle
+                closes = [c for _, c in bars]
+                held = self.get("btc", 0.0) * market["bid"]
+            self.db.commit()
+        if not due: return
+        self.thinking = True
+        try:
+            proposal = self.agent(closes, held)  # outside the lock so Halt always works
+        except Exception as e:
+            proposal = {"action": "HOLD", "usd": 0, "why": f"Agent failed: {type(e).__name__}"}
+        finally:
+            self.thinking = False
+        with self.lock:
+            self.execute(proposal, given or time.time())
+            self.db.commit()
+
+    def set_halt(self, value):
+        with self.lock:
+            self.put("halted", bool(value)); self.db.commit()
+
+    def snapshot(self):
+        with self.lock:
+            cash, btc, equity = self.account()
+            rows = self.db.execute("SELECT * FROM log ORDER BY t DESC LIMIT 40").fetchall()
+            m = self.market
+            base = self.get("base", None)
+            return {"thinking": self.thinking,
+                    "vs_hold": equity / base[1] - m["bid"] / base[0] if m and base else None,
+                    "candles": m.get("candles", []) if m else [],
+                    "agent": self.name, "halted": self.get("halted", False), "error": self.error,
+                    "ready": m is not None, "equity": equity if m else None, "cash": cash, "btc": btc,
+                    "today": equity - self.get("day_start", equity) if m else None,
+                    "open_pnl": btc * m["bid"] - self.get("cost", 0.0) if m else None,
+                    "exposure": btc * m["bid"] / equity if m else 0, "max_exposure": MAX_EXPOSURE,
+                    "loss_stop": DAILY_LOSS_STOP, "bid": m["bid"] if m else None,
+                    "age": time.time() - m["time"] if m else None,
+                    "bars": m["bars"][-96:] if m else [],
+                    "log": [dict(zip(("t", "action", "usd", "price", "why", "verdict"), r)) for r in rows]}
+
+
+refresh_now = threading.Event()
+
+
+def serve(desk, port, watch=None):
+    class H(BaseHTTPRequestHandler):
+        def send(self, code, body, kind="application/json"):
+            self.send_response(code)
+            self.send_header("Content-Type", kind)
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self):
+            if self.path == "/":
+                self.send(200, (HERE / "static" / "index.html").read_bytes(), "text/html; charset=utf-8")
+            elif self.path == "/api/state":
+                self.send(200, json.dumps(desk.snapshot()).encode())
+            elif self.path == "/api/watch" and watch:
+                self.send(200, json.dumps(watch.snapshot()).encode())
+            elif self.path.startswith("/api/candles?r=") and self.path[15:] in RANGES:
+                try:
+                    self.send(200, json.dumps(fetch_candles(self.path[15:])).encode())
+                except Exception as e:
+                    print("Chart data problem:", e)
+                    self.send(502, b"[]")
+            else:
+                self.send(404, b"{}")
+
+        def do_POST(self):
+            # custom header stops other websites from posting to the desk
+            if self.headers.get("X-Desk") != "1":
+                return self.send(403, b"{}")
+            if self.path in ("/api/watch", "/api/analyze") and watch:
+                return self.watch_post()
+            if self.path not in ("/api/halt", "/api/resume"):
+                return self.send(403, b"{}")
+            desk.set_halt(self.path == "/api/halt")
+            self.send(200, b"{}")
+
+        def watch_post(self):
+            try:
+                size = int(self.headers.get("Content-Length", 0))
+                if not 0 < size <= 2000: raise ValueError
+                body = json.loads(self.rfile.read(size))
+                if self.path == "/api/analyze":
+                    take, error = watch.analyze(str(body["link"]))
+                    out = {"take": take, "error": error}
+                else:
+                    error = watch.change(body["kind"], body["value"], body.get("label", ""), bool(body.get("remove")))
+                    out = {"error": error}
+                    if not error: refresh_now.set()
+            except (ValueError, KeyError, TypeError):
+                return self.send(400, b"{}")
+            self.send(200, json.dumps(out).encode())
+
+        def log_message(self, *a):
+            pass
+
+    return ThreadingHTTPServer(("127.0.0.1", port), H)
+
+
+def main():
+    use_llm = all(os.environ.get(k) for k in ("LLM_BASE_URL", "LLM_API_KEY", "LLM_MODEL"))
+    desk = Desk(HERE / "desk.db", llm_agent if use_llm else momentum_agent,
+                os.environ["LLM_MODEL"] if use_llm else "Momentum (rules)")
+
+    def loop():
+        while True:
+            try:
+                desk.tick(fetch_market()); desk.error = ""
+            except Exception as e:
+                desk.error = f"Market data problem: {type(e).__name__}"
+                print(desk.error, e)
+            time.sleep(15)
+
+    watch = Watch(HERE / "watch.db")
+
+    def watch_loop():
+        while True:
+            refresh_now.clear()
+            try:
+                watch.refresh()
+            except Exception as e:
+                print("Watchlist problem:", e)
+            refresh_now.wait(60)
+
+    threading.Thread(target=loop, daemon=True).start()
+    threading.Thread(target=watch_loop, daemon=True).start()
+    port = int(os.environ.get("PORT", 8000))
+    print(f"Paper desk on port {port}. Agent: {desk.name}")
+    serve(desk, port, watch).serve_forever()
+
+
+if __name__ == "__main__":
+    main()

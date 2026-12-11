@@ -1,0 +1,96 @@
+import json, os, threading, unittest, urllib.error, urllib.request
+from unittest import mock
+import desk
+from watch import Watch, score
+
+ADDR = "0x" + "a1" * 20
+RSS = b"""<rss><channel><item><title>Rate decision</title><link>https://example.gov/a</link>
+<pubDate>Wed, 09 Dec 2026 19:00:00 GMT</pubDate><description>Text</description></item>
+<item><title>Bad link</title><link>javascript:alert(1)</link></item></channel></rss>"""
+
+
+def fake(url, body=None, headers=None):
+    if body: return json.dumps([{"time": 1000, "coin": "BTC", "side": "B", "px": "100", "sz": "2", "closedPnl": "0"}]).encode()
+    if "bargo" in url: return json.dumps({"trades": [{"member": "A", "type": "purchase", "ticker": "X", "disclosure_date": "2026-12-01"}]}).encode()
+    return RSS
+
+
+class WatchTests(unittest.TestCase):
+    def make(self, fetcher=fake, analyst=lambda item: "calm read"):
+        w = Watch(":memory:", fetcher, analyst)
+        w.change("wallet", ADDR, "Ace")
+        w.refresh()
+        return w
+
+    def test_loads_all_sources_and_drops_unsafe_links(self):
+        s = self.make().snapshot()
+        self.assertEqual(s["members"][0]["rows"][0]["ticker"], "X")
+        self.assertEqual(s["wallets"][0]["rows"][0]["usd"], 200)
+        self.assertEqual({n["link"] for n in s["news"]}, {"https://example.gov/a"})
+
+    def test_respects_refresh_interval(self):
+        calls = []
+        w = self.make(lambda *a: calls.append(a) or fake(*a))
+        n = len(calls)
+        w.refresh()
+        self.assertEqual(len(calls), n)
+
+    def test_failure_is_reported_not_raised(self):
+        def boom(*a): raise OSError("down")
+        s = self.make(boom).snapshot()
+        self.assertIn("Could not update", s["latest"]["error"])
+        self.assertTrue(s["news_errors"])
+
+    def test_bad_input_and_limits(self):
+        w = Watch(":memory:", fake)
+        self.assertTrue(w.change("wallet", "0x123"))
+        self.assertTrue(w.change("member", "a"))
+        for i in range(4): self.assertIsNone(w.change("member", f"name{i}"))
+        self.assertTrue(w.change("member", "onemore"))
+        w.change("member", "pelosi", remove=True)
+        self.assertNotIn("Pelosi", w.members())
+
+    def test_analysis_is_cached_and_capped(self):
+        calls = []
+        w = self.make(analyst=lambda item: calls.append(1) or "read")
+        for _ in range(2): self.assertEqual(w.analyze("https://example.gov/a"), ("read", None))
+        self.assertEqual(len(calls), 1)
+        self.assertIsNotNone(w.analyze("https://elsewhere")[1])
+
+    def test_http_needs_header(self):
+        w = self.make()
+        s = desk.serve(desk.Desk(":memory:"), 0, w)
+        threading.Thread(target=s.serve_forever, daemon=True).start()
+        url = f"http://127.0.0.1:{s.server_address[1]}/api/watch"
+        body = json.dumps({"kind": "member", "value": "Smith"}).encode()
+        with self.assertRaises(urllib.error.HTTPError):
+            urllib.request.urlopen(urllib.request.Request(url, data=body))
+        urllib.request.urlopen(urllib.request.Request(url, data=body, headers={"X-Desk": "1"}))
+        self.assertIn("Smith", w.members())
+        s.shutdown(); s.server_close()
+
+    def test_copy_starts_after_filing_and_compares_with_spy(self):
+        bars = {"SPY": [("2026-12-01", 100, 100), ("2026-12-02", 100, 101), ("2026-12-03", 101, 110)],
+                "X": [("2026-12-01", 10, 10), ("2026-12-02", 20, 20), ("2026-12-03", 21, 24)]}
+        buy = {"ticker": "X", "disclosure_date": "2026-12-01"}
+        r = score([buy, {"ticker": "NONE", "disclosure_date": "2026-12-01"}, {**buy, "disclosure_date": "2026-12-02"}], bars)
+        self.assertEqual((r["n"], r["skipped"], r["beat"]), (1, 2, 1))
+        self.assertAlmostEqual(r["copy"], 24 / 20 - 1 - 0.002)   # entry 20, never the pre-filing 10
+        self.assertAlmostEqual(r["spy"], 110 / 100 - 1 - 0.002)
+
+    def test_copy_test_pages_prices_and_skips_without_keys(self):
+        def priced(url, body=None, headers=None):
+            if "stocks/bars" in url:
+                day = ("2026-12-02", "2026-12-03")["page_token" in url]
+                bar = [{"t": day + "T05:00:00Z", "o": 10, "c": 11}]
+                return json.dumps({"bars": {"X": bar, "SPY": bar}, "next_page_token": None if "page_token" in url else "n"}).encode()
+            return fake(url, body, headers)
+        with mock.patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(self.make(priced).snapshot()["copy"]["rows"], [])
+        with mock.patch.dict(os.environ, {"APCA_API_KEY_ID": "k", "APCA_API_SECRET_KEY": "s"}):
+            rows = self.make(priced).snapshot()["copy"]["rows"]
+        self.assertEqual(rows[-1]["n"], 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

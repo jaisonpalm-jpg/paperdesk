@@ -1,0 +1,49 @@
+# Agent Desk (paper)
+
+Live BTC prices from Alpaca's crypto data, simulated money, one agent, a code-only risk gate.
+No account or key needed. No real orders can be placed: there is no broker code.
+
+## Run (Codespaces or any Python 3.9+)
+
+    python3 desk.py
+
+In Codespaces, open the Ports tab and tap port 8000. Keep the port Private.
+
+## The screen
+
+Three palettes (Slate, Dusk, Mist), remembered in each browser. Works on desktop and phone.
+Skeptic and Manager are placeholders until the agent team is built.
+"Vs holding BTC" compares the desk with just holding Bitcoin since tracking began.
+
+## Watchlist
+
+Watch only: it cannot place or copy an order.
+
+- Congress filings via the free Bargo API (personal use; keep the "Data via Bargo" link; do not republish the data).
+  Refreshes daily. A free key set as BARGO_API_KEY allows refreshes every 3 hours.
+- Trader wallets: public Hyperliquid fills for any address you add.
+- Official news: Federal Reserve and SEC feeds. Analyze uses your AI model (LLM_ variables), 20 a day at most.
+  If the SEC feed is refused, set WATCH_USER_AGENT to your name and email, which the SEC asks automated readers to send.
+- Copy test: needs free Alpaca paper keys for stock prices. Add APCA_API_KEY_ID and APCA_API_SECRET_KEY as
+  Codespaces secrets (never paste them into a chat or a file), then restart. Only price data is requested.
+  It judges purchases only, ignores sales and position size, may treat an options filing as a stock buy,
+  and starts with a small sample that grows as the app keeps running.
+- Not yet included: executive-branch filings, fund 13F reports, wallet copy testing.
+
+## Test
+
+    python3 -m unittest
+
+## Use an AI model as the agent (optional)
+
+Set these (Codespaces secrets work well) for any OpenAI-compatible chat API, then restart:
+
+    LLM_BASE_URL   LLM_API_KEY   LLM_MODEL
+
+It is asked once per 15-minute candle, so model costs apply. Without them a simple rules agent runs.
+
+## Limits
+
+- Fills are simulated at the current bid/ask with an assumed 0.25% fee. Real fills would differ.
+- The desk only runs while the program runs; a sleeping Codespace stops it.
+- Long only. To reset, stop the app and delete desk.db.
