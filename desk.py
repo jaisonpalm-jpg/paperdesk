@@ -216,7 +216,7 @@ class Desk:
     def log(self, now, action, usd, price, why, verdict, sym, notes=None):
         self.db.execute("INSERT INTO log (t, action, usd, price, why, verdict, symbol, notes) VALUES (?,?,?,?,?,?,?,?)",
                         (now, action, usd, price, why, verdict, sym, json.dumps(notes) if notes else None))
-        if verdict == "Filled on paper" and self.alert:
+        if verdict == "Filled on paper" and self.alert and not str(why).startswith("Manual order"):
             name = sym.replace("/USD", "")
             exit_rule = "Stop-loss" if str(why).startswith("Stop-loss") else "Take profit" if str(why).startswith("Take profit") else ""
             if exit_rule:
@@ -260,6 +260,36 @@ class Desk:
         """Open position's profit or loss as a share of what it cost, if sold now."""
         m, btc, cost = self.markets.get(sym), self.qty(sym), self.get(pos("cost", sym), 0.0)
         return btc * m["bid"] * (1 - fee_of(sym)) / cost - 1 if m and btc > 0 and cost > 0 else None
+
+    def risk(self, sym=SYMBOL):
+        """How close each limit is, for the Risk meter. 'used' and 'limit' are in the same units, so used / limit is how full it is."""
+        cash, qty, equity = self.account(sym)
+        eq = equity if equity > 0 else 1.0
+        out = {"total": {"used": self.exposure() / eq, "limit": self.limit("max_total")},
+               "symbol": {"used": qty * self.bid(sym) / eq, "limit": self.limit("max_symbol")},
+               "loss": {"used": max(0.0, self.get("day_start", equity) - equity), "limit": self.limit("daily_loss")}}
+        gain = self.gain(sym)
+        if gain is not None: out["stop"] = {"used": max(0.0, -gain), "limit": self.limit("stop_loss"), "gain": gain}
+        return out
+
+    def manual(self, sym, side, usd, now=None):
+        """An order from the person at the keyboard. It goes through exactly the same risk gate as the bots' orders. Returns {error, verdict, price}."""
+        now = now or time.time()
+        side = str(side).upper()
+        try:
+            usd = float(usd)
+        except (TypeError, ValueError):
+            return {"error": "That amount is not a number."}
+        with self.lock:
+            if sym not in self.symbols: return {"error": "That market is not on this desk."}
+            if sym not in self.markets: return {"error": "No price for that market yet."}
+            if side not in ("BUY", "SELL"): return {"error": "Choose buy or sell."}
+            held = self.qty(sym) * self.markets[sym]["bid"]
+            if side == "SELL" and held > 0: usd = min(usd, held)  # never ask to sell more than is held; with nothing held the gate says so
+            self.execute({"action": side, "usd": usd, "why": "Manual order by you"}, now, sym)
+            row = self.db.execute("SELECT verdict, price, usd FROM log ORDER BY rowid DESC LIMIT 1").fetchone()
+            self.db.commit()
+        return {"error": "", "verdict": row[0], "price": row[1], "usd": row[2]}
 
     def levels(self, sym=SYMBOL):
         """Prices where the exit rules would act on the open position, worked out the same way check_exits does. None when flat."""
@@ -418,7 +448,7 @@ class Desk:
                               "cooling": max(0, self.get(pos("cool_until", sym), 0) - now)},
                     "hold_symbol": self.symbols[0], "vs_hold": equity / base[1] - btc_m["bid"] / base[0] if btc_m and base else None,
                     "candles": m.get("candles", []) if m else [],
-                    "levels": self.levels(sym),
+                    "levels": self.levels(sym), "risk": self.risk(sym),
                     "fills": [{"t": r[0], "side": r[1], "price": r[3]} for r in rows if r[5] == "Filled on paper" and r[3] and r[6] == sym][:20],
                     "agent": self.name, "halted": self.get("halted", False), "error": self.error,
                     "ready": m is not None, "equity": equity if ready else None, "cash": cash, "btc": btc,
@@ -582,6 +612,8 @@ def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, a
                 return self.picks_post()
             if self.path == "/api/alerts" and alerts:
                 return self.alerts_post()
+            if self.path == "/api/order":
+                return self.order_post()
             if self.path not in ("/api/halt", "/api/resume"):
                 return self.send(403, b"{}")
             for d in desks.values(): d.set_halt(self.path == "/api/halt")
@@ -596,6 +628,17 @@ def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, a
             except (ValueError, KeyError, TypeError):
                 return self.send(400, b"{}")
             self.send(200, json.dumps({"error": error}).encode())
+
+        def order_post(self):
+            try:
+                size = int(self.headers.get("Content-Length", 0))
+                if not 0 < size <= 300: raise ValueError
+                body = json.loads(self.rfile.read(size))
+                desk = desks[str(body["d"])]
+                result = desk.manual(str(body["s"]).upper(), body["side"], body["usd"])
+            except (ValueError, KeyError, TypeError):
+                return self.send(400, b"{}")
+            self.send(200, json.dumps(result).encode())
 
         def alerts_post(self):
             try:

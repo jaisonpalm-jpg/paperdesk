@@ -35,6 +35,10 @@ button{font:inherit;cursor:pointer;color:var(--ink)}
 .btn[aria-pressed=true]{background:var(--accent);color:var(--onaccent);border-color:var(--accent)}
 .bar{height:10px;border-radius:99px;background:var(--soft);overflow:hidden}.bar>i{display:block;height:100%;background:var(--accent);border-radius:99px}
 .note{overflow-wrap:anywhere}
+.orderrow{display:grid;grid-template-columns:minmax(0,1.3fr) repeat(3,minmax(0,1fr));gap:8px;align-items:end}.orderrow label{display:flex;flex-direction:column;gap:4px;font-size:12px}.orderrow input{min-width:0;width:100%}
+.btn.buy{border-color:var(--up);color:var(--up)}.btn.sell{border-color:var(--down);color:var(--down)}.btn[data-armed]{background:var(--ink);color:var(--bg,#000);border-color:var(--ink)}.btn:disabled{opacity:.45}
+.mrow{display:flex;justify-content:space-between;gap:8px;font-size:13px;margin-bottom:4px}.meter{height:10px;border-radius:99px;background:var(--soft);overflow:hidden}.meter>i{display:block;height:100%;border-radius:99px;background:var(--up);transition:width .4s}.meter>i.warn{background:#e8b04a}.meter>i.hot{background:var(--down)}
+.inds{margin:0 0 8px;width:fit-content;max-width:100%;flex-wrap:wrap}.inds[hidden]{display:none}
 .alertrow{border-top:1px solid var(--line);padding:6px 0;font-size:13px}.alertrow:first-child{border-top:0}.alertrow .t{display:flex;justify-content:space-between;gap:8px}.alertrow.exit .n,.alertrow.risk .n,.alertrow.budget .n{color:var(--accent)}#settings label.chk{flex-direction:row;align-items:center;justify-content:flex-start;gap:10px;min-height:36px;font-size:14px}#settings label.chk input{width:20px;min-width:20px;height:20px;min-height:0;padding:0;flex:none;margin:0}
 .perfcard h3.subh{font-size:13px;margin:10px 0 2px;color:var(--mute);font-weight:600}.ptiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.ptile{background:var(--soft);border-radius:14px;padding:10px 12px}.ptile .k{font-size:11px;color:var(--mute)}.ptile .v{font-size:18px;font-weight:600;margin-top:2px}
 .prow{display:flex;justify-content:space-between;gap:8px;padding:4px 0;border-top:1px solid var(--line);font-size:13px}.prow:first-child{border-top:0}
@@ -81,7 +85,7 @@ input{font:inherit;color:var(--ink);background:var(--soft);border:1px solid var(
 .run .ping{transform-box:fill-box;transform-origin:center;animation:ping 2s ease-out infinite}
 .run .eye{transform-box:fill-box;transform-origin:center;animation:blink 4s infinite}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;scroll-behavior:auto!important}}
-@media (max-width:900px){.alertscard{order:3}.perfcard{order:7}.ptiles{grid-template-columns:repeat(2,minmax(0,1fr))}.pickscard{order:3}.crewcard{order:4}.team{grid-template-columns:1fr;display:contents}#team .agent{order:5}.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.layout{grid-template-columns:1fr}.main,.side{display:contents}.balance{order:1}.chartcard{order:2}.floorcard{order:3}.team{order:5}.review{order:6}.journal{order:7}.stats{order:8}}
+@media (max-width:900px){.ordercard,.riskcard{order:2}.orderrow{grid-template-columns:1fr 1fr 1fr}.orderrow label{grid-column:1/-1}.alertscard{order:3}.perfcard{order:7}.ptiles{grid-template-columns:repeat(2,minmax(0,1fr))}.pickscard{order:3}.crewcard{order:4}.team{grid-template-columns:1fr;display:contents}#team .agent{order:5}.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.layout{grid-template-columns:1fr}.main,.side{display:contents}.balance{order:1}.chartcard{order:2}.floorcard{order:3}.team{order:5}.review{order:6}.journal{order:7}.stats{order:8}}
 @media (max-width:900px){#watch,#settings{grid-template-columns:1fr}}
 @media (max-width:600px){.wrap{padding:16px 16px 100px}.stats,header nav{display:none}
 .tabbar{display:flex;position:fixed;left:12px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom));background:var(--card);border:1px solid var(--line);border-radius:999px;box-shadow:var(--shadow);z-index:2}
@@ -131,6 +135,7 @@ input{font:inherit;color:var(--ink);background:var(--soft);border:1px solid var(
 <div class="card"><div class="small mute">Exposure / limit</div><div class="big" id="exp">–</div></div>
 </div>
 <section class="card chartcard"><div class="row" style="margin-bottom:12px"><h2><span id="ctitle">Bitcoin</span> <span class="mute small" id="price2"></span></h2><div class="group" role="group" aria-label="Time range" id="ranges"><button>1H</button><button>1D</button><button>7D</button><button>1M</button></div></div>
+<div class="group inds" id="inds" role="group" aria-label="Chart indicators" hidden><button data-i="sma20" aria-pressed="false">SMA 20</button><button data-i="sma50" aria-pressed="false">SMA 50</button><button data-i="bands" aria-pressed="false">Bands</button><button data-i="rsi" aria-pressed="false">RSI</button></div>
 <div id="lwc" role="img" aria-label="Candlestick chart with trade markers and exit levels" hidden></div>
 <svg id="chart" viewBox="0 0 600 260" preserveAspectRatio="none" role="img" aria-label="Bitcoin candlestick chart"></svg><div class="small mute" id="chartnote"></div><div class="small mute lwcredit" id="lwlegend" hidden>Dashed lines: where the exit rules would sell. Arrows: paper fills. Chart by <a href="https://www.tradingview.com/lightweight-charts/" target="_blank" rel="noopener">TradingView Lightweight Charts™</a> (<a href="LICENSE-lightweight-charts.txt" target="_blank">Apache 2.0</a>).</div></section>
 <section class="team" id="team" aria-label="Agent team">
@@ -142,6 +147,12 @@ input{font:inherit;color:var(--ink);background:var(--soft);border:1px solid var(
 <form id="capform"><input name="cap" type="number" min="0" max="1000" step="1" inputmode="decimal" aria-label="Monthly cap in dollars" placeholder="Monthly cap, $"><button class="btn">Set cap</button></form>
 <div class="small mute" id="spendnote">An estimate from token counts. Your provider's bill is the real number. At the cap the bots pause; the risk gate and exit rules keep running.</div></article>
 </section>
+<section class="card col ordercard" id="ordercard" aria-label="Your order"><div class="row"><h2>Your order</h2><span class="small mute" id="ordernote">–</span></div>
+<div class="orderrow"><label>Amount, dollars<input id="orderusd" type="number" min="1" step="1" value="500" inputmode="decimal"></label>
+<button class="btn buy" id="orderbuy">Buy</button><button class="btn sell" id="ordersell">Sell</button><button class="btn sell" id="ordersellall">Sell all</button></div>
+<div class="small" id="ordermsg" role="status"></div><div class="small mute">Paper money, filled at the live price with the same fees. Your orders go through the same risk gate as the bots, so a limit that blocks them blocks you too. Tap a button twice to confirm.</div></section>
+<section class="card col riskcard" id="riskcard" aria-label="Risk meter"><div class="row"><h2>Risk meter</h2><span class="small mute" id="risknote"></span></div><div id="meters" class="col"></div>
+<div class="small mute">Each bar fills as you get closer to a limit. At full, new buys are blocked; the stop-loss sells on its own.</div></section>
 <section class="card scroll journal" id="journal"><h2>Trade journal</h2><table><thead><tr><th>Time</th><th>Market</th><th>Side</th><th>Qty</th><th>Price</th><th>Result</th><th>Why</th></tr></thead><tbody id="rows"></tbody></table></section>
 <section class="card col perfcard" id="perfcard" aria-label="Performance"><div class="row"><h2>Performance</h2><span class="small mute" id="perfnote"></span></div>
 <div class="ptiles" id="ptiles"></div>
@@ -216,15 +227,44 @@ function lwStart(){
     lwTheme();return true;
   }catch(e){lw=null;return false}
 }
+
+// --- indicators: plain maths on the candles on screen ---
+const sma=(v,n)=>v.map((_,i)=>i+1<n?null:v.slice(i+1-n,i+1).reduce((a,b)=>a+b,0)/n);
+function bands(v,n=20,k=2){const m=sma(v,n);return [m.map((x,i)=>{if(x==null)return null;const w=v.slice(i+1-n,i+1);return x+k*Math.sqrt(w.reduce((a,b)=>a+(b-x)*(b-x),0)/n)}),
+  m.map((x,i)=>{if(x==null)return null;const w=v.slice(i+1-n,i+1);return x-k*Math.sqrt(w.reduce((a,b)=>a+(b-x)*(b-x),0)/n)})]}
+function rsi(v,n=14){const o=Array(v.length).fill(null);if(v.length<=n)return o;let g=0,l=0;
+  for(let i=1;i<=n;i++){const d=v[i]-v[i-1];if(d>0)g+=d;else l-=d}g/=n;l/=n;o[n]=l===0?100:100-100/(1+g/l);
+  for(let i=n+1;i<v.length;i++){const d=v[i]-v[i-1];g=(g*(n-1)+Math.max(d,0))/n;l=(l*(n-1)+Math.max(-d,0))/n;o[i]=l===0?100:100-100/(1+g/l)}return o}
+let indOn={},indSeries={};
+try{indOn=JSON.parse(localStorage.getItem('ind')||'{}')}catch(e){}
+function paintInds(){document.querySelectorAll('#inds button').forEach(b=>b.setAttribute('aria-pressed',indOn[b.dataset.i]?'true':'false'))}
+$('inds').onclick=e=>{const b=e.target.closest('button');if(!b)return;indOn[b.dataset.i]=!indOn[b.dataset.i];try{localStorage.setItem('ind',JSON.stringify(indOn))}catch(x){}paintInds();drawChart()};
+function drawInds(c){
+  const L=LightweightCharts,closes=c.map(x=>x[4]),t=c.map(x=>zoned(x[0]));
+  const line=(vals)=>vals.map((v,i)=>v==null?null:{time:t[i],value:v}).filter(Boolean);
+  const want={sma20:()=>[[sma(closes,20),css('--accent'),0]],sma50:()=>[[sma(closes,50),'#5b9cf5',0]],
+    bands:()=>{const [u,l]=bands(closes);return [[u,css('--mute'),1],[l,css('--mute'),1]]},rsi:()=>[[rsi(closes,14),'#c792ea',0]]};
+  for(const k of Object.keys(want)){
+    const on=!!indOn[k],have=indSeries[k];
+    if(!on){if(have){have.forEach(s=>lw.removeSeries(s));delete indSeries[k]}continue}
+    const specs=want[k]();
+    if(!have)indSeries[k]=specs.map(()=>lw.addSeries(L.LineSeries,{lineWidth:1,priceLineVisible:false,lastValueVisible:k==='rsi',crosshairMarkerVisible:false,title:k==='rsi'?'RSI 14':''},k==='rsi'?1:0));
+    specs.forEach(([vals,color,style],i)=>{const s=indSeries[k][i];s.applyOptions({color,lineStyle:style});s.setData(line(vals))});
+    if(k==='rsi'&&!have){const s=indSeries.rsi[0];s.createPriceLine({price:70,color:css('--down'),lineWidth:1,lineStyle:2,axisLabelVisible:false,title:''});s.createPriceLine({price:30,color:css('--up'),lineWidth:1,lineStyle:2,axisLabelVisible:false,title:''});
+      try{lw.panes()[1].setHeight(90)}catch(e){}}
+  }
+  $('lwc').style.height=indOn.rsi?'400px':'300px';
+}
 function drawChart(){
   $('lwc').hidden=false; // shown first: the chart measures its box when it is created
-  if(!lwStart()){$('lwc').hidden=true;$('lwlegend').hidden=true;$('chart').style.display='';return drawSvgChart()}
-  $('chart').style.display='none';$('lwlegend').hidden=false;
+  if(!lwStart()){$('lwc').hidden=true;$('lwlegend').hidden=true;$('inds').hidden=true;$('chart').style.display='';return drawSvgChart()}
+  $('chart').style.display='none';$('lwlegend').hidden=false;$('inds').hidden=false;paintInds();
   const c=range==='1D'?(state?state.candles:[]):(other[sym+range]||[]);
-  if(!c.length){lwSeries.setData([]);set('chartnote','Waiting for chart data…');return}
+  if(!c.length){lwSeries.setData([]);Object.values(indSeries).flat().forEach(x=>lw.removeSeries(x));indSeries={};set('chartnote','Waiting for chart data…');return}
   set('chartnote','');
   const key=deskName+'|'+sym+'|'+range;
   lwSeries.setData(c.map(x=>({time:zoned(x[0]),open:x[1],high:x[2],low:x[3],close:x[4]})));
+  drawInds(c);
   if(key!==fitKey){fitKey=key;lw.timeScale().fitContent();setTimeout(()=>lw&&fitKey===key&&lw.timeScale().fitContent(),150)} // again once the box has its final size
   // exit levels: plain numbers from the server, the same ones the exit rules use
   const lv=state&&state.levels,sig=JSON.stringify([key,lv]);
@@ -286,7 +326,7 @@ async function refresh(){
   $('rows').replaceChildren(...s.log.map(e=>{const tr=document.createElement('tr');
     [time(e.t),short(e.symbol||'BTC/USD'),e.action,e.price?(e.usd/e.price).toFixed(4):'–',e.price?px(e.price):'–',e.verdict,e.why].forEach((v,i)=>{const td=document.createElement('td');td.textContent=v;if(i===5)td.className=tone(e);tr.append(td)});
     return tr}));
-  drawChart();
+  drawChart();renderOrder();renderRisk();
 }
 $('halt').onclick=async()=>{
   const r=await fetch(halted?'api/resume':'api/halt',{method:'POST',headers:{'X-Desk':'1'}}).catch(()=>null);
@@ -456,6 +496,38 @@ $('alerttest').onclick=async()=>{set('alertmsg','Sending…');
   try{const r=await fetch('api/alerts',{method:'POST',headers:{'X-Desk':'1'},body:JSON.stringify({test:true})});if(!r.ok)throw 0;const o=await r.json();
     set('alertmsg',o.push?'Sent. It should reach your phone in a few seconds.':'Saved in the app. Set NTFY_TOPIC on Railway for phone alerts.');loadAlerts()}
   catch(e){set('alertmsg','Could not send the test.')}};
+
+// --- your order ---
+const armT={};
+function arm(b,run){const label=b.textContent;
+  b.onclick=()=>{if(b.dataset.armed){clearTimeout(armT[b.id]);delete b.dataset.armed;b.textContent=label;run();return}
+    b.dataset.armed='1';b.textContent='Tap again';armT[b.id]=setTimeout(()=>{delete b.dataset.armed;b.textContent=label},4000)}}
+async function sendOrder(side,all){
+  const amt=all?1e12:Number($('orderusd').value);
+  if(!all&&!(amt>0)){set('ordermsg','Enter an amount above zero.');return}
+  set('ordermsg','Sending…');
+  try{const r=await fetch('api/order',{method:'POST',headers:{'X-Desk':'1'},body:JSON.stringify({d:deskName,s:sym,side,usd:amt})});if(!r.ok)throw 0;const o=await r.json();
+    set('ordermsg',o.error||(o.verdict==='Filled on paper'?(side==='BUY'?'Bought ':'Sold ')+usd(o.usd)+' of '+short(sym)+' at '+px(o.price)+' (paper).':o.verdict+'.'));refresh();loadStats()}
+  catch(e){set('ordermsg','Could not send the order.')}}
+arm($('orderbuy'),()=>sendOrder('BUY',false));arm($('ordersell'),()=>sendOrder('SELL',false));arm($('ordersellall'),()=>sendOrder('SELL',true));
+function renderOrder(){
+  if(!state)return;const me=(state.symbols||[]).find(x=>x.symbol===sym)||{};
+  const stale=state.ready&&state.open&&state.age>120;
+  set('ordernote',!state.ready?'Waiting for prices…':!state.open?'Market closed':stale?'Price is stale':'Holding '+money(me.value||0)+' of '+short(sym)+' · Cash '+money(state.cash));
+  ['orderbuy','ordersell','ordersellall'].forEach(id=>{$(id).disabled=!state.ready||halted});
+}
+function renderRisk(){
+  const r=state&&state.risk;if(!r)return;
+  const rows=[['All markets',r.total.used,r.total.limit,pct(r.total.used)+' of '+pct(r.total.limit)+' limit'],
+    [short(sym)+' alone',r.symbol.used,r.symbol.limit,pct(r.symbol.used)+' of '+pct(r.symbol.limit)+' limit'],
+    ['Loss today',r.loss.used,r.loss.limit,usd(r.loss.used)+' of '+usd(r.loss.limit)+' stop']];
+  if(r.stop)rows.push(['Open position vs stop-loss',r.stop.used,r.stop.limit,r.stop.gain>=0?'Up '+pct(r.stop.gain,1)+' · stop at −'+pct(r.stop.limit,1):'Down '+pct(-r.stop.gain,1)+' of '+pct(r.stop.limit,1)+' stop']);
+  let worst=0;
+  $('meters').replaceChildren(...rows.map(([name,used,limit,text])=>{const f=limit>0?Math.min(1,used/limit):0;worst=Math.max(worst,f);
+    const d=el('div'),t=el('div',null,'mrow'),m=el('div',null,'meter'),i=document.createElement('i');t.append(el('span',name),el('span',text,'mute'));
+    i.className=f>=.85?'hot':f>=.6?'warn':'';i.style.width=Math.round(f*100)+'%';m.append(i);d.append(t,m);return d}));
+  set('risknote',halted?'Halted':worst>=.85?'Near a limit':worst>=.6?'Getting close':'Plenty of room');
+}
 function renderPicks(){
   const t=crew,sc=t.agents.find(a=>a.id==='scout'),show=sc&&(sc.state==='on');
   $('pickscard').hidden=!show;if(!show)return;

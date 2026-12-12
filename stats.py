@@ -3,7 +3,8 @@
 
 def reason_of(why):
     w = str(why or "")
-    return "Stop-loss" if w.startswith("Stop-loss") else "Take profit" if w.startswith("Take profit") else "Team call"
+    return ("Stop-loss" if w.startswith("Stop-loss") else "Take profit" if w.startswith("Take profit")
+            else "Manual" if w.startswith("Manual order") else "Team call")
 
 
 def round_trips(rows, fee_of):
