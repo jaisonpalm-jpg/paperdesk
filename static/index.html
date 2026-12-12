@@ -320,26 +320,25 @@ addEventListener('hashchange',view);view();setInterval(loadWatch,30000);
 const SHORT={scout:'Scout',news:'News',chart:'Chart',skeptic:'Skeptic',lead:'Lead',gate:'Gate',riskai:'Risk AI',journal:'Journal',coach:'Coach'};
 const STATE={on:'On',off:'Off',locked:'Always on','needs model':'Needs a model',paused:'Paused'};
 let crew=null;const openRows=new Set();
-const WORD={scout:'Scanning',news:'Reading news',chart:'Reading',skeptic:'Doubting',lead:'Deciding',gate:'Checking',riskai:'Reviewing',journal:'Writing',coach:'Coaching'};
+const WORD={scout:'Scanning',news:'News',chart:'Reading',skeptic:'Doubting',lead:'Deciding',gate:'Checking',riskai:'Reviewing',journal:'Writing',coach:'Coaching'};
 let thinkNow=false,floorSig='';
 function drawFloor(){
-  if(!crew)return;const ag=crew.agents,n=ag.length,live=a=>a.state==='on'||a.state==='locked';
+  if(!crew)return;const ag=crew.agents,live=a=>a.state==='on'||a.state==='locked';
   const anyBusy=ag.some(a=>a.busy),busy=a=>live(a)&&(a.busy||(a.id==='gate'&&thinkNow&&!anyBusy));
   const sig=ag.map(a=>a.id+a.state+(busy(a)?1:0)).join();
   if(sig===floorSig)return;floorSig=sig;
-  const step=Math.min(32,270/n);let sp='',nd='',rw='',y=128;
-  ag.forEach((a,i)=>{
-    const x=150+(i-(n-1)/2)*step,on=live(a);
-    sp+=`<path ${on?'class="flow"':''} d="M150 56L${x.toFixed(1)} 78" style="stroke:var(${on?'--accent':'--line'})" ${on?'stroke-width="2"':''}/>`;
-    nd+=`<g transform="translate(${x.toFixed(1)} 98) scale(.42)" opacity="${on?1:.35}"><title>${a.name}</title><g class="${on?'bob':''}"><use href="#bot"/></g></g>`});
-  ag.filter(live).forEach((a,k)=>{
-    const lvl=busy(a)?'busy':'idle',word=lvl==='busy'?(WORD[a.id]||'Working'):a.kind==='code'?'Ready':'Waiting';let bars='';
-    for(let b=0;b<11;b++)bars+=`<rect class="bar" x="${86+b*12}" y="-10" width="6" height="20" rx="3" style="fill:var(--accent);animation-duration:${(lvl==='busy'?.7+((b*7+k*3)%5)*.15:2.6+((b*7+k*3)%5)*.4).toFixed(2)}s;animation-delay:-${(((b*3+k)%6)*.17).toFixed(2)}s"/>`;
-    rw+=`<g class="lv-${lvl}" transform="translate(0 ${y})"><circle cx="14" cy="0" r="4" style="fill:var(--accent)"/><text x="26" y="4" font-size="12" style="fill:var(--ink)">${SHORT[a.id]||a.name}</text>${bars}<text x="292" y="4" text-anchor="end" font-size="11" style="fill:var(--mute)">${word}</text></g>`;y+=26});
+  const on=ag.filter(live),per=Math.min(5,Math.max(on.length,1));let sp='',nd='',h=0;
+  on.forEach((a,k)=>{
+    const row=Math.floor(k/per),cnt=Math.min(per,on.length-row*per),x=150+(k%per-(cnt-1)/2)*Math.min(72,290/cnt),y=100+row*104,lvl=busy(a)?'busy':'idle';
+    const word=lvl==='busy'?(WORD[a.id]||'Working'):a.kind==='code'?'Ready':'Waiting';let bars='';
+    if(row===0)sp+=`<path class="flow" d="M150 56L${x.toFixed(1)} ${y-26}" style="stroke:var(--accent)" stroke-width="2"/>`;
+    const nb=per>4?5:7;for(let i=0;i<nb;i++)bars+=`<rect class="bar" x="${(-(nb*8-3)/2+i*8).toFixed(1)}" y="-10" width="5" height="20" rx="2.5" style="fill:var(--accent);animation-duration:${(lvl==='busy'?.7+((i*7+k*3)%5)*.15:2.6+((i*7+k*3)%5)*.4).toFixed(2)}s;animation-delay:-${(((i*3+k)%6)*.17).toFixed(2)}s"/>`;
+    nd+=`<g transform="translate(${x.toFixed(1)} ${y})"><g transform="scale(.62)"><g class="bob"><use href="#bot"/></g></g><text y="32" text-anchor="middle" font-size="12" style="fill:var(--ink)">${SHORT[a.id]||a.name}</text><g class="lv-${lvl}" transform="translate(0 50)">${bars}</g><text y="72" text-anchor="middle" font-size="11" style="fill:var(--mute)">${word}</text></g>`;
+    h=y+82});
   const off=ag.filter(a=>!live(a)).map(a=>SHORT[a.id]||a.name);
-  if(off.length){rw+=`<text x="14" y="${y-1}" font-size="11" style="fill:var(--mute)">Off · ${off.join(', ')}</text>`;y+=20}
-  $('floorsvg').setAttribute('viewBox',`0 0 300 ${y-8}`);
-  $('spokes').innerHTML=sp;$('nodes').innerHTML=nd;$('botrows').innerHTML=rw;
+  if(off.length){nd+=`<text x="14" y="${h+8}" font-size="11" style="fill:var(--mute)">Off · ${off.join(', ')}</text>`;h+=22}
+  $('floorsvg').setAttribute('viewBox',`0 0 300 ${h+8}`);
+  $('spokes').innerHTML=sp;$('nodes').innerHTML=nd;$('botrows').innerHTML='';
 }
 function renderCrew(){
   const t=crew,money2=n=>'$'+n.toFixed(2);
