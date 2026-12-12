@@ -72,3 +72,21 @@ It is asked once per 15-minute candle, so model costs apply. Without them a simp
 - Fills are simulated at the current bid/ask with an assumed 0.25% fee. Real fills would differ.
 - The desk only runs while the program runs; a sleeping Codespace stops it.
 - Long only. To reset, stop the app and delete desk.db.
+
+## Agent team
+
+Nine cards, all built and wired in. Each bot only advises; the code risk gate and exit rules decide what goes through.
+
+| Bot | Default | Does |
+|---|---|---|
+| Chart and Setup Analyst | on | reads the 15-minute closes |
+| Skeptic and Research Reviewer | on | argues against the trade |
+| Desk Lead | on | weighs the notes, makes the call |
+| Risk gate | always on | plain code, cannot be switched off |
+| Market Scout, News and Catalyst Analyst | off | extra notes before the chart read |
+| AI risk adviser | off | can flag a concern, never approve or block |
+| Paper Journal, Day Trading Coach | off | once a day, no effect on trading |
+
+A bot that is off makes no model calls and costs nothing. Turn bots on, and give each its own model name, from the cards in the app. With no model connected, or the Desk Lead off, the rules agent trades.
+
+Spend cap: set it in the app (default $10 a month, or `TEAM_MONTHLY_CAP`). Cost is estimated from token counts using `LLM_PRICE_IN` and `LLM_PRICE_OUT` (dollars per million tokens, default 1 and 4), so set them to your model's real prices. At the cap the bots pause; the Watchlist Analyze button has its own 20-a-day limit and is not counted.

@@ -27,6 +27,10 @@ button{font:inherit;cursor:pointer;color:var(--ink)}
 .team{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px}
 .agent{background:radial-gradient(120% 90% at 0 0,var(--glow),var(--card) 65%);display:flex;flex-direction:column;gap:10px}
 .off{opacity:.8}
+.crew .agent{gap:8px}.crew .off{opacity:.62}
+.btn[aria-pressed=true]{background:var(--accent);color:var(--onaccent);border-color:var(--accent)}
+.bar{height:10px;border-radius:99px;background:var(--soft);overflow:hidden}.bar>i{display:block;height:100%;background:var(--accent);border-radius:99px}
+.note{overflow-wrap:anywhere}
 .balance{background:var(--popbg);display:flex;flex-direction:column;gap:10px}
 #halt{min-height:48px;width:100%;border-radius:999px;border:0;background:var(--accent);color:var(--onaccent);font-weight:700}
 .col{display:flex;flex-direction:column;gap:12px}
@@ -94,23 +98,23 @@ input{font:inherit;color:var(--ink);background:var(--soft);border:1px solid var(
 <section class="team" id="team" aria-label="Agent team">
 <article class="card agent pop"><div class="row"><div><strong id="name">Agent</strong><div class="small mute">Trading now</div></div><span class="badge" id="view">–</span></div>
 <svg id="spark" viewBox="0 0 240 48" height="48" preserveAspectRatio="none" aria-hidden="true"></svg><div class="small mute" id="last">No decision yet</div></article>
-<article class="card agent pop off"><strong>Skeptic</strong><div class="small mute">Argues against each trade</div><span class="badge" style="align-self:flex-start">Not connected yet</span></article>
-<article class="card agent pop off"><strong>Manager</strong><div class="small mute">Makes the final call</div><span class="badge" style="align-self:flex-start">Not connected yet</span></article>
+<article class="card agent pop" id="spend"><div class="row"><strong>Model spend</strong><span class="badge" id="spendstate">–</span></div>
+<div class="big" id="spendnum" style="margin:0">–</div><div class="bar" aria-hidden="true"><i id="spendbar" style="width:0"></i></div>
+<form id="capform"><input name="cap" type="number" min="0" max="1000" step="1" inputmode="decimal" aria-label="Monthly cap in dollars" placeholder="Monthly cap, $"><button class="btn">Set cap</button></form>
+<div class="small mute" id="spendnote">An estimate from token counts. Your provider's bill is the real number. At the cap the bots pause; the risk gate and exit rules keep running.</div></article>
 </section>
+<section class="team crew" id="crew" aria-label="Agent roles"></section>
 <section class="card scroll journal" id="journal"><h2>Trade journal</h2><table><thead><tr><th>Time</th><th>Side</th><th>BTC</th><th>Price</th><th>Result</th><th>Why</th></tr></thead><tbody id="rows"></tbody></table></section>
 </div>
 <aside class="side">
 <section class="card balance pop"><div class="mute small">Paper balance</div><div style="font-size:34px;font-weight:700" id="equity">–</div><div class="small" id="sub"></div><button id="halt">Halt all agents</button></section>
 <section class="card col review" id="review"><h2>Decision review</h2><div class="mute" id="why">No decision yet.</div><div class="inset"><div class="kv"><span>Order</span><span id="rorder">–</span></div><div class="kv"><span>Fill price</span><span id="rprice">–</span></div><div class="kv"><span>Risk gate</span><strong id="rgate">–</strong></div></div><div class="inset"><strong>Exit rules</strong><div class="small mute" id="exits">–</div><div id="position">–</div></div></section>
 <section class="card col floorcard"><div class="row"><h2>Team floor</h2><strong class="small" style="color:var(--accent)" id="fstate">–</strong></div>
-<div id="floor"><svg viewBox="0 0 300 270" role="img" aria-label="Team floor: one agent connected to the Bitcoin market, two seats not connected yet">
-<g fill="none" stroke-width="2" style="stroke:var(--line)"><path d="M60 60L150 135M240 60L150 135M150 215L150 135M60 60Q150 5 240 60"/></g>
-<path class="flow" id="link" d="M60 60L150 135" fill="none" stroke-width="3" style="stroke:var(--accent)"/>
+<div id="floor"><svg viewBox="0 0 300 270" role="img" aria-label="Team floor: the agent team around the Bitcoin market. Bots that are on are lit; bots that are off are dim.">
+<g id="spokes" fill="none" stroke-width="2"></g>
 <circle class="ping" cx="150" cy="135" r="26" fill="none" stroke-width="2" style="stroke:var(--accent)"/><circle cx="150" cy="135" r="24" style="fill:var(--glow);stroke:var(--accent)"/><text x="150" y="139" text-anchor="middle" font-size="12" font-weight="700" style="fill:var(--ink)">BTC</text>
 <defs><g id="bot"><path d="M0 -22V-30" stroke-width="2" style="stroke:var(--accent)"/><circle cy="-32" r="3" style="fill:var(--accent)"/><rect x="-24" y="-22" width="48" height="40" rx="19" stroke-width="1.5" style="fill:var(--soft);stroke:var(--accent)"/><rect x="-12" y="-10" width="7" height="10" rx="3.5" style="fill:var(--accent)"/><rect x="5" y="-10" width="7" height="10" rx="3.5" style="fill:var(--accent)"/><path d="M-8 9H8" stroke-width="2" stroke-linecap="round" style="stroke:var(--mute)"/></g></defs>
-<g transform="translate(60 60)"><g class="bob"><circle r="34" id="lit" style="fill:var(--accent)" opacity="0"/><use href="#bot"/></g><text y="42" text-anchor="middle" font-size="11" style="fill:var(--ink)">Trader</text></g>
-<g transform="translate(240 60)" opacity=".4"><use href="#bot"/><text y="42" text-anchor="middle" font-size="11" style="fill:var(--ink)">Skeptic</text></g>
-<g transform="translate(150 215)" opacity=".4"><use href="#bot"/><text y="42" text-anchor="middle" font-size="11" style="fill:var(--ink)">Manager</text></g>
+<g id="nodes"></g>
 </svg></div><div class="inset" id="activity">Connecting…</div></section>
 </aside>
 </div></div>
@@ -149,7 +153,7 @@ const tone=e=>e.verdict.startsWith('Blocked')?'down':e.verdict.startsWith('Fille
 async function refresh(){
   let s;
   try{const res=await fetch('api/state');if(!res.ok)throw 0;s=await res.json()}
-  catch(e){set('err','Cannot reach the desk server.');set('fstate','Offline');set('activity','No connection');$('floor').className='';$('link').style.display='none';$('lit').setAttribute('opacity',0);return}
+  catch(e){set('err','Cannot reach the desk server.');set('fstate','Offline');set('activity','No connection');$('floor').className='';return}
   state=s;halted=s.halted;
   const stale=s.ready&&s.age>120,running=s.ready&&!halted&&!stale&&!s.error;
   set('err',s.error||(!s.ready?'Waiting for prices…':stale?'Price is stale; orders are blocked.':''));
@@ -172,10 +176,8 @@ async function refresh(){
   if(ys.length>1){const lo=Math.min(...ys),hi=Math.max(...ys);
     $('spark').innerHTML='<path fill="none" stroke-width="2" vector-effect="non-scaling-stroke" style="stroke:var(--accent)" d="M'+ys.map((y,i)=>i/(ys.length-1)*240+' '+(44-(y-lo)/((hi-lo)||1)*40)).join('L')+'"/>'}
   $('floor').className=running?'run':'';
-  $('link').style.display=running?'':'none';
-  $('lit').setAttribute('opacity',running?(s.thinking?.45:.18):0);
   set('fstate',halted?'Paused':!running?'Waiting':s.thinking?'Thinking':'Watching');
-  set('activity',halted?'Team is halted':!running?'Waiting for good prices':s.thinking?'Trader is deciding':'Trader is watching for the next 15-minute candle');
+  set('activity',halted?'Team is halted':!running?'Waiting for good prices':s.thinking?'The team is deciding':'The team is watching for the next 15-minute candle');
   $('rows').replaceChildren(...s.log.map(e=>{const tr=document.createElement('tr');
     [time(e.t),e.action,e.price?(e.usd/e.price).toFixed(4):'–',e.price?money(e.price):'–',e.verdict,e.why].forEach((v,i)=>{const td=document.createElement('td');td.textContent=v;if(i===4)td.className=tone(e);tr.append(td)});
     return tr}));
@@ -240,5 +242,52 @@ async function loadWatch(){
 function view(){const on=location.hash==='#watch';document.body.classList.toggle('watching',on);
   if(on){scrollTo(0,0);loadWatch()}else if(location.hash){const t=document.querySelector(location.hash);if(t)t.scrollIntoView()}}
 addEventListener('hashchange',view);view();setInterval(loadWatch,30000);
+
+const SHORT={scout:'Scout',news:'News',chart:'Chart',skeptic:'Skeptic',lead:'Lead',gate:'Gate',riskai:'Risk AI',journal:'Journal',coach:'Coach'};
+const STATE={on:'On',off:'Off',locked:'Always on','needs model':'Needs a model',paused:'Paused'};
+let crew=null;
+function drawFloor(){
+  if(!crew)return;const n=crew.agents.length;let sp='',nd='';
+  crew.agents.forEach((a,i)=>{
+    const t=-Math.PI/2+i*2*Math.PI/n,x=150+112*Math.cos(t),y=135+90*Math.sin(t),live=a.state==='on'||a.state==='locked';
+    sp+=`<path ${live?'class="flow"':''} d="M${x.toFixed(1)} ${y.toFixed(1)}L150 135" style="stroke:var(${live?'--accent':'--line'})" ${live?'stroke-width="3"':''}/>`;
+    nd+=`<g transform="translate(${x.toFixed(1)} ${y.toFixed(1)}) scale(.55)" opacity="${live?1:.35}"><g class="bob"><use href="#bot"/></g><text y="46" text-anchor="middle" font-size="17" style="fill:var(--ink)">${SHORT[a.id]||''}</text></g>`});
+  $('spokes').innerHTML=sp;$('nodes').innerHTML=nd;
+}
+function renderCrew(){
+  const t=crew,money2=n=>'$'+n.toFixed(2);
+  set('spendnum',`${money2(t.spent)} of ${money2(t.cap)}`);
+  $('spendbar').style.width=Math.min(100,t.cap?t.spent/t.cap*100:100)+'%';
+  set('spendstate',t.paused?'Paused':t.configured?'Active':'No model');
+  $('spendnote').textContent=!t.configured?'No AI model is connected, so the rules agent trades. Set LLM_BASE_URL, LLM_API_KEY and LLM_MODEL on the server to wake the team.'
+    :t.paused?'Monthly cap reached. The bots are paused until next month or a higher cap. The risk gate and exit rules keep running.'
+    :'An estimate from token counts. Your provider\'s bill is the real number. At the cap the bots pause; the risk gate and exit rules keep running.';
+  $('crew').replaceChildren(...t.agents.map(a=>{
+    const c=el('article',null,'card agent pop'+(a.state==='off'?' off':'')),h=el('div',null,'row');
+    h.append(el('strong',a.name),el('span',STATE[a.state]||a.state,'badge'));
+    c.append(h,el('div',a.job,'small mute'));
+    if(a.kind==='model'){
+      const row=el('div',null,'row'),sw=el('button',a.on?'Turn off':'Turn on','btn');
+      sw.setAttribute('aria-pressed',a.on);sw.onclick=()=>postTeam({agent:a.id,on:!a.on});
+      const m=el('input');m.value=a.model;m.placeholder=t.default_model||'Model name';m.setAttribute('aria-label',a.name+' model');m.maxLength=80;
+      m.onchange=()=>postTeam({agent:a.id,model:m.value.trim()});
+      row.append(sw,m);c.append(row);
+    }else c.append(el('div','Plain code. The agents only propose; this decides what goes through.','small mute'));
+    if(a.last&&(a.last.text||a.last.error))c.append(el('div',(a.last.error||a.last.text),'small note'+(a.last.error?' down':'')),el('div',time(a.last.t)+' · '+a.calls+' calls','small mute'));
+    else if(a.kind==='model')c.append(el('div',a.on?'No notes yet.':'Built and wired in. No model calls while off.','small mute'));
+    return c}));
+  drawFloor();
+}
+async function loadTeam(force){
+  if(!force&&(document.activeElement&&document.activeElement.closest&&document.activeElement.closest('#crew,#spend')))return;
+  try{const r=await fetch('api/team');if(!r.ok)throw 0;crew=await r.json();renderCrew()}catch(e){}
+}
+async function postTeam(body){
+  try{const r=await fetch('api/team',{method:'POST',headers:{'X-Desk':'1'},body:JSON.stringify(body)});if(!r.ok)throw 0;
+    const out=await r.json();set('err',out.error||'')}catch(e){set('err','That change did not go through.')}
+  loadTeam(true);
+}
+$('capform').onsubmit=e=>{e.preventDefault();const v=e.target.elements.cap.value;if(v!=='')postTeam({cap:Number(v)});e.target.reset()};
+loadTeam(true);setInterval(loadTeam,10000);
 refresh();setInterval(refresh,3000);setInterval(loadRange,60000);
 </script></body></html>

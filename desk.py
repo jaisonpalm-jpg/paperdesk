@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from watch import Watch
+from agents import Team
 
 SYMBOL = "BTC/USD"
 START_CASH = 100_000.0
@@ -87,18 +88,6 @@ def momentum_agent(closes, position_value):
     if fast < slow and position_value > 0:
         return {"action": "SELL", "usd": position_value, "why": f"2h average {fast:,.0f} fell below 8h average {slow:,.0f}."}
     return {"action": "HOLD", "usd": 0, "why": "Trend is down and there is nothing to sell."}
-
-
-def llm_agent(closes, position_value):
-    prompt = ('You manage a paper BTC position. Reply with JSON only: '
-              '{"action":"BUY"|"SELL"|"HOLD","usd":number,"why":"one sentence"}. '
-              f"Position value: {position_value:.0f} USD. Last 32 closes (15 min, oldest first): {closes[-32:]}")
-    out = get_json(os.environ["LLM_BASE_URL"].rstrip("/") + "/chat/completions",
-                   {"model": os.environ["LLM_MODEL"], "messages": [{"role": "user", "content": prompt}]},
-                   {"Authorization": "Bearer " + os.environ["LLM_API_KEY"]})
-    text = out["choices"][0]["message"]["content"]
-    d = json.loads(text[text.index("{"):text.rindex("}") + 1])
-    return {"action": str(d["action"]).upper(), "usd": float(d.get("usd") or 0), "why": str(d.get("why", ""))[:300]}
 
 
 class Desk:
@@ -224,6 +213,11 @@ class Desk:
             self.execute(proposal, given or time.time())
             self.db.commit()
 
+    def recent(self, n=20):
+        with self.lock:
+            rows = self.db.execute("SELECT * FROM log WHERE action != 'HOLD' ORDER BY t DESC LIMIT ?", (n,)).fetchall()
+        return [dict(zip(("t", "action", "usd", "price", "why", "verdict"), r)) for r in rows]
+
     def set_halt(self, value):
         with self.lock:
             self.put("halted", bool(value)); self.db.commit()
@@ -254,7 +248,7 @@ class Desk:
 refresh_now = threading.Event()
 
 
-def serve(desk, port, watch=None, password=None, host="127.0.0.1"):
+def serve(desk, port, watch=None, password=None, host="127.0.0.1", team=None):
     secret = hashlib.sha256(("desk|" + (os.environ.get("SESSION_SECRET") or password or "")).encode()).digest()
     fails = {}  # client address -> times of recent wrong passwords
 
@@ -318,7 +312,11 @@ def serve(desk, port, watch=None, password=None, host="127.0.0.1"):
             if self.path == "/":
                 self.send(200, (HERE / "static" / "index.html").read_bytes(), "text/html; charset=utf-8")
             elif self.path == "/api/state":
-                self.send(200, json.dumps(desk.snapshot()).encode())
+                snap = desk.snapshot()
+                if team: snap["agent"] = team.label()
+                self.send(200, json.dumps(snap).encode())
+            elif self.path == "/api/team" and team:
+                self.send(200, json.dumps(team.snapshot()).encode())
             elif self.path == "/api/watch" and watch:
                 self.send(200, json.dumps(watch.snapshot()).encode())
             elif self.path.startswith("/api/candles?r=") and self.path[15:] in RANGES:
@@ -340,10 +338,27 @@ def serve(desk, port, watch=None, password=None, host="127.0.0.1"):
                 return self.send(403, b"{}")
             if self.path in ("/api/watch", "/api/analyze") and watch:
                 return self.watch_post()
+            if self.path == "/api/team" and team:
+                return self.team_post()
             if self.path not in ("/api/halt", "/api/resume"):
                 return self.send(403, b"{}")
             desk.set_halt(self.path == "/api/halt")
             self.send(200, b"{}")
+
+        def team_post(self):
+            try:
+                size = int(self.headers.get("Content-Length", 0))
+                if not 0 < size <= 500: raise ValueError
+                body = json.loads(self.rfile.read(size))
+                if "cap" in body:
+                    error = team.set_cap(body["cap"])
+                else:
+                    on = body.get("on")
+                    if on is not None and not isinstance(on, bool): raise ValueError
+                    error = team.set_agent(str(body["agent"]), on, body.get("model"))
+            except (ValueError, KeyError, TypeError):
+                return self.send(400, b"{}")
+            self.send(200, json.dumps({"error": error}).encode())
 
         def watch_post(self):
             try:
@@ -368,20 +383,23 @@ def serve(desk, port, watch=None, password=None, host="127.0.0.1"):
 
 
 def main():
-    use_llm = all(os.environ.get(k) for k in ("LLM_BASE_URL", "LLM_API_KEY", "LLM_MODEL"))
-    desk = Desk(STORE / "desk.db", llm_agent if use_llm else momentum_agent,
-                os.environ["LLM_MODEL"] if use_llm else "Momentum (rules)")
+    watch = Watch(STORE / "watch.db")
+
+    def headlines():
+        return [n["title"] for n in watch.snapshot().get("news", [])]
+
+    team = Team(STORE / "team.db", get_json, os.environ, momentum_agent, headlines)
+    desk = Desk(STORE / "desk.db", team.decide, "Agent team")
 
     def loop():
         while True:
             try:
                 desk.tick(fetch_market()); desk.error = ""
+                team.daily(desk.recent())
             except Exception as e:
                 desk.error = f"Market data problem: {type(e).__name__}"
                 print(desk.error, e)
             time.sleep(15)
-
-    watch = Watch(STORE / "watch.db")
 
     def watch_loop():
         while True:
@@ -400,8 +418,8 @@ def main():
         raise SystemExit("Refusing to listen on the network without APP_PASSWORD.")
     if password and len(password) < 12:
         raise SystemExit("APP_PASSWORD must be at least 12 characters.")
-    print(f"Paper desk on port {port}. Agent: {desk.name}. Login {'on' if password else 'off (local only)'}.")
-    serve(desk, port, watch, password, host).serve_forever()
+    print(f"Paper desk on port {port}. Agent: {team.label()}. Login {'on' if password else 'off (local only)'}.")
+    serve(desk, port, watch, password, host, team).serve_forever()
 
 
 if __name__ == "__main__":
