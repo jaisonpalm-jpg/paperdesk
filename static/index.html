@@ -106,6 +106,7 @@ input{font:inherit;color:var(--ink);background:var(--soft);border:1px solid var(
 <div id="members" class="col"></div><h2>Latest filings</h2><div id="latest" class="col scroll"></div></section>
 <section class="card"><h2>Trader wallets</h2><div class="small mute">Public Hyperliquid trades, including Invo traders if you have their wallet. Many are leveraged.</div>
 <form id="addwallet"><input name="label" placeholder="Nickname" aria-label="Nickname" maxlength="40"><input name="value" placeholder="0x wallet address" aria-label="Wallet address" maxlength="42" required><button class="btn">Follow</button></form>
+<div class="row"><label class="small">Paper-copy amount, dollars<input id="copyusd" type="number" min="1" step="1" value="500" inputmode="decimal" style="width:110px;min-width:0"></label></div><div class="small" id="copymsg" role="status">A copy button appears on BTC and ETH trades. It places a paper order on the Crypto desk, through the same risk gate. Short trades can't be copied here.</div>
 <div id="wallets" class="col"></div></section>
 <section class="card" id="copycard"><h2>Copy test</h2><div class="small mute">What if you had bought each disclosed purchase at the next market open after it was filed? Compared with SPY (the S&amp;P 500 fund) over the same days. Equal amounts, 0.2% assumed cost. Past results don't predict future ones.</div><div id="copy" class="col"></div></section>
 <section class="card" id="newscard"><h2>Official news</h2><div class="small mute" id="newsnote"></div><div id="news" class="col scroll"></div></section>
@@ -373,6 +374,7 @@ for(const [id,kind] of [['addmember','member'],['addwallet','wallet']])$(id).ons
   e.preventDefault();const f=e.target;
   if(await send('api/watch',{kind,value:f.elements.value.value,label:f.elements.label?f.elements.label.value:''}))f.reset();
 };
+let copySeq=0;
 async function loadWatch(){
   if(!document.body.classList.contains('watching'))return;
   let w;try{const r=await fetch('api/watch');if(!r.ok)throw 0;w=await r.json()}catch(e){set('werr','Could not load the watchlist.');return}
@@ -382,7 +384,8 @@ async function loadWatch(){
   $('latest').replaceChildren(el('div',checked(w.latest),'small mute'),...w.latest.rows.slice(0,25).map(r=>trade(r,true)));
   $('wallets').replaceChildren(...(w.wallets.length?w.wallets.map(x=>{const g=el('div',null,'col');
     g.append(head(x.label,'wallet',x.address),el('div',checked(x),'small mute'),...x.rows.slice(0,8).map(r=>{const box=el('div',null,'inset item');
-      box.append(el('strong',`${r.dir} ${r.coin}`),el('div',`${money(r.usd)} at ${r.px.toLocaleString()} · ${time(r.t)}${r.pnl?' · closed '+(r.pnl>0?'+':'−')+money(Math.abs(r.pnl)):''}`,'small mute'));return box}));
+      box.append(el('strong',`${r.dir} ${r.coin}`),el('div',`${money(r.usd)} at ${r.px.toLocaleString()} · ${time(r.t)}${r.pnl?' · closed '+(r.pnl>0?'+':'−')+money(Math.abs(r.pnl)):''}`,'small mute'));
+      const cb=copyButton(r,'w'+(copySeq++));if(cb)box.append(cb);return box}));
     return g}):[el('div','No wallets followed yet.','mute')]));
   const pct=v=>(v>=0?'+':'−')+Math.abs(v*100).toFixed(1)+'%';
   const rows=w.copy.rows.map(c=>{const box=el('div',null,'inset item');box.append(el('strong',c.name));
@@ -402,6 +405,19 @@ async function loadWatch(){
 const LABELS={max_order:['Largest single buy','$',1],max_symbol:['Most in one market','% of balance',100],max_total:['Most in all markets','% of balance',100],daily_loss:['Daily loss stop','$ lost today',1],
   stop_loss:['Stop-loss','% down',100],take_arm:['Start watching for a turn at','% up',100],pullback:['Take profit after a drop of','% from the high',100],cool_off:['Pause after an exit','minutes',1/60]};
 let limits=null;
+const COPYABLE={BTC:'BTC/USD',ETH:'ETH/USD'};
+function copyButton(r,seq){
+  const s=COPYABLE[r.coin],d=r.dir||'';if(!s)return null;
+  const open=/^(Open Long|Buy)$/.test(d),close=/^(Close Long|Sell)$/.test(d);
+  if(/Short/.test(d)){return el('div','Short trade: this desk is long-only, so it can\'t be copied.','small mute')}
+  if(!open&&!close)return null;
+  const b=el('button',open?'Paper-buy '+short(s):'Paper-sell all '+short(s),'btn');b.id='copy'+seq;b.style.minHeight='36px';
+  arm(b,async()=>{const amt=open?Number($('copyusd').value):1e12;if(open&&!(amt>0)){set('copymsg','Enter an amount above zero.');return}
+    set('copymsg','Sending…');
+    try{const x=await fetch('api/order',{method:'POST',headers:{'X-Desk':'1'},body:JSON.stringify({d:'crypto',s,side:open?'BUY':'SELL',usd:amt})});if(!x.ok)throw 0;const o=await x.json();
+      set('copymsg',o.error||(o.verdict==='Filled on paper'?(open?'Bought ':'Sold ')+usd(o.usd)+' of '+short(s)+' at '+px(o.price)+' (paper).':o.verdict+'.'));refresh()}
+    catch(e){set('copymsg','Could not send the order.')}});
+  return b}
 async function loadSettings(){
   await loadTeam(true);
   try{const r=await fetch('api/limits');if(!r.ok)throw 0;const o=await r.json();limits=o.limits;
