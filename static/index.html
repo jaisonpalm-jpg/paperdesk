@@ -320,25 +320,35 @@ addEventListener('hashchange',view);view();setInterval(loadWatch,30000);
 const SHORT={scout:'Scout',news:'News',chart:'Chart',skeptic:'Skeptic',lead:'Lead',gate:'Gate',riskai:'Risk AI',journal:'Journal',coach:'Coach'};
 const STATE={on:'On',off:'Off',locked:'Always on','needs model':'Needs a model',paused:'Paused'};
 let crew=null;const openRows=new Set();
-const WORD={scout:'Scanning',news:'Reading news',chart:'Reading',skeptic:'Doubting',lead:'Deciding',gate:'Checking',riskai:'Reviewing',journal:'Writing',coach:'Coaching'};
+const WORD={scout:'Scanning',news:'Reading',chart:'Reading',skeptic:'Doubting',lead:'Deciding',gate:'Checking',riskai:'Reviewing',journal:'Writing',coach:'Coaching'};
 let thinkNow=false,floorSig='';
+const spread=(c,i)=>c===1?150:c===2?100+i*100:c===3?80+i*70:70+i*(160/3);
 function drawFloor(){
   if(!crew)return;const ag=crew.agents,live=a=>a.state==='on'||a.state==='locked';
   const anyBusy=ag.some(a=>a.busy),busy=a=>live(a)&&(a.busy||(a.id==='gate'&&thinkNow&&!anyBusy));
   const sig=ag.map(a=>a.id+a.state+(busy(a)?1:0)).join();
   if(sig===floorSig)return;floorSig=sig;
-  const on=ag.filter(live),top=on.slice(0,Math.ceil(on.length/2)),low=on.slice(top.length),nb=Math.max(top.length,low.length)>3?5:7;
-  const hubY=136;let sp='',nd='',k=0;
-  const put=(list,dir)=>list.forEach((a,j)=>{
-    const x=300*(j+.5)/list.length,ry=hubY+dir*52,lvl=busy(a)?'busy':'idle',word=lvl==='busy'?(WORD[a.id]||'Working'):a.kind==='code'?'Ready':'Waiting';let bars='';
-    sp+=`<path class="flow" d="M150 ${hubY}L${x.toFixed(1)} ${ry-dir*12}" style="stroke:var(--accent)" stroke-width="2"/>`;
+  const on=ag.filter(live),n=on.length;let seats=[];
+  if(n<=4){[['top',150],['side',262],['bottom',150],['side',38]].slice(0,n).forEach(q=>seats.push(q))}
+  else{const r=n-2,tc=Math.ceil(r/2),bc=r-tc;
+    for(let j=0;j<tc;j++)seats.push(['top',spread(tc,j)]);
+    seats.push(['side',262]);
+    for(let j=0;j<bc;j++)seats.push(['bottom',spread(bc,j)]);
+    seats.push(['side',38])}
+  const wide=n>4,tx0=wide?70:92,tx1=wide?230:208,nb=wide?5:7,TY=112,BY=192,cl=x=>Math.max(tx0+8,Math.min(tx1-8,x));
+  let sp=`<rect x="${tx0}" y="${TY}" width="${tx1-tx0}" height="${BY-TY}" rx="18" stroke-width="1" style="fill:var(--soft);stroke:var(--line)"/>`,nd='',hasLow=false,hasSide=false;
+  on.forEach((a,k)=>{
+    const [side,x]=seats[k],lvl=busy(a)?'busy':'idle',word=lvl==='busy'?(WORD[a.id]||'Working'):a.kind==='code'?'Ready':'Waiting';
+    const y=side==='top'?80:side==='bottom'?232:152,up=side==='top';let bars='',ln='';
+    if(side==='bottom')hasLow=true;if(side==='side')hasSide=true;
+    if(side==='top')ln=`M${x} ${y+12}L${cl(x)} ${TY}`;else if(side==='bottom')ln=`M${x} ${y-24}L${cl(x)} ${BY}`;else ln=x<150?`M${x+14} 152L${tx0} 152`:`M${x-14} 152L${tx1} 152`;
+    sp+=`<path class="flow" d="${ln}" style="stroke:var(--accent)" stroke-width="2"/>`;
     for(let i=0;i<nb;i++)bars+=`<rect class="bar" x="${(-(nb*8-3)/2+i*8).toFixed(1)}" y="-10" width="5" height="20" rx="2.5" style="fill:var(--accent);animation-duration:${(lvl==='busy'?.7+((i*7+k*3)%5)*.15:2.6+((i*7+k*3)%5)*.4).toFixed(2)}s;animation-delay:-${(((i*3+k)%6)*.17).toFixed(2)}s"/>`;
-    nd+=`<g transform="translate(${x.toFixed(1)} ${ry})"><g transform="scale(.6)"><g class="bob"><use href="#bot"/></g></g><text y="${dir>0?32:-30}" text-anchor="middle" font-size="12" style="fill:var(--ink)">${SHORT[a.id]||a.name}</text><g class="lv-${lvl}" transform="translate(0 ${dir>0?48:-48})">${bars}</g><text y="${dir>0?70:-68}" text-anchor="middle" font-size="11" style="fill:var(--mute)">${word}</text></g>`;k++});
-  put(top,-1);put(low,1);
-  let h=low.length?hubY+132:hubY+30;
+    nd+=`<g transform="translate(${x.toFixed(1)} ${y})"><g transform="scale(.6)"><g class="bob"><use href="#bot"/></g></g><text y="${up?-30:32}" text-anchor="middle" font-size="12" style="fill:var(--ink)">${SHORT[a.id]||a.name}</text><g class="lv-${lvl}" transform="translate(0 ${up?-48:48})">${bars}</g><text y="${up?-68:70}" text-anchor="middle" font-size="11" style="fill:var(--mute)">${word}</text></g>`});
+  let h=hasLow?314:hasSide?240:210;
   const off=ag.filter(a=>!live(a)).map(a=>SHORT[a.id]||a.name);
-  if(off.length){nd+=`<text x="14" y="${h+12}" font-size="11" style="fill:var(--mute)">Off · ${off.join(', ')}</text>`;h+=28}
-  $('hubg').setAttribute('transform',`translate(150 ${hubY})`);
+  if(off.length){nd+=`<text x="14" y="${h+6}" font-size="11" style="fill:var(--mute)">Off · ${off.join(', ')}</text>`;h+=26}
+  $('hubg').setAttribute('transform','translate(150 152)');
   $('floorsvg').setAttribute('viewBox',`0 0 300 ${h}`);
   $('spokes').innerHTML=sp;$('nodes').innerHTML=nd;$('botrows').innerHTML='';
 }
