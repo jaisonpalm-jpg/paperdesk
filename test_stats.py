@@ -100,3 +100,46 @@ class DeskStatsTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LevelsTests(unittest.TestCase):
+    def held(self):
+        d = Desk(":memory:", lambda closes, held: {"action": "BUY", "usd": 2000, "why": "go"}, symbols=["BTC/USD", "ETH/USD"])
+        m = market(); m["time"] = time.time()
+        d.tick(m, now=m["time"])
+        return d, m
+
+    def test_flat_desk_has_no_levels(self):
+        d = Desk(":memory:", symbols=["BTC/USD"])
+        self.assertIsNone(d.levels()); self.assertIsNone(d.snapshot()["levels"])
+
+    def test_levels_match_the_exit_rules(self):
+        d, m = self.held()
+        lv = d.levels()
+        self.assertLess(lv["stop"], lv["even"]); self.assertLess(lv["even"], lv["arm"]); self.assertNotIn("exit", lv)
+        # at the stop price the position's gain, after fees, is exactly the stop-loss limit
+        d.markets["BTC/USD"]["bid"] = lv["stop"]
+        self.assertAlmostEqual(d.gain(), -d.limit("stop_loss"), places=6)
+        d.markets["BTC/USD"]["bid"] = lv["even"]
+        self.assertAlmostEqual(d.gain(), 0, places=6)
+        d.markets["BTC/USD"]["bid"] = lv["arm"]
+        self.assertAlmostEqual(d.gain(), d.limit("take_arm"), places=6)
+
+    def test_trailing_exit_appears_once_watching_and_never_sits_below_break_even(self):
+        d, m = self.held()
+        d.put(pos_key("peak"), m["bid"] * 1.05)
+        lv = d.levels()
+        self.assertAlmostEqual(lv["exit"], m["bid"] * 1.05 * (1 - d.limit("pullback")))
+        d.put(pos_key("peak"), lv["even"] * 1.0001)
+        self.assertAlmostEqual(d.levels()["exit"], lv["even"])
+
+    def test_snapshot_lists_fills_for_the_chosen_market_only(self):
+        d, m = self.held()
+        s = d.snapshot()
+        self.assertEqual([f["side"] for f in s["fills"]], ["BUY"])
+        self.assertEqual(d.snapshot("ETH/USD")["fills"], [])
+
+
+def pos_key(name):
+    from desk import pos
+    return pos(name, "BTC/USD")

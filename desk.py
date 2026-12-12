@@ -33,6 +33,8 @@ HERE = Path(__file__).parent
 STORE = Path(os.environ.get("DATA_DIR") or HERE)  # on Railway, point this at the mounted volume
 SESSION_DAYS = 30
 FILES = {"/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"),
+         "/lightweight-charts.js": ("lightweight-charts.js", "application/javascript; charset=utf-8"),
+         "/LICENSE-lightweight-charts.txt": ("LICENSE-lightweight-charts.txt", "text/plain; charset=utf-8"),
          "/icon-192.png": ("icon-192.png", "image/png"), "/icon-512.png": ("icon-512.png", "image/png")}
 LOGIN_PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#333f4b"><title>Agent Desk · Sign in</title>
@@ -246,6 +248,16 @@ class Desk:
         m, btc, cost = self.markets.get(sym), self.qty(sym), self.get(pos("cost", sym), 0.0)
         return btc * m["bid"] * (1 - fee_of(sym)) / cost - 1 if m and btc > 0 and cost > 0 else None
 
+    def levels(self, sym=SYMBOL):
+        """Prices where the exit rules would act on the open position, worked out the same way check_exits does. None when flat."""
+        btc, cost = self.qty(sym), self.get(pos("cost", sym), 0.0)
+        if btc <= 0 or cost <= 0: return None
+        per = btc * (1 - fee_of(sym))  # what a sale returns per unit of price, after the fee
+        even, peak = cost / per, self.get(pos("peak", sym), None)
+        out = {"even": even, "stop": cost * (1 - self.limit("stop_loss")) / per, "arm": cost * (1 + self.limit("take_arm")) / per}
+        if peak: out["exit"] = max(peak * (1 - self.limit("pullback")), even)  # the trailing sell only fires above break-even
+        return out
+
     def check_exits(self, now, sym=SYMBOL):
         """Plain code, every price check, no agent involved. Runs even while halted."""
         m, gain = self.markets[sym], self.gain(sym)
@@ -393,6 +405,8 @@ class Desk:
                               "cooling": max(0, self.get(pos("cool_until", sym), 0) - now)},
                     "hold_symbol": self.symbols[0], "vs_hold": equity / base[1] - btc_m["bid"] / base[0] if btc_m and base else None,
                     "candles": m.get("candles", []) if m else [],
+                    "levels": self.levels(sym),
+                    "fills": [{"t": r[0], "side": r[1], "price": r[3]} for r in rows if r[5] == "Filled on paper" and r[3] and r[6] == sym][:20],
                     "agent": self.name, "halted": self.get("halted", False), "error": self.error,
                     "ready": m is not None, "equity": equity if ready else None, "cash": cash, "btc": btc,
                     "today": equity - self.get("day_start", equity) if ready else None,
