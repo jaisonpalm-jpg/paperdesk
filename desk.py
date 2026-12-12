@@ -6,6 +6,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from watch import Watch
 from agents import Team
+import scan
 
 SYMBOL = "BTC/USD"  # Bitcoin is always watched; it also keeps the original saved-state names
 SYMBOLS = "BTC/USD,ETH/USD,SPY,QQQ"  # override with the SYMBOLS variable. Crypto and stocks get separate desks.
@@ -520,6 +521,8 @@ def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None):
                 return self.limits_post()
             if self.path == "/api/markets":
                 return self.markets_post()
+            if self.path == "/api/picks" and team:
+                return self.picks_post()
             if self.path not in ("/api/halt", "/api/resume"):
                 return self.send(403, b"{}")
             for d in desks.values(): d.set_halt(self.path == "/api/halt")
@@ -531,6 +534,20 @@ def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None):
                 if not 0 < size <= 100: raise ValueError
                 body = json.loads(self.rfile.read(size))
                 error = add_market(desks, body["add"]) if "add" in body else remove_market(desks, body["remove"])
+            except (ValueError, KeyError, TypeError):
+                return self.send(400, b"{}")
+            self.send(200, json.dumps({"error": error}).encode())
+
+        def picks_post(self):
+            try:
+                size = int(self.headers.get("Content-Length", 0))
+                if not 0 < size <= 100: raise ValueError
+                body = json.loads(self.rfile.read(size))
+                sym = str(body["add"] if "add" in body else body["dismiss"]).strip().upper()
+                if not any(p["symbol"] == sym and p["status"] == "new" for p in team.picks()):
+                    return self.send(200, json.dumps({"error": "That pick is not waiting for you."}).encode())
+                error = add_market(desks, sym) if "add" in body else ""
+                if not error: team.set_pick(sym, "added" if "add" in body else "dismissed")
             except (ValueError, KeyError, TypeError):
                 return self.send(400, b"{}")
             self.send(200, json.dumps({"error": error}).encode())
@@ -625,8 +642,21 @@ def main():
                 print("Watchlist problem:", e)
             refresh_now.wait(60)
 
+    def scout_loop():
+        while True:
+            time.sleep(60)
+            try:
+                now = time.time()
+                if not team.scan_due(now): continue
+                auth = {"APCA-API-KEY-ID": os.environ["APCA_API_KEY_ID"], "APCA-API-SECRET-KEY": os.environ["APCA_API_SECRET_KEY"]} if stock_keys() else {}
+                watched = {s for d in desks.values() for s in d.symbols}
+                team.scan(scan.universe(get_json, auth, watched, stocks=stock_keys() and us_market_open(now), crypto=True), now)
+            except Exception as e:
+                print("Scout scan problem:", type(e).__name__, e)
+
     threading.Thread(target=loop, daemon=True).start()
     threading.Thread(target=watch_loop, daemon=True).start()
+    threading.Thread(target=scout_loop, daemon=True).start()
     port = int(os.environ.get("PORT", 8000))
     host, password = os.environ.get("HOST", "127.0.0.1"), os.environ.get("APP_PASSWORD") or None
     if host != "127.0.0.1" and not password:

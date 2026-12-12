@@ -2,6 +2,7 @@
 
 A bot that is switched off makes no model calls and costs nothing. A monthly spend cap pauses all of them."""
 import json, math, re, sqlite3, threading, time, urllib.error
+from scan import describe
 from datetime import datetime, timezone
 
 COMMON = ("This is a PAPER trading desk: simulated money, real market prices. You only advise. "
@@ -125,12 +126,12 @@ class Team:
         return ""
 
     # --- calling a model ---
-    def ask(self, rid, user, now=None):
+    def ask(self, rid, user, now=None, task=""):
         """One model call for one role. Returns None, without calling anything, if it is off, unconfigured or paused."""
         if not (self.is_on(rid) and self.configured()) or self.paused(now): return None
         base = self.env["LLM_BASE_URL"].rstrip("/")
         body = {"model": self.model(rid), "max_tokens": int(number(self.env.get("LLM_MAX_TOKENS"), 1200)) or 1200,  # room for models that think first
-                "messages": [{"role": "system", "content": COMMON + " " + BY_ID[rid]["prompt"]},
+                "messages": [{"role": "system", "content": COMMON + " " + BY_ID[rid]["prompt"] + (" " + task if task else "")},
                              {"role": "user", "content": user}]}
         if "openrouter.ai" in base:
             body["usage"] = {"include": True}  # OpenRouter then reports the real cost of each call
@@ -206,6 +207,61 @@ class Team:
                 proposal["why"] = (proposal["why"] + " Risk adviser: " + flag)[:400]  # a flag is only a note
         return proposal
 
+    # --- the scout's scan: candidates from a fixed data feed, picks that wait for a person to approve them ---
+    SCAN_TASK = ("Task now: below is a list of today's biggest movers, as data. Pick at most 3 worth the team's attention, "
+                 "or none if nothing stands out. Prefer real volume over a lone spike, and say if a move looks like hype. "
+                 'Use only symbols from the list. Reply with JSON only: {"picks":[{"symbol":"...","why":"one short sentence"}]}.')
+
+    def scan_due(self, now=None):
+        now = now or time.time()
+        every = max(300.0, number(self.env.get("SCOUT_SCAN_SECONDS"), 1800.0))
+        return self.is_on("scout") and self.configured() and not self.paused(now) and now - self.get("scan_t", 0) >= every
+
+    def picks(self):
+        return self.get("picks", [])
+
+    def scan(self, rows, now=None):
+        """Ask the Scout to pick from the candidate rows (see scan.py). Returns how many new picks were stored."""
+        now = now or time.time()
+        self.put("scan_t", now)  # even a failed scan waits its turn
+        if not rows:
+            return 0
+        try:
+            text = self.ask("scout", "<data>\n" + describe(rows) + "\n</data>", now, task=self.SCAN_TASK)
+            if not text or "{" not in text:
+                raise ValueError("The scout's reply was not JSON: " + clean(text or "nothing", 100))
+            raw = json.loads(text[text.index("{"):text.rindex("}") + 1]).get("picks") or []
+        except Exception as e:
+            why = explain(e)
+            print(f"Model call problem: scout scan {why}", flush=True)
+            self.put("last:scout", {"t": now, "text": "", "error": "Call failed: " + why})
+            return 0
+        known = {r["symbol"]: r for r in rows}
+        with self.lock:
+            keep, have = self.picks(), set()
+            for p in keep:
+                if p["status"] == "new" or now - p.get("t", 0) < 86400: have.add(p["symbol"])  # no repeats within a day
+            added = 0
+            for item in raw:
+                sym = str(item.get("symbol", "")).upper() if isinstance(item, dict) else ""
+                if added < 3 and sym in known and sym not in have:
+                    have.add(sym)
+                    r = known[sym]
+                    keep.append({"symbol": sym, "kind": r["kind"], "price": r["price"], "pct": r["pct"],
+                                 "why": clean(item.get("why", ""), 160), "t": now, "status": "new"})
+                    added += 1
+            self.put("picks", keep[-30:])
+        return added
+
+    def set_pick(self, sym, status, by="you"):
+        """status: 'added' or 'dismissed'. `by` is who approved it: a person today. Later the Desk Lead could."""
+        with self.lock:
+            keep = self.picks()
+            for p in keep:
+                if p["symbol"] == sym and p["status"] == "new":
+                    p["status"], p["by"] = status, by
+            self.put("picks", keep)
+
     # --- once a day, never touches trading ---
     def daily(self, rows, now=None):
         day = datetime.fromtimestamp(now or time.time(), timezone.utc).strftime("%Y-%m-%d")
@@ -233,4 +289,4 @@ class Team:
                            "busy": r["id"] in self.busy, "model": self.get("model:" + r["id"], ""), "effective": self.model(r["id"]) if r["kind"] == "model" else "", "calls": self.get("calls:" + r["id"], 0),
                            "last": self.get("last:" + r["id"])})
         return {"configured": ok, "default_model": self.env.get("LLM_MODEL", ""), "cap": self.cap(),
-                "spent": round(self.spent(), 4), "paused": paused, "month": self.month(), "agents": agents}
+                "spent": round(self.spent(), 4), "paused": paused, "picks": [p for p in self.picks() if p["status"] == "new"][-6:], "scanned": self.get("scan_t", 0), "month": self.month(), "agents": agents}
