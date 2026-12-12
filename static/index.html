@@ -64,6 +64,12 @@ input{font:inherit;color:var(--ink);background:var(--soft);border:1px solid var(
 @keyframes flow{to{stroke-dashoffset:-36}}
 @keyframes ping{0%{transform:scale(.7);opacity:.9}100%{transform:scale(1.7);opacity:0}}
 @keyframes blink{96%{transform:scaleY(.15)}}
+@keyframes eqi{0%,100%{transform:scaleY(.2)}50%{transform:scaleY(.5)}}
+@keyframes eqb{0%,100%{transform:scaleY(.2)}50%{transform:scaleY(1)}}
+.bar{transform-box:fill-box;transform-origin:center;transform:scaleY(.2)}
+.lv-off .bar{opacity:.35}
+.run .lv-idle .bar{animation:eqi 3.4s ease-in-out infinite}
+.run .lv-busy .bar{animation:eqb .9s ease-in-out infinite}
 .run .bob{animation:bob 2.6s ease-in-out infinite}
 .run .flow{stroke-dasharray:4 14;stroke-linecap:round;animation:flow 1.2s linear infinite}
 .run .ping{transform-box:fill-box;transform-origin:center;animation:ping 2s ease-out infinite}
@@ -131,11 +137,11 @@ input{font:inherit;color:var(--ink);background:var(--soft);border:1px solid var(
 <aside class="side">
 <section class="card col review" id="review"><h2>Decision review</h2><div class="mute" id="why">No decision yet.</div><div class="inset"><div class="kv"><span>Order</span><span id="rorder">–</span></div><div class="kv"><span>Fill price</span><span id="rprice">–</span></div><div class="kv"><span>Risk gate</span><strong id="rgate">–</strong></div></div><div class="inset"><strong>Exit rules</strong><div class="small mute" id="exits">–</div><div id="position">–</div></div></section>
 <section class="card col floorcard"><div class="row"><h2>Team floor</h2><strong class="small" style="color:var(--accent)" id="fstate">–</strong></div>
-<div id="floor"><svg viewBox="0 0 300 270" role="img" aria-label="Team floor: the agent team around the market you are viewing. Bots that are on are lit; bots that are off are dim.">
+<div id="floor"><svg id="floorsvg" viewBox="0 0 300 190" role="img" aria-label="Team floor: the agent team and what each bot is doing. Bots that are on are lit; bots that are off are dim; moving bars mean a bot is working.">
 <g id="spokes" fill="none" stroke-width="2"></g>
-<circle class="ping" cx="150" cy="135" r="26" fill="none" stroke-width="2" style="stroke:var(--accent)"/><circle cx="150" cy="135" r="24" style="fill:var(--glow);stroke:var(--accent)"/><text x="150" y="139" text-anchor="middle" font-size="12" font-weight="700" style="fill:var(--ink)" id="hub">BTC</text>
-<defs><g id="bot"><path d="M0 -22V-30" stroke-width="2" style="stroke:var(--accent)"/><circle cy="-32" r="3" style="fill:var(--accent)"/><rect x="-24" y="-22" width="48" height="40" rx="19" stroke-width="1.5" style="fill:var(--soft);stroke:var(--accent)"/><rect x="-12" y="-10" width="7" height="10" rx="3.5" style="fill:var(--accent)"/><rect x="5" y="-10" width="7" height="10" rx="3.5" style="fill:var(--accent)"/><path d="M-8 9H8" stroke-width="2" stroke-linecap="round" style="stroke:var(--mute)"/></g></defs>
-<g id="nodes"></g>
+<circle class="ping" cx="150" cy="34" r="24" fill="none" stroke-width="2" style="stroke:var(--accent)"/><circle cx="150" cy="34" r="22" style="fill:var(--glow);stroke:var(--accent)"/><text x="150" y="38" text-anchor="middle" font-size="12" font-weight="700" style="fill:var(--ink)" id="hub">BTC</text>
+<defs><g id="bot"><path d="M0 -22V-30" stroke-width="2" style="stroke:var(--accent)"/><circle cy="-32" r="3" style="fill:var(--accent)"/><rect x="-24" y="-22" width="48" height="40" rx="19" stroke-width="1.5" style="fill:var(--soft);stroke:var(--accent)"/><rect class="eye" x="-12" y="-10" width="7" height="10" rx="3.5" style="fill:var(--accent)"/><rect class="eye" x="5" y="-10" width="7" height="10" rx="3.5" style="fill:var(--accent)"/><path d="M-8 9H8" stroke-width="2" stroke-linecap="round" style="stroke:var(--mute)"/></g></defs>
+<g id="nodes"></g><g id="botrows"></g>
 </svg></div><div class="inset" id="activity">Connecting…</div></section>
 <section class="card col crewcard" aria-label="Agent roles"><h2>Agents</h2><div id="crew"></div></section>
 </aside>
@@ -204,6 +210,8 @@ async function refresh(){
   if(ys.length>1){const lo=Math.min(...ys),hi=Math.max(...ys);
     $('spark').innerHTML='<path fill="none" stroke-width="2" vector-effect="non-scaling-stroke" style="stroke:var(--accent)" d="M'+ys.map((y,i)=>i/(ys.length-1)*240+' '+(44-(y-lo)/((hi-lo)||1)*40)).join('L')+'"/>'}
   $('floor').className=running?'run':'';
+  if(thinkNow!==!!s.thinking){thinkNow=!!s.thinking;drawFloor()}
+  if(s.thinking)loadTeam();
   set('fstate',halted?'Paused':s.ready&&!s.open?'Market closed':!running?'Waiting':s.thinking?'Thinking':'Watching');
   set('activity',halted?'Team is halted':s.ready&&!s.open?'US stock market is closed. Orders wait for 9:30 am New York time.':!running?'Waiting for good prices':s.thinking?'The team is deciding':'The team is watching for the next 15-minute candle');
   $('rows').replaceChildren(...s.log.map(e=>{const tr=document.createElement('tr');
@@ -312,13 +320,26 @@ addEventListener('hashchange',view);view();setInterval(loadWatch,30000);
 const SHORT={scout:'Scout',news:'News',chart:'Chart',skeptic:'Skeptic',lead:'Lead',gate:'Gate',riskai:'Risk AI',journal:'Journal',coach:'Coach'};
 const STATE={on:'On',off:'Off',locked:'Always on','needs model':'Needs a model',paused:'Paused'};
 let crew=null;const openRows=new Set();
+const WORD={scout:'Scanning',news:'Reading news',chart:'Reading',skeptic:'Doubting',lead:'Deciding',gate:'Checking',riskai:'Reviewing',journal:'Writing',coach:'Coaching'};
+let thinkNow=false,floorSig='';
 function drawFloor(){
-  if(!crew)return;const n=crew.agents.length;let sp='',nd='';
-  crew.agents.forEach((a,i)=>{
-    const t=-Math.PI/2+i*2*Math.PI/n,x=150+112*Math.cos(t),y=135+90*Math.sin(t),live=a.state==='on'||a.state==='locked';
-    sp+=`<path ${live?'class="flow"':''} d="M${x.toFixed(1)} ${y.toFixed(1)}L150 135" style="stroke:var(${live?'--accent':'--line'})" ${live?'stroke-width="3"':''}/>`;
-    nd+=`<g transform="translate(${x.toFixed(1)} ${y.toFixed(1)}) scale(.55)" opacity="${live?1:.35}"><g class="bob"><use href="#bot"/></g><text y="46" text-anchor="middle" font-size="17" style="fill:var(--ink)">${SHORT[a.id]||''}</text></g>`});
-  $('spokes').innerHTML=sp;$('nodes').innerHTML=nd;
+  if(!crew)return;const ag=crew.agents,n=ag.length,live=a=>a.state==='on'||a.state==='locked';
+  const anyBusy=ag.some(a=>a.busy),busy=a=>live(a)&&(a.busy||(a.id==='gate'&&thinkNow&&!anyBusy));
+  const sig=ag.map(a=>a.id+a.state+(busy(a)?1:0)).join();
+  if(sig===floorSig)return;floorSig=sig;
+  const step=Math.min(32,270/n);let sp='',nd='',rw='',y=128;
+  ag.forEach((a,i)=>{
+    const x=150+(i-(n-1)/2)*step,on=live(a);
+    sp+=`<path ${on?'class="flow"':''} d="M150 56L${x.toFixed(1)} 78" style="stroke:var(${on?'--accent':'--line'})" ${on?'stroke-width="2"':''}/>`;
+    nd+=`<g transform="translate(${x.toFixed(1)} 98) scale(.42)" opacity="${on?1:.35}"><title>${a.name}</title><g class="${on?'bob':''}"><use href="#bot"/></g></g>`});
+  ag.filter(live).forEach((a,k)=>{
+    const lvl=busy(a)?'busy':'idle',word=lvl==='busy'?(WORD[a.id]||'Working'):a.kind==='code'?'Ready':'Waiting';let bars='';
+    for(let b=0;b<11;b++)bars+=`<rect class="bar" x="${86+b*12}" y="-10" width="6" height="20" rx="3" style="fill:var(--accent);animation-duration:${(lvl==='busy'?.7+((b*7+k*3)%5)*.15:2.6+((b*7+k*3)%5)*.4).toFixed(2)}s;animation-delay:-${(((b*3+k)%6)*.17).toFixed(2)}s"/>`;
+    rw+=`<g class="lv-${lvl}" transform="translate(0 ${y})"><circle cx="14" cy="0" r="4" style="fill:var(--accent)"/><text x="26" y="4" font-size="12" style="fill:var(--ink)">${SHORT[a.id]||a.name}</text>${bars}<text x="292" y="4" text-anchor="end" font-size="11" style="fill:var(--mute)">${word}</text></g>`;y+=26});
+  const off=ag.filter(a=>!live(a)).map(a=>SHORT[a.id]||a.name);
+  if(off.length){rw+=`<text x="14" y="${y-1}" font-size="11" style="fill:var(--mute)">Off · ${off.join(', ')}</text>`;y+=20}
+  $('floorsvg').setAttribute('viewBox',`0 0 300 ${y-8}`);
+  $('spokes').innerHTML=sp;$('nodes').innerHTML=nd;$('botrows').innerHTML=rw;
 }
 function renderCrew(){
   const t=crew,money2=n=>'$'+n.toFixed(2);

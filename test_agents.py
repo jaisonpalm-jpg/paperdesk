@@ -170,6 +170,24 @@ class OpenRouterTests(unittest.TestCase):
         t.ask("chart", "x")
         self.assertAlmostEqual(t.spent(), (1000 * 1.0 + 100 * 4.0) / 1e6)
 
+    def test_a_role_shows_as_busy_only_while_its_call_is_in_flight(self):
+        seen = []
+        holder = {}
+
+        def call(url, body, headers):
+            seen.append({a["id"] for a in holder["t"].snapshot()["agents"] if a["busy"]})
+            return fake(REPLIES, [])(url, body, headers)
+        t = Team(":memory:", call, dict(ENV), lambda c, h: {"action": "HOLD", "usd": 0, "why": "rules"})
+        holder["t"] = t
+        t.decide(CLOSES, 0)
+        self.assertEqual(seen, [{"chart"}, {"skeptic"}, {"lead"}])
+        self.assertFalse(any(a["busy"] for a in t.snapshot()["agents"]))
+
+    def test_a_failing_call_does_not_leave_a_role_busy(self):
+        t, _ = team(replies={})
+        t.note("chart", "x")
+        self.assertFalse(any(a["busy"] for a in t.snapshot()["agents"]))
+
     def test_models_can_be_set_per_role_with_variables(self):
         t, seen = self.spy({})
         t.env["LLM_MODEL_LEAD"] = "moonshotai/kimi-k3.1-pro"

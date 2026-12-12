@@ -52,6 +52,7 @@ class Team:
         """call(url, body, headers) -> parsed JSON. fallback(closes, held) decides when the team can't."""
         self.call, self.env, self.fallback, self.news = call, env, fallback, news
         self.lock = threading.RLock()
+        self.busy = set()  # roles with a model call in flight, so the floor can show who is working
         self.db = sqlite3.connect(path, check_same_thread=False)
         self.db.execute("CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT)")
 
@@ -117,7 +118,11 @@ class Team:
             body["usage"] = {"include": True}  # OpenRouter then reports the real cost of each call
             effort = self.env.get("LLM_REASONING_EFFORT", "low")
             if effort in ("low", "medium", "high"): body["reasoning"] = {"effort": effort}
-        out = self.call(base + "/chat/completions", body, {"Authorization": "Bearer " + self.env["LLM_API_KEY"]})
+        with self.lock: self.busy.add(rid)
+        try:
+            out = self.call(base + "/chat/completions", body, {"Authorization": "Bearer " + self.env["LLM_API_KEY"]})
+        finally:
+            with self.lock: self.busy.discard(rid)
         text = str(out["choices"][0]["message"]["content"]).strip()
         use = out.get("usage") or {}
         real = use.get("cost")
@@ -199,7 +204,7 @@ class Team:
             on = self.is_on(r["id"])
             state = "locked" if r["kind"] == "code" else "off" if not on else "needs model" if not ok else "paused" if paused else "on"
             agents.append({"id": r["id"], "name": r["name"], "job": r["job"], "kind": r["kind"], "on": on, "state": state,
-                           "model": self.get("model:" + r["id"], ""), "calls": self.get("calls:" + r["id"], 0),
+                           "busy": r["id"] in self.busy, "model": self.get("model:" + r["id"], ""), "calls": self.get("calls:" + r["id"], 0),
                            "last": self.get("last:" + r["id"])})
         return {"configured": ok, "default_model": self.env.get("LLM_MODEL", ""), "cap": self.cap(),
                 "spent": round(self.spent(), 4), "paused": paused, "month": self.month(), "agents": agents}
