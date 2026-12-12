@@ -14,7 +14,7 @@ COMMON = ("This is a PAPER trading desk: simulated money, real market prices. Yo
 ROLES = [
     dict(id="scout", name="Market Scout", job="Spots what moved and how fast", on=False, kind="model",
          prompt="You are the Market Scout. From the price facts, say what moved, how fast, and whether volatility is unusual."),
-    dict(id="news", name="News and Catalyst Analyst", job="Reads official headlines for catalysts", on=False, kind="model",
+    dict(id="news", name="News and Catalyst Analyst", job="Reads headlines for the market it is judging", on=False, kind="model",
          prompt="You are the News and Catalyst Analyst. From the headlines, say whether any could move the market in question soon. If none could, say so."),
     dict(id="chart", name="Chart and Setup Analyst", job="Reads the chart and names the setup", on=True, kind="model",
          prompt="You are the Chart and Setup Analyst. From the 15-minute closes, name the setup (trend, range, breakout, reversal) and say which side it favors, or that it favors neither."),
@@ -180,7 +180,7 @@ class Team:
         if scout: parts.append("Market Scout: " + scout); notes["scout"] = clean(scout, 200)
         heads = []
         if self.is_on("news") and self.news:
-            try: heads = [clean(h, 160) for h in self.news()[:8]]
+            try: heads = [clean(h, 160) for h in self.news(symbol or 'BTC/USD')[:8]]
             except Exception: pass
         news = self.note("news", "<data>" + " | ".join(heads) + "</data>", now) if heads else None
         if news: parts.append("News: " + news); notes["news"] = clean(news, 200)

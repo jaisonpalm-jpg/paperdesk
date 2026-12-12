@@ -6,7 +6,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from watch import Watch
 from agents import Team
-import scan, stats
+import news as news_mod, scan, stats
 
 SYMBOL = "BTC/USD"  # Bitcoin is always watched; it also keeps the original saved-state names
 SYMBOLS = "BTC/USD,ETH/USD,SPY,QQQ"  # override with the SYMBOLS variable. Crypto and stocks get separate desks.
@@ -635,7 +635,8 @@ def main():
     def headlines():
         return [n["title"] for n in watch.snapshot().get("news", [])]
 
-    team = Team(STORE / "team.db", get_json, os.environ, momentum_agent, headlines)
+    keys = {"APCA-API-KEY-ID": os.environ["APCA_API_KEY_ID"], "APCA-API-SECRET-KEY": os.environ["APCA_API_SECRET_KEY"]} if stock_keys() else {}
+    team = Team(STORE / "team.db", get_json, os.environ, momentum_agent, news_mod.SymbolNews(get_json, keys, headlines))
     crypto, stocks = parse_symbols(os.environ.get("SYMBOLS") or SYMBOLS)
     desks = {"crypto": Desk(STORE / "desk.db", team.decide, "Agent team", crypto)}
     desks["stocks"] = Desk(STORE / "stocks.db", team.decide, "Agent team", stocks or ["SPY", "QQQ"])
