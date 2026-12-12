@@ -48,11 +48,12 @@ svg{display:block;width:100%}
 #chart{height:260px}
 #err{color:var(--down);font-weight:600}#err:empty{display:none}
 .tabbar{display:none}
-#watch{display:none;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;align-items:start}
-body.watching #watch{display:grid}body.watching .layout{display:none}
+#watch,#settings{display:none;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;align-items:start}
+body.watching #watch,body.settingsview #settings{display:grid}body.watching .layout,body.settingsview .layout{display:none}
 #deskbar{display:flex;gap:12px;flex-wrap:wrap;align-items:center}#symbols button{flex-direction:column;align-items:flex-start;gap:0;min-height:48px;padding:4px 16px}
 #symbols button small{font-weight:500;color:var(--mute)}
-body.watching #deskbar{display:none}
+body.watching #deskbar,body.settingsview #deskbar{display:none}
+#settings .card{display:flex;flex-direction:column;gap:12px}#settings label{display:flex;flex-direction:column;gap:4px;font-size:13px}#settings .fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}#settings input{width:100%}#settings a{color:var(--accent)}#settings a.btn{color:var(--ink);text-decoration:none}#capform2{display:flex;gap:8px;align-items:flex-end}#capform2 label{flex:1}
 #watch .card{display:flex;flex-direction:column;gap:12px}#newscard,#copycard{grid-column:1/-1}
 #watch a{color:var(--accent)}
 form{display:flex;gap:8px;flex-wrap:wrap}
@@ -69,13 +70,13 @@ input{font:inherit;color:var(--ink);background:var(--soft);border:1px solid var(
 .run .eye{transform-box:fill-box;transform-origin:center;animation:blink 4s infinite}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;scroll-behavior:auto!important}}
 @media (max-width:900px){.crewcard{order:4}.team{grid-template-columns:1fr;display:contents}#team .agent{order:5}.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.layout{grid-template-columns:1fr}.main,.side{display:contents}.balance{order:1}.chartcard{order:2}.floorcard{order:3}.team{order:5}.review{order:6}.journal{order:7}.stats{order:8}}
-@media (max-width:900px){#watch{grid-template-columns:1fr}}
+@media (max-width:900px){#watch,#settings{grid-template-columns:1fr}}
 @media (max-width:600px){.wrap{padding:16px 16px 100px}.stats,header nav{display:none}
 .tabbar{display:flex;position:fixed;left:12px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom));background:var(--card);border:1px solid var(--line);border-radius:999px;box-shadow:var(--shadow);z-index:2}
 .tabbar a{flex:1;justify-content:center;font-weight:600}}
 </style></head><body><div class="wrap" id="top">
 <header class="card row" style="padding:10px 18px">
-<div class="row"><h1>Agent Desk</h1><nav aria-label="Main"><a href="#top">Desk</a><a href="#team">Agents</a><a href="#journal">Journal</a><a href="#watch">Watchlist</a></nav></div>
+<div class="row"><h1>Agent Desk</h1><nav aria-label="Main"><a href="#top">Desk</a><a href="#team">Agents</a><a href="#journal">Journal</a><a href="#watch">Watchlist</a><a href="#settings">Settings</a></nav></div>
 <div class="row"><span class="badge" style="color:var(--accent)">PAPER · no real money</span>
 <div class="group" role="group" aria-label="Color palette" id="palettes">
 <button data-v="slate"><span class="dot" style="background:#cdf27e"></span>Slate</button><button data-v="dusk"><span class="dot" style="background:#ffb59e"></span>Dusk</button><button data-v="mist"><span class="dot" style="background:#6a47e0"></span>Mist</button></div></div>
@@ -92,6 +93,16 @@ input{font:inherit;color:var(--ink);background:var(--soft);border:1px solid var(
 <section class="card" id="copycard"><h2>Copy test</h2><div class="small mute">What if you had bought each disclosed purchase at the next market open after it was filed? Compared with SPY (the S&amp;P 500 fund) over the same days. Equal amounts, 0.2% assumed cost. Past results don't predict future ones.</div><div id="copy" class="col"></div></section>
 <section class="card" id="newscard"><h2>Official news</h2><div class="small mute" id="newsnote"></div><div id="news" class="col scroll"></div></section>
 <div id="werr" class="down" role="status"></div>
+</main>
+<main id="settings" aria-label="Settings">
+<section class="card"><h2>AI team</h2><div class="small mute" id="aistatus">–</div>
+<div class="kv"><span>Spent this month (estimate)</span><span id="aispent">–</span></div>
+<form id="capform2"><label>Monthly spend cap, dollars<input name="cap" type="number" min="0" max="1000" step="1" inputmode="decimal" required></label><button class="btn">Save cap</button></form>
+<div class="small mute">Switch each bot on or off, and give it its own model, from the Agents list on the <a href="#top">Desk</a> page. The model key and address are set on the server and never shown here.</div><div class="small" id="capmsg" role="status"></div></section>
+<section class="card"><h2>Risk limits</h2><div class="small mute">Plain code that applies to every order, in both desks. The agents cannot change them. Changes take effect at the next price check.</div>
+<form id="limitform"><div class="fields" id="limitfields"></div><div class="row"><button class="btn">Save limits</button><button type="button" class="btn" id="limitdef">Reset to defaults</button></div></form><div class="small" id="limitmsg" role="status"></div></section>
+<section class="card"><h2>Markets watched</h2><div id="mkts" class="small"></div><div class="small mute">To add or remove markets, change the SYMBOLS variable on the server (for example BTC/USD,ETH/USD,SPY,QQQ). Stocks need the Alpaca paper keys.</div></section>
+<section class="card"><h2>Account</h2><div class="small mute">Paper money only. Sign out here on a shared device.</div><a class="btn" style="display:inline-flex;align-items:center;justify-self:start;width:fit-content" href="/logout">Sign out</a></section>
 </main>
 <div class="layout">
 <div class="main">
@@ -126,7 +137,7 @@ input{font:inherit;color:var(--ink);background:var(--soft);border:1px solid var(
 <section class="card col crewcard" aria-label="Agent roles"><h2>Agents</h2><div id="crew"></div></section>
 </aside>
 </div></div>
-<nav class="tabbar" aria-label="Sections"><a href="#top">Desk</a><a href="#team">Agents</a><a href="#watch">Watch</a><a href="#review">Review</a><a href="#journal">Journal</a></nav>
+<nav class="tabbar" aria-label="Sections"><a href="#top">Desk</a><a href="#team">Agents</a><a href="#watch">Watch</a><a href="#journal">Journal</a><a href="#settings">Settings</a></nav>
 <script>
 const $=id=>document.getElementById(id);
 const money=n=>n==null?'–':'$'+n.toLocaleString(undefined,{maximumFractionDigits:0});
@@ -259,8 +270,30 @@ async function loadWatch(){
     else if(w.analyst){const b=el('button','Analyze','btn');b.onclick=()=>{b.disabled=true;b.textContent='Reading…';send('api/analyze',{link:n.link})};box.append(b)}
     return box}));
 }
-function view(){const on=location.hash==='#watch';document.body.classList.toggle('watching',on);
-  if(on){scrollTo(0,0);loadWatch()}else if(location.hash){const t=document.querySelector(location.hash);if(t)t.scrollIntoView()}}
+const LABELS={max_order:['Largest single buy','$',1],max_symbol:['Most in one market','% of balance',100],max_total:['Most in all markets','% of balance',100],daily_loss:['Daily loss stop','$ lost today',1],
+  stop_loss:['Stop-loss','% down',100],take_arm:['Start watching for a turn at','% up',100],pullback:['Take profit after a drop of','% from the high',100],cool_off:['Pause after an exit','minutes',1/60]};
+let limits=null;
+async function loadSettings(){
+  await loadTeam(true);
+  try{const r=await fetch('api/limits');if(!r.ok)throw 0;const o=await r.json();limits=o.limits;
+    $('limitfields').replaceChildren(...Object.entries(LABELS).map(([k,[name,unit,f]])=>{const l=el('label',name+' ('+unit+')'),i=el('input');
+      i.type='number';i.name=k;i.step='any';i.inputMode='decimal';i.required=true;i.value=+(limits[k].value*f).toFixed(4);
+      i.min=+(limits[k].min*f).toFixed(4);i.max=+(limits[k].max*f).toFixed(4);l.append(i);return l}));
+    $('mkts').replaceChildren(...Object.entries(o.symbols).map(([k,v])=>el('div',(k==='crypto'?'Crypto: ':'Stocks: ')+v.map(short).join(', '))))}
+  catch(e){set('limitmsg','Could not load the limits.')}
+  if(crew){const t=crew;set('aistatus',!t.configured?'No AI model is connected, so the rules agent trades.':t.paused?'Paused: the monthly cap is reached.':'Connected. Default model: '+t.default_model+'.');
+    set('aispent','$'+t.spent.toFixed(2)+' of $'+t.cap.toFixed(2));$('capform2').elements.cap.value=t.cap}
+}
+async function saveLimits(values){
+  try{const r=await fetch('api/limits',{method:'POST',headers:{'X-Desk':'1'},body:JSON.stringify(values)});if(!r.ok)throw 0;const o=await r.json();
+    set('limitmsg',o.error||'Saved.');if(!o.error)loadSettings()}catch(e){set('limitmsg','That change did not go through.')}
+}
+$('limitform').onsubmit=e=>{e.preventDefault();const v={};for(const [k,[,,f]] of Object.entries(LABELS))v[k]=Number(e.target.elements[k].value)/f;saveLimits(v)};
+$('limitdef').onclick=()=>{if(limits)saveLimits(Object.fromEntries(Object.entries(limits).map(([k,x])=>[k,x.default])))};
+$('capform2').onsubmit=async e=>{e.preventDefault();await postTeam({cap:Number(e.target.elements.cap.value)});set('capmsg','Saved.');loadSettings()};
+function view(){const h=location.hash,on=h==='#watch',cfg=h==='#settings';document.body.classList.toggle('watching',on);document.body.classList.toggle('settingsview',cfg);
+  if(cfg){scrollTo(0,0);loadSettings()}
+  else if(on){scrollTo(0,0);loadWatch()}else if(location.hash){const t=document.querySelector(location.hash);if(t)t.scrollIntoView()}}
 addEventListener('hashchange',view);view();setInterval(loadWatch,30000);
 
 const SHORT={scout:'Scout',news:'News',chart:'Chart',skeptic:'Skeptic',lead:'Lead',gate:'Gate',riskai:'Risk AI',journal:'Journal',coach:'Coach'};

@@ -100,3 +100,7 @@ Two separate desks, each with its own paper balance ($100,000), exposure limits,
 - Stock prices need the free Alpaca paper keys (`APCA_API_KEY_ID`, `APCA_API_SECRET_KEY`) and use the free IEX feed, which covers part of the market. Without keys the Stocks desk just shows "Needs your Alpaca paper keys".
 - Limits per desk: at most 25% of the balance in one symbol, 50% in total, $5,000 a buy. Assumed cost per fill is 0.25% for crypto and 0.05% for stocks.
 - Halt stops both desks. The agent team and the spend cap are shared. More symbols means more model calls and more cost.
+
+## Settings
+
+The Settings page (menu at the top, or the tab bar on a phone) holds the AI spend cap and the risk limits: largest buy, most in one market, most in all markets, daily loss stop, stop-loss, take-profit trigger and pullback, and the pause after an exit. Each has hard bounds, applies to both desks, and survives restarts. Reset to defaults puts them back. The markets watched are set with the `SYMBOLS` variable, and the model key and address stay on the server.

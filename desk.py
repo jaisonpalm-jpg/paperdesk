@@ -22,6 +22,10 @@ STOP_LOSS = 0.015          # sell everything when the position is down this much
 TAKE_PROFIT_ARM = 0.008    # once up this much, start watching for the turn
 PULLBACK = 0.003           # ...and sell when price drops this far from its high
 COOL_OFF = 3600            # seconds without new buys after an automatic exit
+# The numbers above are the defaults. These can be changed in the app, inside these bounds: name -> (default, lowest, highest).
+LIMITS = {"max_order": (MAX_ORDER, 100, 50_000), "max_symbol": (MAX_SYMBOL_EXPOSURE, 0.05, 1), "max_total": (MAX_EXPOSURE, 0.05, 1),
+          "daily_loss": (DAILY_LOSS_STOP, 50, 50_000), "stop_loss": (STOP_LOSS, 0.002, 0.10), "take_arm": (TAKE_PROFIT_ARM, 0.001, 0.10),
+          "pullback": (PULLBACK, 0.001, 0.05), "cool_off": (COOL_OFF, 0, 86_400)}
 DATA = "https://data.alpaca.markets/v1beta3/crypto/us"
 STOCK_DATA = "https://data.alpaca.markets/v2/stocks"
 HERE = Path(__file__).parent
@@ -188,11 +192,11 @@ class Desk:
         if not 0 < m["bid"] <= m["ask"] <= m["bid"] * 1.01: return "quote looks wrong"
         if not math.isfinite(usd) or usd <= 0: return "bad order size"
         if action == "SELL": return None if qty > 0 else "nothing to sell"
-        if self.get("day_start", equity) - equity >= DAILY_LOSS_STOP: return "daily loss stop"
+        if self.get("day_start", equity) - equity >= self.limit("daily_loss"): return "daily loss stop"
         if now < self.get(pos("cool_until", sym), 0): return "cooling off after an exit"
-        if usd > MAX_ORDER: return "over max order size"
+        if usd > self.limit("max_order"): return "over max order size"
         if usd * (1 + fee_of(sym)) > cash: return "not enough paper cash"
-        if qty * m["bid"] + usd > equity * MAX_SYMBOL_EXPOSURE or self.exposure() + usd > equity * MAX_EXPOSURE:
+        if qty * m["bid"] + usd > equity * self.limit("max_symbol") or self.exposure() + usd > equity * self.limit("max_total"):
             return "over max exposure"
         return None
 
@@ -244,19 +248,19 @@ class Desk:
             return  # nothing can be sold while the stock market is shut
         peak = self.get(pos("peak", sym), None)
         why = None
-        if gain <= -STOP_LOSS:
+        if gain <= -self.limit("stop_loss"):
             why = f"Stop-loss: position down {-gain:.2%} after fees."
-        elif peak or gain >= TAKE_PROFIT_ARM:
+        elif peak or gain >= self.limit("take_arm"):
             peak = max(peak or 0, m["bid"])
             self.put(pos("peak", sym), peak)
             # the gain > 0 check leaves a gap down below break-even to the stop-loss
-            if m["bid"] <= peak * (1 - PULLBACK) and gain > 0:
+            if m["bid"] <= peak * (1 - self.limit("pullback")) and gain > 0:
                 why = f"Take profit: price turned down from {peak:,.2f}, locking in {gain:.2%} after fees."
         if not why: return
         cash, btc, _ = self.account(sym)
         usd = btc * m["bid"]
         for k, v in (("cash", cash + usd * (1 - fee_of(sym))), (pos("btc", sym), 0.0), (pos("cost", sym), 0.0),
-                     (pos("peak", sym), None), (pos("cool_until", sym), now + COOL_OFF)):
+                     (pos("peak", sym), None), (pos("cool_until", sym), now + self.limit("cool_off"))):
             self.put(k, v)
         self.log(now, "SELL", usd, m["bid"], why, "Filled on paper", sym)
 
@@ -306,6 +310,25 @@ class Desk:
             rows = self.db.execute("SELECT " + ", ".join(self.COLUMNS) + " FROM log WHERE action != 'HOLD' ORDER BY t DESC LIMIT ?", (n,)).fetchall()
         return [dict(zip(self.COLUMNS, r)) for r in rows]
 
+    def limit(self, name):
+        default, lo, hi = LIMITS[name]
+        v = self.get("limits", {}).get(name)
+        return v if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and lo <= v <= hi else default
+
+    def limits(self):
+        return {n: {"value": self.limit(n), "default": d, "min": lo, "max": hi} for n, (d, lo, hi) in LIMITS.items()}
+
+    def set_limits(self, values):
+        """All or nothing. Returns an error message, or "" when saved."""
+        if not isinstance(values, dict) or not values: return "Nothing to save."
+        for n, v in values.items():
+            if n not in LIMITS: return "Unknown setting."
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v): return "Enter numbers only."
+            if not LIMITS[n][1] <= v <= LIMITS[n][2]: return f"{n.replace('_', ' ').capitalize()} must be between {LIMITS[n][1]:g} and {LIMITS[n][2]:g}."
+        with self.lock:
+            self.put("limits", {**self.get("limits", {}), **values}); self.db.commit()
+        return ""
+
     def set_halt(self, value):
         with self.lock:
             self.put("halted", bool(value)); self.db.commit()
@@ -324,7 +347,7 @@ class Desk:
                                  "open": is_crypto(s) or us_market_open(now),
                                  "note": self.notes.get(s, "")} for s in self.symbols],
                     "open": is_crypto(sym) or us_market_open(now),
-                    "exits": {"stop": STOP_LOSS, "arm": TAKE_PROFIT_ARM, "pullback": PULLBACK, "gain": self.gain(sym),
+                    "exits": {"stop": self.limit("stop_loss"), "arm": self.limit("take_arm"), "pullback": self.limit("pullback"), "gain": self.gain(sym),
                               "watching": bool(self.get(pos("peak", sym), None)),
                               "cooling": max(0, self.get(pos("cool_until", sym), 0) - now)},
                     "hold_symbol": self.symbols[0], "vs_hold": equity / base[1] - btc_m["bid"] / base[0] if btc_m and base else None,
@@ -333,8 +356,8 @@ class Desk:
                     "ready": m is not None, "equity": equity if ready else None, "cash": cash, "btc": btc,
                     "today": equity - self.get("day_start", equity) if ready else None,
                     "open_pnl": btc * m["bid"] - self.get(pos("cost", sym), 0.0) if m else None,
-                    "exposure": self.exposure() / equity if ready else 0, "max_exposure": MAX_EXPOSURE,
-                    "loss_stop": DAILY_LOSS_STOP, "bid": m["bid"] if m else None,
+                    "exposure": self.exposure() / equity if ready else 0, "max_exposure": self.limit("max_total"),
+                    "loss_stop": self.limit("daily_loss"), "bid": m["bid"] if m else None,
                     "age": now - m["time"] if m else None,
                     "bars": m["bars"][-96:] if m else [],
                     "log": [dict(zip(self.COLUMNS, r)) for r in rows]}
@@ -417,6 +440,9 @@ def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None):
                 self.send(200, json.dumps(snap).encode())
             elif self.path == "/api/team" and team:
                 self.send(200, json.dumps(team.snapshot()).encode())
+            elif self.path == "/api/limits":
+                first = next(iter(desks.values()))
+                self.send(200, json.dumps({"limits": first.limits(), "symbols": {k: d.symbols for k, d in desks.items()}}).encode())
             elif self.path == "/api/watch" and watch:
                 self.send(200, json.dumps(watch.snapshot()).encode())
             elif urllib.parse.urlsplit(self.path).path == "/api/candles":
@@ -444,10 +470,24 @@ def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None):
                 return self.watch_post()
             if self.path == "/api/team" and team:
                 return self.team_post()
+            if self.path == "/api/limits":
+                return self.limits_post()
             if self.path not in ("/api/halt", "/api/resume"):
                 return self.send(403, b"{}")
             for d in desks.values(): d.set_halt(self.path == "/api/halt")
             self.send(200, b"{}")
+
+        def limits_post(self):
+            try:
+                size = int(self.headers.get("Content-Length", 0))
+                if not 0 < size <= 600: raise ValueError
+                body = json.loads(self.rfile.read(size))
+            except ValueError:
+                return self.send(400, b"{}")
+            error = ""
+            for d in desks.values():  # one set of limits for every desk
+                error = error or d.set_limits(body)
+            self.send(200, json.dumps({"error": error}).encode())
 
         def team_post(self):
             try:

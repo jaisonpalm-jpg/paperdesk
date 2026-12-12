@@ -1,4 +1,4 @@
-import time, unittest
+import json, time, unittest
 import desk as desk_mod
 from desk import Desk
 
@@ -198,3 +198,52 @@ class MultiMarketTests(unittest.TestCase):
         self.assertEqual(m["symbol"], "QQQ")
         self.assertTrue(all(u.startswith("https://data.alpaca.markets/v2/stocks/") and "feed=iex" in u for u, _ in calls))
         self.assertTrue(all(h["APCA-API-KEY-ID"] == "id" for _, h in calls))
+
+
+class LimitTests(unittest.TestCase):
+    def test_limits_start_at_the_defaults_and_can_change(self):
+        d = Desk(":memory:", buyer(2000))
+        self.assertEqual(d.limit("max_order"), desk_mod.MAX_ORDER)
+        self.assertEqual(d.set_limits({"max_order": 1000}), "")
+        d.tick(market())
+        self.assertIn("over max order", d.snapshot()["log"][0]["verdict"])
+
+    def test_bad_values_are_refused_and_nothing_is_half_saved(self):
+        d = Desk(":memory:")
+        for bad in ({"max_order": 10}, {"max_order": 10**9}, {"stop_loss": "x"}, {"stop_loss": float("nan")}, {"nope": 1},
+                    {"max_order": True}, {}, {"max_order": 2000, "stop_loss": 5}):
+            self.assertTrue(d.set_limits(bad), bad)
+        self.assertEqual(d.limit("max_order"), desk_mod.MAX_ORDER)
+
+    def test_a_tighter_stop_loss_sells_sooner(self):
+        d = Desk(":memory:", buyer(2000)); d.set_limits({"stop_loss": 0.005})
+        d.tick(market()); d.tick(market(price=99_300, bar=2))  # about -0.7%, after fees
+        self.assertEqual(d.qty("BTC/USD"), 0)
+
+    def test_limits_survive_a_restart(self):
+        import tempfile, os
+        path = os.path.join(tempfile.mkdtemp(), "d.db")
+        Desk(path).set_limits({"daily_loss": 250})
+        self.assertEqual(Desk(path).limit("daily_loss"), 250)
+
+    def test_corrupt_saved_values_fall_back_to_the_defaults(self):
+        d = Desk(":memory:"); d.put("limits", {"max_order": "lots", "stop_loss": 99}); d.db.commit()
+        self.assertEqual(d.limit("max_order"), desk_mod.MAX_ORDER); self.assertEqual(d.limit("stop_loss"), desk_mod.STOP_LOSS)
+
+    def test_the_settings_api_updates_every_desk(self):
+        import threading, urllib.request, urllib.error
+        a, b = Desk(":memory:"), Desk(":memory:", symbols=["SPY"])
+        srv = desk_mod.serve({"crypto": a, "stocks": b}, 0)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        base = f"http://127.0.0.1:{srv.server_address[1]}"
+        try:
+            post = lambda body, h={"X-Desk": "1"}: urllib.request.urlopen(urllib.request.Request(base + "/api/limits", json.dumps(body).encode(), h))
+            self.assertEqual(json.load(post({"max_order": 750}))["error"], "")
+            self.assertEqual((a.limit("max_order"), b.limit("max_order")), (750, 750))
+            self.assertTrue(json.load(post({"max_order": 1}))["error"])
+            with self.assertRaises(urllib.error.HTTPError) as c: post({"max_order": 900}, {})
+            self.assertEqual(c.exception.code, 403)
+            got = json.load(urllib.request.urlopen(base + "/api/limits"))
+            self.assertEqual(got["limits"]["max_order"]["value"], 750); self.assertEqual(got["symbols"]["stocks"], ["SPY"])
+        finally:
+            srv.shutdown(); srv.server_close()
