@@ -74,7 +74,8 @@ class Team:
         return True if r["kind"] == "code" else bool(self.get("on:" + rid, r["on"]))
 
     def model(self, rid):
-        return self.get("model:" + rid, "") or self.env.get("LLM_MODEL", "")
+        # the app's setting wins, then LLM_MODEL_<ROLE> (e.g. LLM_MODEL_LEAD), then LLM_MODEL
+        return self.get("model:" + rid, "") or self.env.get("LLM_MODEL_" + rid.upper(), "") or self.env.get("LLM_MODEL", "")
 
     def cap(self):
         return self.get("cap", number(self.env.get("TEAM_MONTHLY_CAP"), 10.0))
@@ -108,15 +109,21 @@ class Team:
     def ask(self, rid, user, now=None):
         """One model call for one role. Returns None, without calling anything, if it is off, unconfigured or paused."""
         if not (self.is_on(rid) and self.configured()) or self.paused(now): return None
-        body = {"model": self.model(rid), "max_tokens": 400,
+        base = self.env["LLM_BASE_URL"].rstrip("/")
+        body = {"model": self.model(rid), "max_tokens": int(number(self.env.get("LLM_MAX_TOKENS"), 1200)) or 1200,  # room for models that think first
                 "messages": [{"role": "system", "content": COMMON + " " + BY_ID[rid]["prompt"]},
                              {"role": "user", "content": user}]}
-        out = self.call(self.env["LLM_BASE_URL"].rstrip("/") + "/chat/completions", body,
-                        {"Authorization": "Bearer " + self.env["LLM_API_KEY"]})
+        if "openrouter.ai" in base:
+            body["usage"] = {"include": True}  # OpenRouter then reports the real cost of each call
+            effort = self.env.get("LLM_REASONING_EFFORT", "low")
+            if effort in ("low", "medium", "high"): body["reasoning"] = {"effort": effort}
+        out = self.call(base + "/chat/completions", body, {"Authorization": "Bearer " + self.env["LLM_API_KEY"]})
         text = str(out["choices"][0]["message"]["content"]).strip()
         use = out.get("usage") or {}
-        cost = ((use.get("prompt_tokens") or len(user) / 4) * number(self.env.get("LLM_PRICE_IN"), 1.0)
-                + (use.get("completion_tokens") or len(text) / 4) * number(self.env.get("LLM_PRICE_OUT"), 4.0)) / 1e6
+        real = use.get("cost")
+        cost = float(real) if isinstance(real, (int, float)) and not isinstance(real, bool) and 0 <= real < 10 else (
+            (use.get("prompt_tokens") or len(user) / 4) * number(self.env.get("LLM_PRICE_IN"), 1.0)
+            + (use.get("completion_tokens") or len(text) / 4) * number(self.env.get("LLM_PRICE_OUT"), 4.0)) / 1e6
         with self.lock:
             self.put("spent:" + self.month(now), self.spent(now) + cost)
             self.put("calls:" + rid, self.get("calls:" + rid, 0) + 1)

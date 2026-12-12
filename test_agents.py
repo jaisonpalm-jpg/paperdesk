@@ -140,6 +140,46 @@ class TeamTests(unittest.TestCase):
         self.assertIn("over max order", d.snapshot()["log"][0]["verdict"])
 
 
+class OpenRouterTests(unittest.TestCase):
+    OR = {**ENV, "LLM_BASE_URL": "https://openrouter.ai/api/v1"}
+
+    def spy(self, usage):
+        seen = []
+        def call(url, body, headers):
+            seen.append((url, body))
+            return {"choices": [{"message": {"content": "ok"}}], "usage": usage}
+        return Team(":memory:", call, dict(self.OR), lambda c, h: None), seen
+
+    def test_openrouter_is_asked_for_cost_and_low_reasoning_and_other_hosts_are_not(self):
+        t, seen = self.spy({})
+        t.ask("chart", "x")
+        url, body = seen[0]
+        self.assertEqual(url, "https://openrouter.ai/api/v1/chat/completions")
+        self.assertEqual((body["usage"], body["reasoning"], body["max_tokens"]), ({"include": True}, {"effort": "low"}, 1200))
+        other, seen2 = Team(":memory:", lambda u, b, h: seen2.append(b) or {"choices": [{"message": {"content": "ok"}}]}, dict(ENV), lambda c, h: None), []
+        other.ask("chart", "x")
+        self.assertNotIn("usage", seen2[0]); self.assertNotIn("reasoning", seen2[0])
+
+    def test_the_real_cost_from_openrouter_is_what_counts_toward_the_cap(self):
+        t, _ = self.spy({"cost": 0.0123, "prompt_tokens": 10**6, "completion_tokens": 10**6})
+        t.ask("chart", "x")
+        self.assertAlmostEqual(t.spent(), 0.0123)
+
+    def test_a_silly_cost_is_ignored_and_the_estimate_is_used(self):
+        t, _ = self.spy({"cost": -5, "prompt_tokens": 1000, "completion_tokens": 100})
+        t.ask("chart", "x")
+        self.assertAlmostEqual(t.spent(), (1000 * 1.0 + 100 * 4.0) / 1e6)
+
+    def test_models_can_be_set_per_role_with_variables(self):
+        t, seen = self.spy({})
+        t.env["LLM_MODEL_LEAD"] = "moonshotai/kimi-k3.1-pro"
+        t.ask("lead", "x"); t.ask("chart", "x")
+        self.assertEqual([b["model"] for _, b in seen], ["moonshotai/kimi-k3.1-pro", "base-model"])
+        t.set_agent("lead", model="app-pick")  # a pick made in the app wins
+        t.ask("lead", "x")
+        self.assertEqual(seen[-1][1]["model"], "app-pick")
+
+
 class TeamApiTests(unittest.TestCase):
     def setUp(self):
         import threading, urllib.request

@@ -104,3 +104,7 @@ Two separate desks, each with its own paper balance ($100,000), exposure limits,
 ## Settings
 
 The Settings page (menu at the top, or the tab bar on a phone) holds the AI spend cap and the risk limits: largest buy, most in one market, most in all markets, daily loss stop, stop-loss, take-profit trigger and pullback, and the pause after an exit. Each has hard bounds, applies to both desks, and survives restarts. Reset to defaults puts them back. Markets are added and removed there too (up to 6 per desk; stocks go to the Stocks desk, pairs like SOL/USD to the Crypto desk; each desk's first market is its benchmark and a market you hold can't be removed). Markets picked in the app are saved and win over the `SYMBOLS` variable, which only sets the starting list. The model key and address stay on the server.
+
+## Connecting OpenRouter
+
+Set these on the server: `LLM_BASE_URL=https://openrouter.ai/api/v1`, `LLM_API_KEY` (your key, set in the host's dashboard only) and `LLM_MODEL` (the default model). Give one bot a different model with `LLM_MODEL_<ROLE>`, for example `LLM_MODEL_LEAD` or `LLM_MODEL_SKEPTIC`; a model picked in the app's Agents list beats both. With OpenRouter the app asks for each call's real cost, so the spend cap counts real dollars; `LLM_PRICE_IN` and `LLM_PRICE_OUT` only matter for providers that don't report cost. `LLM_REASONING_EFFORT` (low, medium, high, or off) and `LLM_MAX_TOKENS` (default 1200) tune models that think before answering.
