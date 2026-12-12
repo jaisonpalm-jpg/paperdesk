@@ -90,3 +90,13 @@ Nine cards, all built and wired in. Each bot only advises; the code risk gate an
 A bot that is off makes no model calls and costs nothing. Turn bots on, and give each its own model name, from the cards in the app. With no model connected, or the Desk Lead off, the rules agent trades.
 
 Spend cap: set it in the app (default $10 a month, or `TEAM_MONTHLY_CAP`). Cost is estimated from token counts using `LLM_PRICE_IN` and `LLM_PRICE_OUT` (dollars per million tokens, default 1 and 4), so set them to your model's real prices. At the cap the bots pause; the Watchlist Analyze button has its own 20-a-day limit and is not counted.
+
+## Crypto and Stocks desks
+
+Two separate desks, each with its own paper balance ($100,000), exposure limits, daily loss stop, positions and journal. Switch with the Crypto / Stocks buttons at the top; the symbol buttons below them switch the chart.
+
+- Default symbols: BTC/USD and ETH/USD on the Crypto desk, SPY and QQQ on the Stocks desk. Change them with the `SYMBOLS` variable, e.g. `BTC/USD,ETH/USD,SPY,QQQ`. Bitcoin is always on the Crypto desk.
+- Crypto trades around the clock. Stocks only trade 9:30 to 4:00 New York time on weekdays; outside that, orders are blocked and exit rules wait. Holidays are not listed, but a stale price blocks orders then.
+- Stock prices need the free Alpaca paper keys (`APCA_API_KEY_ID`, `APCA_API_SECRET_KEY`) and use the free IEX feed, which covers part of the market. Without keys the Stocks desk just shows "Needs your Alpaca paper keys".
+- Limits per desk: at most 25% of the balance in one symbol, 50% in total, $5,000 a buy. Assumed cost per fill is 0.25% for crypto and 0.05% for stocks.
+- Halt stops both desks. The agent team and the spend cap are shared. More symbols means more model calls and more cost.

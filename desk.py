@@ -1,5 +1,5 @@
 """Paper trading desk. Real BTC prices, simulated money. No broker, no real orders."""
-import hashlib, hmac, json, math, os, sqlite3, threading, time, urllib.parse, urllib.request
+import hashlib, hmac, inspect, json, math, os, re, sqlite3, threading, time, urllib.parse, urllib.request
 from http.cookies import SimpleCookie
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -7,12 +7,15 @@ from pathlib import Path
 from watch import Watch
 from agents import Team
 
-SYMBOL = "BTC/USD"
+SYMBOL = "BTC/USD"  # Bitcoin is always watched; it also keeps the original saved-state names
+SYMBOLS = "BTC/USD,ETH/USD,SPY,QQQ"  # override with the SYMBOLS variable. Crypto and stocks get separate desks.
 START_CASH = 100_000.0
 MAX_ORDER = 5_000.0        # dollars per buy
-MAX_EXPOSURE = 0.50        # share of equity in BTC
+MAX_EXPOSURE = 0.50        # share of equity across ALL positions
+MAX_SYMBOL_EXPOSURE = 0.25 # share of equity in any one symbol
 DAILY_LOSS_STOP = 1_000.0  # blocks new buys for the rest of the UTC day
-FEE = 0.0025               # assumed fee per fill
+FEE = 0.0025               # assumed crypto fee per fill
+STOCK_FEE = 0.0005         # assumed cost per stock fill (no commission; spread and slippage)
 MAX_QUOTE_AGE = 120        # seconds
 # Exit rules. Gains are measured after both fees.
 STOP_LOSS = 0.015          # sell everything when the position is down this much
@@ -20,6 +23,7 @@ TAKE_PROFIT_ARM = 0.008    # once up this much, start watching for the turn
 PULLBACK = 0.003           # ...and sell when price drops this far from its high
 COOL_OFF = 3600            # seconds without new buys after an automatic exit
 DATA = "https://data.alpaca.markets/v1beta3/crypto/us"
+STOCK_DATA = "https://data.alpaca.markets/v2/stocks"
 HERE = Path(__file__).parent
 STORE = Path(os.environ.get("DATA_DIR") or HERE)  # on Railway, point this at the mounted volume
 SESSION_DAYS = 30
@@ -48,6 +52,46 @@ def parse_time(s):
 
 # chart range -> (candle size, how far back, how many to show)
 RANGES = {"1H": ("1Min", timedelta(hours=3), 60), "7D": ("2Hour", timedelta(days=7), 84), "1M": ("12Hour", timedelta(days=30), 60)}
+SYMBOL_OK = re.compile(r"^(?:[A-Z]{2,5}/USD|[A-Z]{1,5})$")
+
+
+def parse_symbols(text):
+    """'BTC/USD,ETH/USD,SPY' -> (crypto list, stock list). At most 6 each, no odd characters. Bitcoin is always watched."""
+    out = [s for s in dict.fromkeys(x.strip().upper() for x in str(text).split(",")) if SYMBOL_OK.match(s)]
+    crypto = [s for s in out if is_crypto(s)][:6]
+    return (crypto if SYMBOL in crypto else [SYMBOL] + crypto[:5]), [s for s in out if not is_crypto(s)][:6]
+
+
+def is_crypto(sym):
+    return "/" in sym
+
+
+def fee_of(sym):
+    return FEE if is_crypto(sym) else STOCK_FEE
+
+
+def us_market_open(now):
+    """Weekdays 9:30-16:00 New York time. Holidays are not listed; a stale quote blocks orders on those days."""
+    t = datetime.fromtimestamp(now, timezone.utc)
+
+    def sunday(month, n):
+        d = datetime(t.year, month, 1, tzinfo=timezone.utc)
+        return d + timedelta(days=(6 - d.weekday()) % 7 + 7 * (n - 1))
+    summer = sunday(3, 2).replace(hour=7) <= t < sunday(11, 1).replace(hour=6)
+    et = t - timedelta(hours=4 if summer else 5)
+    return et.weekday() < 5 and (9, 30) <= (et.hour, et.minute) < (16, 0)
+
+
+def stock_keys():
+    return bool(os.environ.get("APCA_API_KEY_ID") and os.environ.get("APCA_API_SECRET_KEY"))
+
+
+def source(sym, days):
+    """Where to ask for prices: (base address, extra query values, headers, how far back to look)."""
+    if is_crypto(sym):
+        return DATA, {}, {}, days
+    auth = {"APCA-API-KEY-ID": os.environ["APCA_API_KEY_ID"], "APCA-API-SECRET-KEY": os.environ["APCA_API_SECRET_KEY"]}
+    return STOCK_DATA, {"feed": "iex"}, auth, days * 3  # weekends and nights have no stock candles
 
 
 def candle(x):
@@ -57,47 +101,61 @@ def candle(x):
 _cache = {}
 
 
-def fetch_candles(name):
-    if name in _cache and time.time() - _cache[name][0] < 60:
-        return _cache[name][1]
+def fetch_candles(name, sym=SYMBOL):
+    if (name, sym) in _cache and time.time() - _cache[name, sym][0] < 60:
+        return _cache[name, sym][1]
     size, back, count = RANGES[name]
-    start = (datetime.now(timezone.utc) - back).strftime("%Y-%m-%dT%H:%M:%SZ")
-    q = urllib.parse.urlencode({"symbols": SYMBOL, "timeframe": size, "start": start, "limit": 1000, "sort": "desc"})
-    out = sorted(candle(x) for x in get_json(f"{DATA}/bars?{q}")["bars"].get(SYMBOL, []))[-count:]
-    _cache[name] = (time.time(), out)
+    base, extra, headers, _ = source(sym, 1)
+    start = (datetime.now(timezone.utc) - (back if is_crypto(sym) else back * 2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    q = urllib.parse.urlencode({"symbols": sym, "timeframe": size, "start": start, "limit": 1000, "sort": "desc", **extra})
+    out = sorted(candle(x) for x in get_json(f"{base}/bars?{q}", None, headers)["bars"].get(sym, []))[-count:]
+    _cache[name, sym] = (time.time(), out)
     return out
 
 
-def fetch_market():
-    start = (datetime.now(timezone.utc) - timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    q = urllib.parse.urlencode({"symbols": SYMBOL})
-    quote = get_json(f"{DATA}/latest/quotes?{q}")["quotes"][SYMBOL]
-    b = urllib.parse.urlencode({"symbols": SYMBOL, "timeframe": "15Min", "start": start, "limit": 200, "sort": "desc"})
-    bars = get_json(f"{DATA}/bars?{b}")["bars"][SYMBOL]
+def fetch_market(sym=SYMBOL):
+    base, extra, headers, days = source(sym, 2)
+    start = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    quote = get_json(f"{base}/latest/quotes?" + urllib.parse.urlencode({"symbols": sym, **extra}), None, headers)["quotes"][sym]
+    b = urllib.parse.urlencode({"symbols": sym, "timeframe": "15Min", "start": start, "limit": 200, "sort": "desc", **extra})
+    bars = get_json(f"{base}/bars?{b}", None, headers)["bars"][sym]
     now = time.time()
     closed = [(parse_time(x["t"]), float(x["c"])) for x in bars if parse_time(x["t"]) + 900 <= now]
-    return {"bid": float(quote["bp"]), "ask": float(quote["ap"]), "time": parse_time(quote["t"]), "bars": sorted(closed),
-            "candles": sorted(candle(x) for x in bars)[-96:]}
+    return {"symbol": sym, "bid": float(quote["bp"]), "ask": float(quote["ap"]), "time": parse_time(quote["t"]),
+            "bars": sorted(closed), "candles": sorted(candle(x) for x in bars)[-96:]}
 
 
 # --- agents: they only PROPOSE. {"action": BUY|SELL|HOLD, "usd": n, "why": str} ---
-def momentum_agent(closes, position_value):
+def momentum_agent(closes, position_value, symbol=SYMBOL):
     fast, slow = sum(closes[-8:]) / 8, sum(closes[-32:]) / 32
     if fast > slow:
-        return {"action": "BUY", "usd": 2000, "why": f"2h average {fast:,.0f} is above 8h average {slow:,.0f}."}
+        return {"action": "BUY", "usd": 2000, "why": f"2h average {fast:,.2f} is above 8h average {slow:,.2f}."}
     if fast < slow and position_value > 0:
-        return {"action": "SELL", "usd": position_value, "why": f"2h average {fast:,.0f} fell below 8h average {slow:,.0f}."}
+        return {"action": "SELL", "usd": position_value, "why": f"2h average {fast:,.2f} fell below 8h average {slow:,.2f}."}
     return {"action": "HOLD", "usd": 0, "why": "Trend is down and there is nothing to sell."}
 
 
+def pos(name, sym):
+    """State key for one symbol's position. Bitcoin keeps its original key names so saved desks carry over."""
+    return name if sym == SYMBOL else f"{name}|{sym}"
+
+
 class Desk:
-    def __init__(self, db_path, agent=momentum_agent, name="Momentum"):
-        self.agent, self.name = agent, name
+    def __init__(self, db_path, agent=momentum_agent, name="Momentum", symbols=None):
+        self.agent, self.name, self.symbols = agent, name, symbols or [SYMBOL]
         self.lock = threading.RLock()
-        self.market, self.error, self.thinking = None, "", False
+        self.markets, self.error, self.thinking, self.notes = {}, "", False, {}
         self.db = sqlite3.connect(db_path, check_same_thread=False)
         self.db.execute("CREATE TABLE IF NOT EXISTS state (k TEXT PRIMARY KEY, v TEXT)")
         self.db.execute("CREATE TABLE IF NOT EXISTS log (t REAL, action TEXT, usd REAL, price REAL, why TEXT, verdict TEXT)")
+        try:  # desks saved before multi-symbol get Bitcoin on their old rows
+            self.db.execute("ALTER TABLE log ADD COLUMN symbol TEXT DEFAULT 'BTC/USD'")
+        except sqlite3.OperationalError:
+            pass
+
+    @property
+    def market(self):  # the Bitcoin market, kept for older callers
+        return self.markets.get(SYMBOL)
 
     def get(self, k, default):
         row = self.db.execute("SELECT v FROM state WHERE k=?", (k,)).fetchone()
@@ -106,149 +164,188 @@ class Desk:
     def put(self, k, v):
         self.db.execute("INSERT OR REPLACE INTO state VALUES (?,?)", (k, json.dumps(v)))
 
-    def account(self):
-        cash, btc = self.get("cash", START_CASH), self.get("btc", 0.0)
-        bid = self.market["bid"] if self.market else 0
-        return cash, btc, cash + btc * bid
+    def qty(self, sym):
+        return self.get(pos("btc", sym), 0.0)
 
-    def risk_check(self, action, usd, now):
+    def bid(self, sym):
+        m = self.markets.get(sym)
+        return m["bid"] if m else self.get("lastbid|" + sym, 0.0)  # after a restart, until the first fresh price
+
+    def exposure(self):
+        return sum(self.qty(s) * self.bid(s) for s in self.symbols)
+
+    def account(self, sym=SYMBOL):
+        cash = self.get("cash", START_CASH)
+        return cash, self.qty(sym), cash + self.exposure()
+
+    def risk_check(self, action, usd, now, sym=SYMBOL):
         """Plain code. The agent cannot argue with it. Returns a block reason or None."""
-        m = self.market
-        cash, btc, equity = self.account()
+        m = self.markets[sym]
+        cash, qty, equity = self.account(sym)
         if self.get("halted", False): return "desk is halted"
+        if not is_crypto(sym) and not us_market_open(now): return "stock market is closed"
         if now - m["time"] > MAX_QUOTE_AGE: return "price is stale"
         if not 0 < m["bid"] <= m["ask"] <= m["bid"] * 1.01: return "quote looks wrong"
         if not math.isfinite(usd) or usd <= 0: return "bad order size"
-        if action == "SELL": return None if btc > 0 else "nothing to sell"
+        if action == "SELL": return None if qty > 0 else "nothing to sell"
         if self.get("day_start", equity) - equity >= DAILY_LOSS_STOP: return "daily loss stop"
-        if now < self.get("cool_until", 0): return "cooling off after an exit"
+        if now < self.get(pos("cool_until", sym), 0): return "cooling off after an exit"
         if usd > MAX_ORDER: return "over max order size"
-        if usd * (1 + FEE) > cash: return "not enough paper cash"
-        if btc * m["bid"] + usd > equity * MAX_EXPOSURE: return "over max exposure"
+        if usd * (1 + fee_of(sym)) > cash: return "not enough paper cash"
+        if qty * m["bid"] + usd > equity * MAX_SYMBOL_EXPOSURE or self.exposure() + usd > equity * MAX_EXPOSURE:
+            return "over max exposure"
         return None
 
-    def execute(self, p, now):
-        action, usd = p["action"], p["usd"]
+    def log(self, now, action, usd, price, why, verdict, sym):
+        self.db.execute("INSERT INTO log (t, action, usd, price, why, verdict, symbol) VALUES (?,?,?,?,?,?,?)",
+                        (now, action, usd, price, why, verdict, sym))
+
+    def execute(self, p, now, sym=SYMBOL):
+        action, usd, fee = p["action"], p["usd"], fee_of(sym)
         price, verdict = 0.0, "No order"
         if action in ("BUY", "SELL"):
-            blocked = self.risk_check(action, usd, now)
+            blocked = self.risk_check(action, usd, now, sym)
             if blocked:
                 verdict = "Blocked: " + blocked
             else:
-                cash, btc, _ = self.account()
+                m = self.markets[sym]
+                cash, btc, _ = self.account(sym)
                 if action == "BUY":
-                    price = self.market["ask"]
-                    cash, btc = cash - usd * (1 + FEE), btc + usd / price
-                    self.put("cost", self.get("cost", 0.0) + usd * (1 + FEE))
-                    self.put("peak", None)  # new average price, so watch for a new high
+                    price = m["ask"]
+                    cash, btc = cash - usd * (1 + fee), btc + usd / price
+                    self.put(pos("cost", sym), self.get(pos("cost", sym), 0.0) + usd * (1 + fee))
+                    self.put(pos("peak", sym), None)  # new average price, so watch for a new high
                 else:
-                    price = self.market["bid"]
+                    price = m["bid"]
                     qty = min(btc, usd / price)
                     if btc - qty < 1e-8: qty = btc
                     usd = qty * price
-                    self.put("cost", self.get("cost", 0.0) * (1 - qty / btc))
-                    cash, btc = cash + usd * (1 - FEE), btc - qty
-                self.put("cash", cash); self.put("btc", btc)
+                    self.put(pos("cost", sym), self.get(pos("cost", sym), 0.0) * (1 - qty / btc))
+                    cash, btc = cash + usd * (1 - fee), btc - qty
+                self.put("cash", cash); self.put(pos("btc", sym), btc)
                 verdict = "Filled on paper"
         elif action != "HOLD":
             verdict = "Blocked: unknown action"
-        self.db.execute("INSERT INTO log VALUES (?,?,?,?,?,?)", (now, action, usd, price, p["why"], verdict))
+        self.log(now, action, usd, price, p["why"], verdict, sym)
 
-    def gain(self):
+    def gain(self, sym=SYMBOL):
         """Open position's profit or loss as a share of what it cost, if sold now."""
-        btc, cost = self.get("btc", 0.0), self.get("cost", 0.0)
-        return btc * self.market["bid"] * (1 - FEE) / cost - 1 if self.market and btc > 0 and cost > 0 else None
+        m, btc, cost = self.markets.get(sym), self.qty(sym), self.get(pos("cost", sym), 0.0)
+        return btc * m["bid"] * (1 - fee_of(sym)) / cost - 1 if m and btc > 0 and cost > 0 else None
 
-    def check_exits(self, now):
+    def check_exits(self, now, sym=SYMBOL):
         """Plain code, every price check, no agent involved. Runs even while halted."""
-        m, gain = self.market, self.gain()
+        m, gain = self.markets[sym], self.gain(sym)
         if gain is None:
-            return self.put("peak", None)
+            return self.put(pos("peak", sym), None)
         if now - m["time"] > MAX_QUOTE_AGE or not 0 < m["bid"] <= m["ask"] <= m["bid"] * 1.01:
             return  # never act on a stale or broken price
-        peak = self.get("peak", None)
+        if not is_crypto(sym) and not us_market_open(now):
+            return  # nothing can be sold while the stock market is shut
+        peak = self.get(pos("peak", sym), None)
         why = None
         if gain <= -STOP_LOSS:
             why = f"Stop-loss: position down {-gain:.2%} after fees."
         elif peak or gain >= TAKE_PROFIT_ARM:
             peak = max(peak or 0, m["bid"])
-            self.put("peak", peak)
+            self.put(pos("peak", sym), peak)
             # the gain > 0 check leaves a gap down below break-even to the stop-loss
             if m["bid"] <= peak * (1 - PULLBACK) and gain > 0:
-                why = f"Take profit: price turned down from {peak:,.0f}, locking in {gain:.2%} after fees."
+                why = f"Take profit: price turned down from {peak:,.2f}, locking in {gain:.2%} after fees."
         if not why: return
-        cash, btc, _ = self.account()
+        cash, btc, _ = self.account(sym)
         usd = btc * m["bid"]
-        for k, v in (("cash", cash + usd * (1 - FEE)), ("btc", 0.0), ("cost", 0.0), ("peak", None), ("cool_until", now + COOL_OFF)):
+        for k, v in (("cash", cash + usd * (1 - fee_of(sym))), (pos("btc", sym), 0.0), (pos("cost", sym), 0.0),
+                     (pos("peak", sym), None), (pos("cool_until", sym), now + COOL_OFF)):
             self.put(k, v)
-        self.db.execute("INSERT INTO log VALUES (?,?,?,?,?,?)", (now, "SELL", usd, m["bid"], why, "Filled on paper"))
+        self.log(now, "SELL", usd, m["bid"], why, "Filled on paper", sym)
+
+    def propose(self, closes, held, sym):
+        try:
+            wants = "symbol" in inspect.signature(self.agent).parameters
+        except (TypeError, ValueError):
+            wants = False
+        return self.agent(closes, held, symbol=sym) if wants else self.agent(closes, held)
 
     def tick(self, market, now=None):
         given, now = now, now or time.time()
+        sym = market.get("symbol", SYMBOL)
         with self.lock:
-            self.market = market
-            equity = self.account()[2]
+            self.markets[sym] = market
+            self.put("lastbid|" + sym, market["bid"])
+            equity = self.account(sym)[2]
             day = datetime.fromtimestamp(now, timezone.utc).strftime("%Y-%m-%d")
             if self.get("day", "") != day:
                 self.put("day", day); self.put("day_start", equity)
-            if self.get("base", None) is None and market["bid"] > 0:
-                self.put("base", [market["bid"], equity])  # for "vs holding BTC"
-            self.check_exits(now)
+            if sym == self.symbols[0] and self.get("base", None) is None and market["bid"] > 0:
+                self.put("base", [market["bid"], equity])  # for "vs holding" the first symbol
+            self.check_exits(now, sym)
             bars = market["bars"]
-            due = len(bars) >= 32 and not self.get("halted", False) and bars[-1][0] != self.get("last_bar", 0)
+            due = len(bars) >= 32 and not self.get("halted", False) and bars[-1][0] != self.get(pos("last_bar", sym), 0)
             if due:
-                self.put("last_bar", bars[-1][0])  # one decision per candle
+                self.put(pos("last_bar", sym), bars[-1][0])  # one decision per candle
                 closes = [c for _, c in bars]
-                held = self.get("btc", 0.0) * market["bid"]
+                held = self.qty(sym) * market["bid"]
             self.db.commit()
         if not due: return
         self.thinking = True
         try:
-            proposal = self.agent(closes, held)  # outside the lock so Halt always works
+            proposal = self.propose(closes, held, sym)  # outside the lock so Halt always works
         except Exception as e:
             proposal = {"action": "HOLD", "usd": 0, "why": f"Agent failed: {type(e).__name__}"}
         finally:
             self.thinking = False
         with self.lock:
-            self.execute(proposal, given or time.time())
+            self.execute(proposal, given or time.time(), sym)
             self.db.commit()
+
+    COLUMNS = ("t", "action", "usd", "price", "why", "verdict", "symbol")
 
     def recent(self, n=20):
         with self.lock:
-            rows = self.db.execute("SELECT * FROM log WHERE action != 'HOLD' ORDER BY t DESC LIMIT ?", (n,)).fetchall()
-        return [dict(zip(("t", "action", "usd", "price", "why", "verdict"), r)) for r in rows]
+            rows = self.db.execute("SELECT " + ", ".join(self.COLUMNS) + " FROM log WHERE action != 'HOLD' ORDER BY t DESC LIMIT ?", (n,)).fetchall()
+        return [dict(zip(self.COLUMNS, r)) for r in rows]
 
     def set_halt(self, value):
         with self.lock:
             self.put("halted", bool(value)); self.db.commit()
 
-    def snapshot(self):
+    def snapshot(self, sym=None):
+        sym = sym if sym in self.symbols else self.symbols[0]
         with self.lock:
-            cash, btc, equity = self.account()
-            rows = self.db.execute("SELECT * FROM log ORDER BY t DESC LIMIT 40").fetchall()
-            m = self.market
-            base = self.get("base", None)
-            return {"thinking": self.thinking,
-                    "exits": {"stop": STOP_LOSS, "arm": TAKE_PROFIT_ARM, "pullback": PULLBACK, "gain": self.gain(),
-                              "watching": bool(self.get("peak", None)),
-                              "cooling": max(0, self.get("cool_until", 0) - time.time())},
-                    "vs_hold": equity / base[1] - m["bid"] / base[0] if m and base else None,
+            cash, btc, equity = self.account(sym)
+            rows = self.db.execute("SELECT " + ", ".join(self.COLUMNS) + " FROM log ORDER BY t DESC LIMIT 40").fetchall()
+            m, now = self.markets.get(sym), time.time()
+            base, btc_m = self.get("base", None), self.markets.get(self.symbols[0])
+            ready = bool(self.markets)
+            return {"thinking": self.thinking, "symbol": sym,
+                    "symbols": [{"symbol": s, "bid": self.bid(s) or None, "value": self.qty(s) * self.bid(s),
+                                 "gain": self.gain(s), "ready": s in self.markets,
+                                 "open": is_crypto(s) or us_market_open(now),
+                                 "note": self.notes.get(s, "")} for s in self.symbols],
+                    "open": is_crypto(sym) or us_market_open(now),
+                    "exits": {"stop": STOP_LOSS, "arm": TAKE_PROFIT_ARM, "pullback": PULLBACK, "gain": self.gain(sym),
+                              "watching": bool(self.get(pos("peak", sym), None)),
+                              "cooling": max(0, self.get(pos("cool_until", sym), 0) - now)},
+                    "hold_symbol": self.symbols[0], "vs_hold": equity / base[1] - btc_m["bid"] / base[0] if btc_m and base else None,
                     "candles": m.get("candles", []) if m else [],
                     "agent": self.name, "halted": self.get("halted", False), "error": self.error,
-                    "ready": m is not None, "equity": equity if m else None, "cash": cash, "btc": btc,
-                    "today": equity - self.get("day_start", equity) if m else None,
-                    "open_pnl": btc * m["bid"] - self.get("cost", 0.0) if m else None,
-                    "exposure": btc * m["bid"] / equity if m else 0, "max_exposure": MAX_EXPOSURE,
+                    "ready": m is not None, "equity": equity if ready else None, "cash": cash, "btc": btc,
+                    "today": equity - self.get("day_start", equity) if ready else None,
+                    "open_pnl": btc * m["bid"] - self.get(pos("cost", sym), 0.0) if m else None,
+                    "exposure": self.exposure() / equity if ready else 0, "max_exposure": MAX_EXPOSURE,
                     "loss_stop": DAILY_LOSS_STOP, "bid": m["bid"] if m else None,
-                    "age": time.time() - m["time"] if m else None,
+                    "age": now - m["time"] if m else None,
                     "bars": m["bars"][-96:] if m else [],
-                    "log": [dict(zip(("t", "action", "usd", "price", "why", "verdict"), r)) for r in rows]}
+                    "log": [dict(zip(self.COLUMNS, r)) for r in rows]}
 
 
 refresh_now = threading.Event()
 
 
-def serve(desk, port, watch=None, password=None, host="127.0.0.1", team=None):
+def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None):
+    desks = desks if isinstance(desks, dict) else {"crypto": desks}  # name -> Desk; the first is the default page
+    symbols = {s for d in desks.values() for s in d.symbols}
     secret = hashlib.sha256(("desk|" + (os.environ.get("SESSION_SECRET") or password or "")).encode()).digest()
     fails = {}  # client address -> times of recent wrong passwords
 
@@ -311,17 +408,24 @@ def serve(desk, port, watch=None, password=None, host="127.0.0.1", team=None):
                 return self.send(303, b"", headers=[("Location", "/login")]) if self.path == "/" else self.send(401, b"{}")
             if self.path == "/":
                 self.send(200, (HERE / "static" / "index.html").read_bytes(), "text/html; charset=utf-8")
-            elif self.path == "/api/state":
-                snap = desk.snapshot()
+            elif urllib.parse.urlsplit(self.path).path == "/api/state":
+                q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+                desk = desks.get(q.get("d", [""])[0]) or next(iter(desks.values()))
+                snap = desk.snapshot(q.get("s", [""])[0])
+                snap["desks"] = list(desks)
                 if team: snap["agent"] = team.label()
                 self.send(200, json.dumps(snap).encode())
             elif self.path == "/api/team" and team:
                 self.send(200, json.dumps(team.snapshot()).encode())
             elif self.path == "/api/watch" and watch:
                 self.send(200, json.dumps(watch.snapshot()).encode())
-            elif self.path.startswith("/api/candles?r=") and self.path[15:] in RANGES:
+            elif urllib.parse.urlsplit(self.path).path == "/api/candles":
+                q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+                r, sym = q.get("r", [""])[0], q.get("s", [SYMBOL])[0]
+                if r not in RANGES or sym not in symbols or not (is_crypto(sym) or stock_keys()):
+                    return self.send(404, b"[]")  # only symbols the desks watch, so nothing else reaches the price feed
                 try:
-                    self.send(200, json.dumps(fetch_candles(self.path[15:])).encode())
+                    self.send(200, json.dumps(fetch_candles(r, sym)).encode())
                 except Exception as e:
                     print("Chart data problem:", e)
                     self.send(502, b"[]")
@@ -342,7 +446,7 @@ def serve(desk, port, watch=None, password=None, host="127.0.0.1", team=None):
                 return self.team_post()
             if self.path not in ("/api/halt", "/api/resume"):
                 return self.send(403, b"{}")
-            desk.set_halt(self.path == "/api/halt")
+            for d in desks.values(): d.set_halt(self.path == "/api/halt")
             self.send(200, b"{}")
 
         def team_post(self):
@@ -389,16 +493,28 @@ def main():
         return [n["title"] for n in watch.snapshot().get("news", [])]
 
     team = Team(STORE / "team.db", get_json, os.environ, momentum_agent, headlines)
-    desk = Desk(STORE / "desk.db", team.decide, "Agent team")
+    crypto, stocks = parse_symbols(os.environ.get("SYMBOLS") or SYMBOLS)
+    desks = {"crypto": Desk(STORE / "desk.db", team.decide, "Agent team", crypto)}
+    if stocks:
+        desks["stocks"] = Desk(STORE / "stocks.db", team.decide, "Agent team", stocks)
 
     def loop():
         while True:
+            for desk in desks.values():
+                bad = []
+                for sym in desk.symbols:
+                    if not is_crypto(sym) and not stock_keys():
+                        desk.notes[sym] = "Needs your Alpaca paper keys"
+                        continue
+                    try:
+                        desk.tick(fetch_market(sym)); desk.notes.pop(sym, None)
+                    except Exception as e:
+                        bad.append(sym); print("Market data problem:", sym, type(e).__name__, e)
+                desk.error = "Market data problem: " + ", ".join(bad) if bad else ""
             try:
-                desk.tick(fetch_market()); desk.error = ""
-                team.daily(desk.recent())
+                team.daily(desks["crypto"].recent() + (desks["stocks"].recent() if "stocks" in desks else []))
             except Exception as e:
-                desk.error = f"Market data problem: {type(e).__name__}"
-                print(desk.error, e)
+                print("Team daily problem:", e)
             time.sleep(15)
 
     def watch_loop():
@@ -419,7 +535,7 @@ def main():
     if password and len(password) < 12:
         raise SystemExit("APP_PASSWORD must be at least 12 characters.")
     print(f"Paper desk on port {port}. Agent: {team.label()}. Login {'on' if password else 'off (local only)'}.")
-    serve(desk, port, watch, password, host, team).serve_forever()
+    serve(desks, port, watch, password, host, team).serve_forever()
 
 
 if __name__ == "__main__":

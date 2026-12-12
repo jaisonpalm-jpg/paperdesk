@@ -1,4 +1,5 @@
 import time, unittest
+import desk as desk_mod
 from desk import Desk
 
 
@@ -109,3 +110,91 @@ class ConfigTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MultiMarketTests(unittest.TestCase):
+    def stock(self, sym="QQQ", **kw):
+        m = market(**kw); m["symbol"] = sym; return m
+
+    def test_positions_are_kept_apart_per_symbol(self):
+        d = Desk(":memory:", buyer(2000), symbols=["BTC/USD", "ETH/USD"])
+        eth = market(price=3_000); eth["symbol"] = "ETH/USD"
+        d.tick(market()); d.tick(eth)
+        self.assertEqual({e["symbol"] for e in d.snapshot()["log"]}, {"BTC/USD", "ETH/USD"})
+        self.assertGreater(d.qty("BTC/USD"), 0); self.assertGreater(d.qty("ETH/USD"), 0)
+        self.assertEqual(d.snapshot("ETH/USD")["symbol"], "ETH/USD")
+        self.assertAlmostEqual(d.snapshot()["cash"], 100_000 - 2005 * 2)
+
+    def test_one_symbol_cannot_take_more_than_its_share(self):
+        d = Desk(":memory:", buyer(5000))
+        for i in range(8): d.tick(market(bar=i + 1))
+        self.assertLessEqual(d.snapshot()["exposure"], desk_mod.MAX_SYMBOL_EXPOSURE + 1e-9)
+        self.assertIn("max exposure", d.snapshot()["log"][0]["verdict"])
+
+    def test_total_exposure_is_shared(self):
+        d = Desk(":memory:", buyer(5000), symbols=["BTC/USD", "ETH/USD", "SOL/USD"])
+        for sym in d.symbols:
+            for i in range(6):
+                m = market(price=1_000, bar=i + 1); m["symbol"] = sym; d.tick(m)
+        self.assertLessEqual(d.snapshot()["exposure"], desk_mod.MAX_EXPOSURE + 1e-9)
+
+    def test_an_exit_in_one_symbol_does_not_cool_off_another(self):
+        d = Desk(":memory:", buyer(2000), symbols=["BTC/USD", "ETH/USD"])
+        eth = market(price=3_000); eth["symbol"] = "ETH/USD"
+        d.tick(market()); d.tick(eth)
+        d.tick(market(price=97_000, bar=2))  # BTC drops enough to hit the stop-loss
+        self.assertEqual(d.qty("BTC/USD"), 0)
+        self.assertGreater(d.qty("ETH/USD"), 0)
+        self.assertGreater(d.snapshot()["exits"]["cooling"], 0)
+        self.assertEqual(d.snapshot("ETH/USD")["exits"]["cooling"], 0)
+
+    def test_stock_orders_wait_for_the_market_to_open(self):
+        d = Desk(":memory:", buyer(2000), symbols=["QQQ"])
+        sat = 1_765_000_000  # a Saturday
+        self.assertFalse(desk_mod.us_market_open(sat))
+        m = self.stock(); m["time"] = sat
+        d.tick(m, now=sat)
+        self.assertIn("market is closed", d.snapshot()["log"][0]["verdict"])
+
+    def test_market_hours_follow_new_york_time_including_daylight_saving(self):
+        from datetime import datetime, timezone
+        at = lambda y, mo, dd, h, mi: datetime(y, mo, dd, h, mi, tzinfo=timezone.utc).timestamp()
+        self.assertTrue(desk_mod.us_market_open(at(2026, 12, 11, 14, 30)))    # Fri 9:30 EST
+        self.assertFalse(desk_mod.us_market_open(at(2026, 12, 11, 14, 29)))
+        self.assertFalse(desk_mod.us_market_open(at(2026, 12, 11, 21, 0)))    # Fri 4:00 pm EST
+        self.assertTrue(desk_mod.us_market_open(at(2026, 7, 15, 13, 30)))     # Wed 9:30 EDT
+        self.assertFalse(desk_mod.us_market_open(at(2026, 7, 15, 13, 29)))
+        self.assertFalse(desk_mod.us_market_open(at(2026, 12, 12, 15, 0)))    # Saturday
+
+    def test_stocks_use_the_smaller_cost(self):
+        self.assertLess(desk_mod.fee_of("QQQ"), desk_mod.fee_of("BTC/USD"))
+
+    def test_symbol_lists_are_cleaned_and_split(self):
+        self.assertEqual(desk_mod.parse_symbols("eth/usd, spy, qqq, drop table; x, SPY"), (["BTC/USD", "ETH/USD"], ["SPY", "QQQ"]))
+        self.assertEqual(desk_mod.parse_symbols(""), (["BTC/USD"], []))
+
+    def test_old_saved_desks_keep_their_history(self):
+        import sqlite3, tempfile, os
+        path = os.path.join(tempfile.mkdtemp(), "old.db")
+        db = sqlite3.connect(path)
+        db.execute("CREATE TABLE log (t REAL, action TEXT, usd REAL, price REAL, why TEXT, verdict TEXT)")
+        db.execute("INSERT INTO log VALUES (1, 'BUY', 2000, 100000, 'old', 'Filled on paper')"); db.commit(); db.close()
+        self.assertEqual(Desk(path).snapshot()["log"][0]["symbol"], "BTC/USD")
+
+    def test_stock_prices_come_from_the_iex_feed_with_keys(self):
+        import os
+        calls = []
+        def fake(url, body=None, headers=None):
+            calls.append((url, headers))
+            if "latest/quotes" in url: return {"quotes": {"QQQ": {"bp": 640.0, "ap": 640.1, "t": "2026-12-11T15:00:00Z"}}}
+            return {"bars": {"QQQ": [{"t": "2026-12-11T14:00:00Z", "o": 1, "h": 2, "l": 1, "c": 1.5}]}}
+        os.environ.update(APCA_API_KEY_ID="id", APCA_API_SECRET_KEY="secret")
+        real, desk_mod.get_json = desk_mod.get_json, fake
+        try:
+            m = desk_mod.fetch_market("QQQ")
+        finally:
+            desk_mod.get_json = real
+            del os.environ["APCA_API_KEY_ID"], os.environ["APCA_API_SECRET_KEY"]
+        self.assertEqual(m["symbol"], "QQQ")
+        self.assertTrue(all(u.startswith("https://data.alpaca.markets/v2/stocks/") and "feed=iex" in u for u, _ in calls))
+        self.assertTrue(all(h["APCA-API-KEY-ID"] == "id" for _, h in calls))

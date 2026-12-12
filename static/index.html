@@ -46,6 +46,9 @@ svg{display:block;width:100%}
 .tabbar{display:none}
 #watch{display:none;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;align-items:start}
 body.watching #watch{display:grid}body.watching .layout{display:none}
+#deskbar{display:flex;gap:12px;flex-wrap:wrap;align-items:center}#symbols button{flex-direction:column;align-items:flex-start;gap:0;min-height:48px;padding:4px 16px}
+#symbols button small{font-weight:500;color:var(--mute)}
+body.watching #deskbar{display:none}
 #watch .card{display:flex;flex-direction:column;gap:12px}#newscard,#copycard{grid-column:1/-1}
 #watch a{color:var(--accent)}
 form{display:flex;gap:8px;flex-wrap:wrap}
@@ -73,6 +76,7 @@ input{font:inherit;color:var(--ink);background:var(--soft);border:1px solid var(
 <div class="group" role="group" aria-label="Color palette" id="palettes">
 <button data-v="slate"><span class="dot" style="background:#cdf27e"></span>Slate</button><button data-v="dusk"><span class="dot" style="background:#ffb59e"></span>Dusk</button><button data-v="mist"><span class="dot" style="background:#6a47e0"></span>Mist</button></div></div>
 </header>
+<div id="deskbar"><div class="group" role="group" aria-label="Desk" id="desks"></div><div class="group" role="group" aria-label="Market" id="symbols"></div></div>
 <div id="err" role="status">Connecting…</div>
 <main id="watch" aria-label="Watchlist">
 <section class="card"><h2>Congress</h2><div class="small mute">Filings can be up to 45 days old. Data via <a href="https://www.bargo.ai" target="_blank" rel="noopener">Bargo</a>.</div>
@@ -88,12 +92,12 @@ input{font:inherit;color:var(--ink);background:var(--soft);border:1px solid var(
 <div class="layout">
 <div class="main">
 <div class="stats">
-<div class="card"><div class="small mute">BTC-USD</div><div class="big" id="price">–</div></div>
+<div class="card"><div class="small mute" id="sname">BTC-USD</div><div class="big" id="price">–</div></div>
 <div class="card"><div class="small mute">Today (UTC)</div><div class="big" id="today">–</div></div>
-<div class="card"><div class="small mute">Vs holding BTC</div><div class="big" id="hold">–</div></div>
+<div class="card"><div class="small mute" id="holdlabel">Vs holding BTC</div><div class="big" id="hold">–</div></div>
 <div class="card"><div class="small mute">Exposure / limit</div><div class="big" id="exp">–</div></div>
 </div>
-<section class="card chartcard"><div class="row" style="margin-bottom:12px"><h2>Bitcoin <span class="mute small" id="price2"></span></h2><div class="group" role="group" aria-label="Time range" id="ranges"><button>1H</button><button>1D</button><button>7D</button><button>1M</button></div></div>
+<section class="card chartcard"><div class="row" style="margin-bottom:12px"><h2><span id="ctitle">Bitcoin</span> <span class="mute small" id="price2"></span></h2><div class="group" role="group" aria-label="Time range" id="ranges"><button>1H</button><button>1D</button><button>7D</button><button>1M</button></div></div>
 <svg id="chart" viewBox="0 0 600 260" preserveAspectRatio="none" role="img" aria-label="Bitcoin candlestick chart"></svg><div class="small mute" id="chartnote"></div></section>
 <section class="team" id="team" aria-label="Agent team">
 <article class="card agent pop"><div class="row"><div><strong id="name">Agent</strong><div class="small mute">Trading now</div></div><span class="badge" id="view">–</span></div>
@@ -104,7 +108,7 @@ input{font:inherit;color:var(--ink);background:var(--soft);border:1px solid var(
 <div class="small mute" id="spendnote">An estimate from token counts. Your provider's bill is the real number. At the cap the bots pause; the risk gate and exit rules keep running.</div></article>
 </section>
 <section class="team crew" id="crew" aria-label="Agent roles"></section>
-<section class="card scroll journal" id="journal"><h2>Trade journal</h2><table><thead><tr><th>Time</th><th>Side</th><th>BTC</th><th>Price</th><th>Result</th><th>Why</th></tr></thead><tbody id="rows"></tbody></table></section>
+<section class="card scroll journal" id="journal"><h2>Trade journal</h2><table><thead><tr><th>Time</th><th>Market</th><th>Side</th><th>Qty</th><th>Price</th><th>Result</th><th>Why</th></tr></thead><tbody id="rows"></tbody></table></section>
 </div>
 <aside class="side">
 <section class="card balance pop"><div class="mute small">Paper balance</div><div style="font-size:34px;font-weight:700" id="equity">–</div><div class="small" id="sub"></div><button id="halt">Halt all agents</button></section>
@@ -123,7 +127,10 @@ input{font:inherit;color:var(--ink);background:var(--soft);border:1px solid var(
 const $=id=>document.getElementById(id);
 const money=n=>n==null?'–':'$'+n.toLocaleString(undefined,{maximumFractionDigits:0});
 const time=t=>new Date(t*1000).toLocaleString([],{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'});
-let halted=false,range='1D',state=null,other={};
+let halted=false,range='1D',state=null,other={},deskName='crypto',sym='BTC/USD';
+try{deskName=localStorage.getItem('desk')||deskName;sym=localStorage.getItem('sym')||sym}catch(e){}
+const short=x=>x.replace('/USD',''),NAMES={BTC:'Bitcoin',ETH:'Ethereum',SPY:'S&P 500 fund (SPY)',QQQ:'Nasdaq-100 fund (QQQ)'};
+const px=n=>n==null?'–':'$'+n.toLocaleString(undefined,{maximumFractionDigits:n<1000?2:0});
 function set(id,text,cls){$(id).textContent=text;if(cls!==undefined)$(id).className=cls}
 function press(group,value){for(const b of $(group).children)b.setAttribute('aria-pressed',(b.dataset.v||b.textContent)===value)}
 function palette(p){document.documentElement.dataset.p=p;press('palettes',p);try{localStorage.setItem('palette',p)}catch(e){}}
@@ -134,7 +141,7 @@ press('ranges',range);
 $('ranges').onclick=e=>{const b=e.target.closest('button');if(!b)return;range=b.textContent;press('ranges',range);drawChart();loadRange()};
 
 function drawChart(){
-  const c=range==='1D'?(state?state.candles:[]):(other[range]||[]);
+  const c=range==='1D'?(state?state.candles:[]):(other[sym+range]||[]);
   if(!c.length){$('chart').innerHTML='';set('chartnote','Waiting for chart data…');return}
   set('chartnote','');
   const lo=Math.min(...c.map(x=>x[3])),hi=Math.max(...c.map(x=>x[2])),Y=v=>250-(v-lo)/((hi-lo)||1)*240,w=600/c.length;
@@ -142,9 +149,9 @@ function drawChart(){
     return `<path d="M${m} ${Y(h)}V${Y(l)}" vector-effect="non-scaling-stroke" style="stroke:${col}"/><rect x="${m-w*.3}" y="${Y(Math.max(o,cl))}" width="${w*.6}" height="${Math.max(1.5,Math.abs(Y(o)-Y(cl)))}" style="fill:${cl>=o?'var(--card)':col};stroke:${col}"/>`}).join('');
 }
 async function loadRange(){
-  const r=range;if(r==='1D')return;
-  try{const res=await fetch('api/candles?r='+r);if(!res.ok)throw 0;other[r]=await res.json();if(r===range)drawChart()}
-  catch(e){if(r===range)set('chartnote','Could not load the '+r+' chart.')}
+  const r=range,q=sym;if(r==='1D')return;
+  try{const res=await fetch('api/candles?r='+r+'&s='+encodeURIComponent(q));if(!res.ok)throw 0;other[q+r]=await res.json();if(r===range&&q===sym)drawChart()}
+  catch(e){if(r===range&&q===sym)set('chartnote','Could not load the '+r+' chart.')}
 }
 function signed(id,n,fmt){set(id,n==null?'–':(n>=0?'▲ ':'▼ ')+fmt(Math.abs(n)),'big '+(n==null?'':n>=0?'up':'down'))}
 const gate=e=>e.verdict.startsWith('Blocked')?e.verdict:e.verdict==='No order'?'Not needed':'Passed';
@@ -152,34 +159,37 @@ const tone=e=>e.verdict.startsWith('Blocked')?'down':e.verdict.startsWith('Fille
 
 async function refresh(){
   let s;
-  try{const res=await fetch('api/state');if(!res.ok)throw 0;s=await res.json()}
+  try{const res=await fetch('api/state?d='+deskName+'&s='+encodeURIComponent(sym));if(!res.ok)throw 0;s=await res.json()}
   catch(e){set('err','Cannot reach the desk server.');set('fstate','Offline');set('activity','No connection');$('floor').className='';return}
-  state=s;halted=s.halted;
-  const stale=s.ready&&s.age>120,running=s.ready&&!halted&&!stale&&!s.error;
-  set('err',s.error||(!s.ready?'Waiting for prices…':stale?'Price is stale; orders are blocked.':''));
+  if(!s.desks.includes(deskName))deskName=s.desks[0];
+  sym=s.symbol;state=s;halted=s.halted;
+  try{localStorage.setItem('desk',deskName);localStorage.setItem('sym',sym)}catch(e){}
+  const me=s.symbols.find(x=>x.symbol===sym)||{},stale=s.ready&&s.open&&s.age>120,running=s.ready&&!halted&&s.open&&!stale&&!s.error;
+  set('err',s.error||(!s.ready?(me.note||'Waiting for prices…'):stale?'Price is stale; orders are blocked.':''));
+  drawBar(s);
   set('halt',halted?'Halted · resume team':'Halt all agents');
-  set('price',money(s.bid));set('price2',s.bid?money(s.bid):'');set('equity',money(s.equity));
+  set('price',px(s.bid));set('price2',s.bid?px(s.bid):'');set('sname',short(sym));set('ctitle',NAMES[short(sym)]||short(sym));set('holdlabel','Vs holding '+short(s.hold_symbol));set('equity',money(s.equity));
   signed('today',s.today,money);signed('hold',s.vs_hold,n=>(n*100).toFixed(2)+'%');
   set('exp',Math.round(s.exposure*100)+'% / '+s.max_exposure*100+'%');
-  set('sub',s.ready?`${s.today>=0?'▲':'▼'} ${money(Math.abs(s.today))} today · ${s.btc.toFixed(4)} BTC held${s.vs_hold==null?'':' · vs holding '+(s.vs_hold>=0?'+':'−')+Math.abs(s.vs_hold*100).toFixed(2)+'%'}`:'',
+  set('sub',s.ready?`${s.today>=0?'▲':'▼'} ${money(Math.abs(s.today))} today · ${s.btc.toFixed(4)} ${short(sym)} held${s.vs_hold==null?'':' · vs holding '+short(s.hold_symbol)+' '+(s.vs_hold>=0?'+':'−')+Math.abs(s.vs_hold*100).toFixed(2)+'%'}`:'',
       'small '+(s.today<0?'down':'up'));
   const d=s.log[0];
   set('name',s.agent);set('view',d?d.action:'–');set('last',d?'Last decision '+time(d.t):'No decision yet');
   set('why',d?d.why:'No decision yet.');
-  set('rorder',d?(d.action==='HOLD'?'Hold':d.action+' '+money(d.usd)):'–');
-  set('rprice',d&&d.price?money(d.price):'–');set('rgate',d?gate(d):'–',d?tone(d):'');
+  set('rorder',d?short(d.symbol)+' · '+(d.action==='HOLD'?'Hold':d.action+' '+money(d.usd)):'–');
+  set('rprice',d&&d.price?px(d.price):'–');set('rgate',d?gate(d):'–',d?tone(d):'');
   const x=s.exits,p=v=>(v*100).toFixed(1)+'%';
   set('exits',`Stop-loss at −${p(x.stop)}. Past +${p(x.arm)}, sells when price drops ${p(x.pullback)} from its high. After fees. Stays on while halted.`);
-  set('position',x.gain==null?(x.cooling?`No position · buys resume in ${Math.ceil(x.cooling/60)} min`:'No open position')
-      :`Open position ${x.gain>=0?'+':'−'}${(Math.abs(x.gain)*100).toFixed(2)}%${x.watching?' · watching for the turn':''}`,x.gain==null?'':x.gain>=0?'up':'down');
+  set('position',x.gain==null?(x.cooling?`No ${short(sym)} position · buys resume in ${Math.ceil(x.cooling/60)} min`:'No open position')
+      :`Open ${short(sym)} position ${x.gain>=0?'+':'−'}${(Math.abs(x.gain)*100).toFixed(2)}%${x.watching?' · watching for the turn':''}`,x.gain==null?'':x.gain>=0?'up':'down');
   const ys=s.candles.slice(-48).map(x=>x[4]);
   if(ys.length>1){const lo=Math.min(...ys),hi=Math.max(...ys);
     $('spark').innerHTML='<path fill="none" stroke-width="2" vector-effect="non-scaling-stroke" style="stroke:var(--accent)" d="M'+ys.map((y,i)=>i/(ys.length-1)*240+' '+(44-(y-lo)/((hi-lo)||1)*40)).join('L')+'"/>'}
   $('floor').className=running?'run':'';
-  set('fstate',halted?'Paused':!running?'Waiting':s.thinking?'Thinking':'Watching');
-  set('activity',halted?'Team is halted':!running?'Waiting for good prices':s.thinking?'The team is deciding':'The team is watching for the next 15-minute candle');
+  set('fstate',halted?'Paused':s.ready&&!s.open?'Market closed':!running?'Waiting':s.thinking?'Thinking':'Watching');
+  set('activity',halted?'Team is halted':s.ready&&!s.open?'US stock market is closed. Orders wait for 9:30 am New York time.':!running?'Waiting for good prices':s.thinking?'The team is deciding':'The team is watching for the next 15-minute candle');
   $('rows').replaceChildren(...s.log.map(e=>{const tr=document.createElement('tr');
-    [time(e.t),e.action,e.price?(e.usd/e.price).toFixed(4):'–',e.price?money(e.price):'–',e.verdict,e.why].forEach((v,i)=>{const td=document.createElement('td');td.textContent=v;if(i===4)td.className=tone(e);tr.append(td)});
+    [time(e.t),short(e.symbol||'BTC/USD'),e.action,e.price?(e.usd/e.price).toFixed(4):'–',e.price?px(e.price):'–',e.verdict,e.why].forEach((v,i)=>{const td=document.createElement('td');td.textContent=v;if(i===5)td.className=tone(e);tr.append(td)});
     return tr}));
   drawChart();
 }
@@ -188,6 +198,12 @@ $('halt').onclick=async()=>{
   if(!r||!r.ok){set('err','Halt/resume did not go through.');return}
   refresh();
 };
+function drawBar(s){
+  $('desks').replaceChildren(...s.desks.map(d=>{const b=el('button',d==='crypto'?'Crypto':d==='stocks'?'Stocks':d);b.setAttribute('aria-pressed',d===deskName);
+    b.onclick=()=>{if(d===deskName)return;deskName=d;sym='';state=null;refresh()};return b}));
+  $('symbols').replaceChildren(...s.symbols.map(x=>{const b=el('button',short(x.symbol));b.append(el('small',x.bid?px(x.bid)+(x.open?'':' · closed'):x.note?'needs keys':'…'));
+    b.setAttribute('aria-pressed',x.symbol===sym);b.onclick=()=>{sym=x.symbol;state=null;refresh();loadRange()};return b}));
+}
 function el(tag,text,cls){const e=document.createElement(tag);if(text!=null)e.textContent=text;if(cls)e.className=cls;return e}
 const day=s=>s?new Date(s+'T00:00').toLocaleDateString([],{month:'short',day:'numeric'}):'?';
 const checked=b=>b.error||(b.at?'Checked '+time(b.at):'Waiting for first check…');
