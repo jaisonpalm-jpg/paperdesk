@@ -9,6 +9,7 @@ from agents import Team
 import news as news_mod, scan, stats
 from alerts import Alerts
 from backtest import Replays
+from leaders import Leaders
 
 SYMBOL = "BTC/USD"  # Bitcoin is always watched; it also keeps the original saved-state names
 SYMBOLS = "BTC/USD,ETH/USD,SPY,QQQ"  # override with the SYMBOLS variable. Crypto and stocks get separate desks.
@@ -517,7 +518,7 @@ def remove_market(desks, text):
     return ""
 
 
-def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, alerts=None, replays=None):
+def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, alerts=None, replays=None, leaders=None):
     desks = desks if isinstance(desks, dict) else {"crypto": desks}  # name -> Desk; the first is the default page
     secret = hashlib.sha256(("desk|" + (os.environ.get("SESSION_SECRET") or password or "")).encode()).digest()
     fails = {}  # client address -> times of recent wrong passwords
@@ -592,6 +593,8 @@ def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, a
                 self.send(200, json.dumps(team.snapshot()).encode())
             elif self.path == "/api/alerts" and alerts:
                 self.send(200, json.dumps(alerts.snapshot()).encode())
+            elif self.path == "/api/leaders" and leaders:
+                self.send(200, json.dumps(leaders.snapshot()).encode())
             elif self.path == "/api/replay" and replays:
                 self.send(200, json.dumps(replays.snapshot()).encode())
             elif urllib.parse.urlsplit(self.path).path == "/api/stats":
@@ -827,7 +830,7 @@ def main():
     if password and len(password) < 12:
         raise SystemExit("APP_PASSWORD must be at least 12 characters.")
     print(f"Paper desk on port {port}. Agent: {team.label()}. Login {'on' if password else 'off (local only)'}.")
-    serve(desks, port, watch, password, host, team, alerts, replays).serve_forever()
+    serve(desks, port, watch, password, host, team, alerts, replays, Leaders(STORE / "leaders.json")).serve_forever()
 
 
 if __name__ == "__main__":
