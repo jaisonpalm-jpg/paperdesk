@@ -650,7 +650,7 @@ def main():
         return [n["title"] for n in watch.snapshot().get("news", [])]
 
     keys = {"APCA-API-KEY-ID": os.environ["APCA_API_KEY_ID"], "APCA-API-SECRET-KEY": os.environ["APCA_API_SECRET_KEY"]} if stock_keys() else {}
-    team = Team(STORE / "team.db", get_json, os.environ, momentum_agent, news_mod.SymbolNews(get_json, keys, headlines))
+    team = Team(STORE / "team.db", get_json, os.environ, momentum_agent, news_mod.SymbolNews(get_json, os.environ, keys, headlines))
     crypto, stocks = parse_symbols(os.environ.get("SYMBOLS") or SYMBOLS)
     desks = {"crypto": Desk(STORE / "desk.db", team.decide, "Agent team", crypto)}
     desks["stocks"] = Desk(STORE / "stocks.db", team.decide, "Agent team", stocks or ["SPY", "QQQ"])
