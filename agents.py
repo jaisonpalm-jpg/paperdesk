@@ -175,19 +175,19 @@ class Team:
             return {"action": "HOLD", "usd": 0, "why": "Agents paused: monthly spend cap reached."}
         facts = (f"<data>Market: {clean(symbol or 'BTC/USD', 12)}. Position value: {held:.0f} USD. Last 32 closes of 15 minutes, oldest first: "
                  f"{[round(c, 1) for c in closes[-32:]]}</data>")
-        parts = [facts]
+        parts, notes = [facts], {}
         scout = self.note("scout", facts, now)
-        if scout: parts.append("Market Scout: " + scout)
+        if scout: parts.append("Market Scout: " + scout); notes["scout"] = clean(scout, 200)
         heads = []
         if self.is_on("news") and self.news:
             try: heads = [clean(h, 160) for h in self.news()[:8]]
             except Exception: pass
         news = self.note("news", "<data>" + " | ".join(heads) + "</data>", now) if heads else None
-        if news: parts.append("News: " + news)
+        if news: parts.append("News: " + news); notes["news"] = clean(news, 200)
         chart = self.note("chart", "\n".join(parts), now)
-        if chart: parts.append("Chart analyst: " + chart)
+        if chart: parts.append("Chart analyst: " + chart); notes["chart"] = clean(chart, 200)
         skeptic = self.note("skeptic", "\n".join(parts), now)
-        if skeptic: parts.append("Skeptic: " + skeptic)
+        if skeptic: parts.append("Skeptic: " + skeptic); notes["skeptic"] = clean(skeptic, 200)
         try:
             text = self.ask("lead", "\n".join(parts), now)
             if not text or "{" not in text or "}" not in text:
@@ -205,6 +205,8 @@ class Team:
             flag = self.note("riskai", f"Proposed: {proposal['action']} {proposal['usd']:.0f} USD. Reason: {proposal['why']}\n" + facts, now)
             if flag and not flag.upper().startswith("NO CONCERN"):
                 proposal["why"] = (proposal["why"] + " Risk adviser: " + flag)[:400]  # a flag is only a note
+                notes["riskai"] = clean(flag, 200)
+        if notes: proposal["notes"] = notes  # what each bot said, kept with the decision for later review
         return proposal
 
     # --- the scout's scan: candidates from a fixed data feed, picks that wait for a person to approve them ---

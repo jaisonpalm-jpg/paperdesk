@@ -35,6 +35,10 @@ button{font:inherit;cursor:pointer;color:var(--ink)}
 .btn[aria-pressed=true]{background:var(--accent);color:var(--onaccent);border-color:var(--accent)}
 .bar{height:10px;border-radius:99px;background:var(--soft);overflow:hidden}.bar>i{display:block;height:100%;background:var(--accent);border-radius:99px}
 .note{overflow-wrap:anywhere}
+.perfcard h3.subh{font-size:13px;margin:10px 0 2px;color:var(--mute);font-weight:600}.ptiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.ptile{background:var(--soft);border-radius:14px;padding:10px 12px}.ptile .k{font-size:11px;color:var(--mute)}.ptile .v{font-size:18px;font-weight:600;margin-top:2px}
+.prow{display:flex;justify-content:space-between;gap:8px;padding:4px 0;border-top:1px solid var(--line);font-size:13px}.prow:first-child{border-top:0}
+.trip{border-top:1px solid var(--line);padding:6px 0;font-size:13px}.trip:first-child{border-top:0}.trip summary{cursor:pointer;display:flex;justify-content:space-between;gap:8px;list-style:none}.trip summary::-webkit-details-marker{display:none}.trip .tn{margin-top:4px}
+#curve{width:100%;height:110px;margin-top:8px}#curve path{vector-effect:non-scaling-stroke}#curve[hidden]{display:none}
 .pick{border-top:1px solid var(--line);padding:8px 0}.pick:first-child{border-top:0}.pick .ptop{display:flex;gap:8px;align-items:center;justify-content:space-between}.pick .pbtns{display:flex;gap:6px}.pick[hidden],.pickscard[hidden]{display:none}
 .balance{background:var(--popbg);display:flex;flex-direction:column;gap:10px}
 #halt{min-height:48px;width:100%;border-radius:999px;border:0;background:var(--accent);color:var(--onaccent);font-weight:700}
@@ -76,7 +80,7 @@ input{font:inherit;color:var(--ink);background:var(--soft);border:1px solid var(
 .run .ping{transform-box:fill-box;transform-origin:center;animation:ping 2s ease-out infinite}
 .run .eye{transform-box:fill-box;transform-origin:center;animation:blink 4s infinite}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;scroll-behavior:auto!important}}
-@media (max-width:900px){.pickscard{order:3}.crewcard{order:4}.team{grid-template-columns:1fr;display:contents}#team .agent{order:5}.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.layout{grid-template-columns:1fr}.main,.side{display:contents}.balance{order:1}.chartcard{order:2}.floorcard{order:3}.team{order:5}.review{order:6}.journal{order:7}.stats{order:8}}
+@media (max-width:900px){.perfcard{order:7}.ptiles{grid-template-columns:repeat(2,minmax(0,1fr))}.pickscard{order:3}.crewcard{order:4}.team{grid-template-columns:1fr;display:contents}#team .agent{order:5}.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.layout{grid-template-columns:1fr}.main,.side{display:contents}.balance{order:1}.chartcard{order:2}.floorcard{order:3}.team{order:5}.review{order:6}.journal{order:7}.stats{order:8}}
 @media (max-width:900px){#watch,#settings{grid-template-columns:1fr}}
 @media (max-width:600px){.wrap{padding:16px 16px 100px}.stats,header nav{display:none}
 .tabbar{display:flex;position:fixed;left:12px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom));background:var(--card);border:1px solid var(--line);border-radius:999px;box-shadow:var(--shadow);z-index:2}
@@ -134,6 +138,12 @@ input{font:inherit;color:var(--ink);background:var(--soft);border:1px solid var(
 <div class="small mute" id="spendnote">An estimate from token counts. Your provider's bill is the real number. At the cap the bots pause; the risk gate and exit rules keep running.</div></article>
 </section>
 <section class="card scroll journal" id="journal"><h2>Trade journal</h2><table><thead><tr><th>Time</th><th>Market</th><th>Side</th><th>Qty</th><th>Price</th><th>Result</th><th>Why</th></tr></thead><tbody id="rows"></tbody></table></section>
+<section class="card col perfcard" id="perfcard" aria-label="Performance"><div class="row"><h2>Performance</h2><span class="small mute" id="perfnote"></span></div>
+<div class="ptiles" id="ptiles"></div>
+<svg id="curve" viewBox="0 0 300 90" preserveAspectRatio="none" role="img" aria-label="Account value over time, with what holding would have been worth" hidden></svg>
+<div class="small mute" id="curvenote"></div>
+<h3 class="subh">How trades ended</h3><div id="pexits"></div>
+<h3 class="subh">Recent round trips</h3><div id="ptrips"></div></section>
 </div>
 <aside class="side">
 <section class="card col review" id="review"><h2>Decision review</h2><div class="mute" id="why">No decision yet.</div><div class="inset"><div class="kv"><span>Order</span><span id="rorder">–</span></div><div class="kv"><span>Fill price</span><span id="rprice">–</span></div><div class="kv"><span>Risk gate</span><strong id="rgate">–</strong></div></div><div class="inset"><strong>Exit rules</strong><div class="small mute" id="exits">–</div><div id="position">–</div></div></section>
@@ -228,7 +238,7 @@ $('halt').onclick=async()=>{
 };
 function drawBar(s){
   $('desks').replaceChildren(...s.desks.map(d=>{const b=el('button',d==='crypto'?'Crypto':d==='stocks'?'Stocks':d);b.setAttribute('aria-pressed',d===deskName);
-    b.onclick=()=>{if(d===deskName)return;deskName=d;sym='';state=null;refresh()};return b}));
+    b.onclick=()=>{if(d===deskName)return;deskName=d;sym='';state=null;refresh();loadStats()};return b}));
   $('symbols').replaceChildren(...s.symbols.map(x=>{const b=el('button',short(x.symbol));b.append(el('small',x.bid?px(x.bid)+(x.open?'':' · closed'):x.note?'needs keys':'…'));
     b.setAttribute('aria-pressed',x.symbol===sym);b.onclick=()=>{sym=x.symbol;state=null;refresh();loadRange()};return b}));
 }
@@ -354,6 +364,27 @@ function drawFloor(){
   $('floorsvg').setAttribute('viewBox',`0 0 300 ${h}`);
   $('spokes').innerHTML=sp;$('nodes').innerHTML=nd;$('botrows').innerHTML='';
 }
+const pct=(v,d=0)=>v==null?'–':(v*100).toFixed(d)+'%',usd=v=>v==null?'–':(v<0?'−':'')+'$'+Math.abs(v).toLocaleString(undefined,{maximumFractionDigits:2});
+const NOTE_NAMES={scout:'Scout',news:'News',chart:'Chart',skeptic:'Skeptic',riskai:'Risk AI'};
+async function loadStats(){
+  let o;try{const r=await fetch('api/stats?d='+deskName);if(!r.ok)throw 0;o=await r.json()}catch(e){return}
+  const m=o.summary,tiles=[['Closed trades',m.trades],['Win rate',pct(m.win_rate)],['Profit factor',m.profit_factor==null?'–':m.profit_factor.toFixed(2)],
+    ['Avg win',usd(m.avg_win)],['Avg loss',usd(m.avg_loss)],['Max drawdown',o.curve.length>1?pct(o.drawdown,1):'–']];
+  $('ptiles').replaceChildren(...tiles.map(([k,v])=>{const t=el('div',null,'ptile');t.append(el('div',k,'k'),el('div',String(v),'v'));return t}));
+  set('perfnote',m.trades?`Net ${usd(m.total)} after ${usd(m.fees)} in fees`:'No closed trades yet');
+  const c=o.curve;$('curve').toggleAttribute('hidden',c.length<2);set('curvenote',c.length<2?'The account value line starts once the desk has been running a few minutes.':'Account value (solid) against holding the first market (dashed). Since '+time(o.since)+'.');
+  if(c.length>1){const all=c.concat(o.hold),t0=c[0][0],t1=c[c.length-1][0]||t0+1,lo=Math.min(...all.map(p=>p[1])),hi=Math.max(...all.map(p=>p[1])),X=t=>6+(t-t0)/((t1-t0)||1)*288,Y=v=>84-(v-lo)/((hi-lo)||1)*78;
+    const path=a=>'M'+a.map(p=>X(p[0]).toFixed(1)+' '+Y(p[1]).toFixed(1)).join('L');
+    $('curve').innerHTML=(o.hold.length>1?`<path d="${path(o.hold)}" fill="none" stroke-width="1.5" stroke-dasharray="4 4" stroke-linejoin="round" style="stroke:var(--mute)"/>`:'')+`<path d="${path(c)}" fill="none" stroke-width="2" style="stroke:var(--accent)"/>`}
+  const ex=Object.entries(m.by_exit);
+  $('pexits').replaceChildren(...(ex.length?ex.map(([k,v])=>{const r=el('div',null,'prow');r.append(el('span',k+' · '+v.n),el('span',usd(v.pnl),v.pnl>=0?'up':'down'));return r}):[el('div','Stop-loss, take-profit and team-call results show here after the first trades.','small mute')]));
+  $('ptrips').replaceChildren(...(o.trips.length?o.trips.map(t=>{
+    const d=el('details',null,'trip'),sm=el('summary'),mins=Math.max(1,Math.round((t.t1-t.t0)/60));
+    sm.append(el('span',short(t.symbol)+' · '+t.exit+' · '+(mins>=120?Math.round(mins/60)+' h':mins+' min')),el('span',(t.pnl>=0?'+':'')+usd(t.pnl)+' ('+(t.ret>=0?'+':'−')+Math.abs(t.ret*100).toFixed(1)+'%)',t.pnl>=0?'up':'down'));
+    d.append(sm,el('div','Opened: '+(t.why||'–'),'tn small'));
+    if(t.notes)Object.entries(t.notes).forEach(([k,v])=>d.append(el('div',(NOTE_NAMES[k]||k)+': '+v,'tn small mute')));
+    return d}):[el('div','No closed trades yet. A round trip is a buy followed by selling all of it.','small mute')]));
+}
 function renderPicks(){
   const t=crew,sc=t.agents.find(a=>a.id==='scout'),show=sc&&(sc.state==='on');
   $('pickscard').hidden=!show;if(!show)return;
@@ -411,5 +442,5 @@ async function postTeam(body){
 }
 $('capform').onsubmit=e=>{e.preventDefault();const v=e.target.elements.cap.value;if(v!=='')postTeam({cap:Number(v)});e.target.reset()};
 loadTeam(true);setInterval(loadTeam,10000);
-refresh();setInterval(refresh,3000);setInterval(loadRange,60000);
+refresh();setInterval(refresh,3000);loadStats();setInterval(loadStats,30000);setInterval(loadRange,60000);
 </script></body></html>

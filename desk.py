@@ -6,7 +6,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from watch import Watch
 from agents import Team
-import scan
+import scan, stats
 
 SYMBOL = "BTC/USD"  # Bitcoin is always watched; it also keeps the original saved-state names
 SYMBOLS = "BTC/USD,ETH/USD,SPY,QQQ"  # override with the SYMBOLS variable. Crypto and stocks get separate desks.
@@ -157,10 +157,12 @@ class Desk:
         saved = self.get("symbols", None)  # markets picked in the app win over the SYMBOLS variable
         if isinstance(saved, list) and saved and all(isinstance(x, str) and SYMBOL_OK.match(x) for x in saved):
             self.symbols = saved
-        try:  # desks saved before multi-symbol get Bitcoin on their old rows
-            self.db.execute("ALTER TABLE log ADD COLUMN symbol TEXT DEFAULT 'BTC/USD'")
-        except sqlite3.OperationalError:
-            pass
+        self.db.execute("CREATE TABLE IF NOT EXISTS equity (t REAL, v REAL, hold REAL)")
+        for column in ("symbol TEXT DEFAULT 'BTC/USD'", "notes TEXT"):  # older desks get the new columns
+            try:
+                self.db.execute("ALTER TABLE log ADD COLUMN " + column)
+            except sqlite3.OperationalError:
+                pass
 
     @property
     def market(self):  # the Bitcoin market, kept for older callers
@@ -207,9 +209,9 @@ class Desk:
             return "over max exposure"
         return None
 
-    def log(self, now, action, usd, price, why, verdict, sym):
-        self.db.execute("INSERT INTO log (t, action, usd, price, why, verdict, symbol) VALUES (?,?,?,?,?,?,?)",
-                        (now, action, usd, price, why, verdict, sym))
+    def log(self, now, action, usd, price, why, verdict, sym, notes=None):
+        self.db.execute("INSERT INTO log (t, action, usd, price, why, verdict, symbol, notes) VALUES (?,?,?,?,?,?,?,?)",
+                        (now, action, usd, price, why, verdict, sym, json.dumps(notes) if notes else None))
 
     def execute(self, p, now, sym=SYMBOL):
         action, usd, fee = p["action"], p["usd"], fee_of(sym)
@@ -237,7 +239,7 @@ class Desk:
                 verdict = "Filled on paper"
         elif action != "HOLD":
             verdict = "Blocked: unknown action"
-        self.log(now, action, usd, price, p["why"], verdict, sym)
+        self.log(now, action, usd, price, p["why"], verdict, sym, p.get("notes"))
 
     def gain(self, sym=SYMBOL):
         """Open position's profit or loss as a share of what it cost, if sold now."""
@@ -291,6 +293,12 @@ class Desk:
             if sym == self.symbols[0] and self.get("base", None) is None and market["bid"] > 0:
                 self.put("base", [market["bid"], equity])  # for "vs holding" the first symbol
             self.check_exits(now, sym)
+            if now - self.get("eq_t", 0) >= 300:  # a point on the equity curve, with what holding the first symbol would be worth
+                base = self.get("base", None)
+                m0 = self.markets.get(self.symbols[0])
+                hold = base[1] * m0["bid"] / base[0] if base and m0 else None
+                self.db.execute("INSERT INTO equity VALUES (?,?,?)", (now, self.account(sym)[2], hold))
+                self.put("eq_t", now)
             bars = market["bars"]
             due = len(bars) >= 32 and not self.get("halted", False) and bars[-1][0] != self.get(pos("last_bar", sym), 0)
             if due:
@@ -309,6 +317,21 @@ class Desk:
         with self.lock:
             self.execute(proposal, given or time.time(), sym)
             self.db.commit()
+
+    def stats(self, sym=None):
+        """Round trips, the numbers for them, and the equity curve. sym limits the trips to one market."""
+        with self.lock:
+            rows = [dict(zip(("t", "action", "usd", "price", "why", "verdict", "symbol", "notes"), r)) for r in
+                    self.db.execute("SELECT t, action, usd, price, why, verdict, symbol, notes FROM log ORDER BY t").fetchall()]
+            curve = self.db.execute("SELECT t, v, hold FROM equity ORDER BY t").fetchall()
+        for r in rows:
+            try: r["notes"] = json.loads(r["notes"]) if r["notes"] else None
+            except ValueError: r["notes"] = None
+        trips = stats.round_trips(rows, fee_of)
+        if sym: trips = [t for t in trips if t["symbol"] == sym]
+        return {"summary": stats.summary(trips), "trips": list(reversed(trips))[:8],
+                "curve": stats.thin([(t, v) for t, v, _ in curve]), "hold": stats.thin([(t, h) for t, _, h in curve if h]),
+                "drawdown": stats.drawdown([(t, v) for t, v, _ in curve]), "since": curve[0][0] if curve else None}
 
     COLUMNS = ("t", "action", "usd", "price", "why", "verdict", "symbol")
 
@@ -487,6 +510,11 @@ def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None):
                 self.send(200, json.dumps(snap).encode())
             elif self.path == "/api/team" and team:
                 self.send(200, json.dumps(team.snapshot()).encode())
+            elif urllib.parse.urlsplit(self.path).path == "/api/stats":
+                q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+                d = desks.get(q.get("d", [""])[0]) or next(iter(desks.values()))
+                sym = q.get("s", [""])[0]
+                self.send(200, json.dumps(d.stats(sym if sym in d.symbols else None)).encode())
             elif self.path == "/api/limits":
                 first = next(iter(desks.values()))
                 self.send(200, json.dumps({"limits": first.limits(), "symbols": {k: d.symbols for k, d in desks.items()}}).encode())
