@@ -101,7 +101,10 @@ input{font:inherit;color:var(--ink);background:var(--soft);border:1px solid var(
 <div class="small mute">Switch each bot on or off, and give it its own model, from the Agents list on the <a href="#top">Desk</a> page. The model key and address are set on the server and never shown here.</div><div class="small" id="capmsg" role="status"></div></section>
 <section class="card"><h2>Risk limits</h2><div class="small mute">Plain code that applies to every order, in both desks. The agents cannot change them. Changes take effect at the next price check.</div>
 <form id="limitform"><div class="fields" id="limitfields"></div><div class="row"><button class="btn">Save limits</button><button type="button" class="btn" id="limitdef">Reset to defaults</button></div></form><div class="small" id="limitmsg" role="status"></div></section>
-<section class="card"><h2>Markets watched</h2><div id="mkts" class="small"></div><div class="small mute">To add or remove markets, change the SYMBOLS variable on the server (for example BTC/USD,ETH/USD,SPY,QQQ). Stocks need the Alpaca paper keys.</div></section>
+<section class="card"><h2>Markets watched</h2><div id="mkts" class="col"></div>
+<form id="addmarket"><input name="symbol" placeholder="Ticker, like NVDA, or pair, like SOL/USD" aria-label="Market to add" maxlength="10" autocapitalize="characters" autocomplete="off" required><button class="btn">Add</button></form>
+<div class="small" id="mktmsg" role="status"></div>
+<div class="small mute">Up to 6 per desk. Stocks go to the Stocks desk, crypto pairs to the Crypto desk. Stocks need the Alpaca paper keys. A market you hold can't be removed, and each desk's first market is its benchmark and stays.</div></section>
 <section class="card"><h2>Account</h2><div class="small mute">Paper money only. Sign out here on a shared device.</div><a class="btn" style="display:inline-flex;align-items:center;justify-self:start;width:fit-content" href="/logout">Sign out</a></section>
 </main>
 <div class="layout">
@@ -279,11 +282,21 @@ async function loadSettings(){
     $('limitfields').replaceChildren(...Object.entries(LABELS).map(([k,[name,unit,f]])=>{const l=el('label',name+' ('+unit+')'),i=el('input');
       i.type='number';i.name=k;i.step='any';i.inputMode='decimal';i.required=true;i.value=+(limits[k].value*f).toFixed(4);
       i.min=+(limits[k].min*f).toFixed(4);i.max=+(limits[k].max*f).toFixed(4);l.append(i);return l}));
-    $('mkts').replaceChildren(...Object.entries(o.symbols).map(([k,v])=>el('div',(k==='crypto'?'Crypto: ':'Stocks: ')+v.map(short).join(', '))))}
+    $('mkts').replaceChildren(...Object.entries(o.symbols).map(([k,v])=>{const row=el('div',null,'row'),names=el('div',null,'row');names.style.flexWrap='wrap';
+      names.append(el('strong',k==='crypto'?'Crypto':'Stocks','small'));
+      v.forEach((x,i)=>{const b=el('button',short(x)+(i?' ✕':''),'btn');b.style.minHeight='34px';
+        if(i){b.setAttribute('aria-label','Remove '+short(x));b.onclick=()=>editMarket({remove:x})}else{b.disabled=true;b.title='Benchmark'}names.append(b)});
+      row.append(names);return row}))}
   catch(e){set('limitmsg','Could not load the limits.')}
   if(crew){const t=crew;set('aistatus',!t.configured?'No AI model is connected, so the rules agent trades.':t.paused?'Paused: the monthly cap is reached.':'Connected. Default model: '+t.default_model+'.');
     set('aispent','$'+t.spent.toFixed(2)+' of $'+t.cap.toFixed(2));$('capform2').elements.cap.value=t.cap}
 }
+async function editMarket(body){
+  try{const r=await fetch('api/markets',{method:'POST',headers:{'X-Desk':'1'},body:JSON.stringify(body)});if(!r.ok)throw 0;const o=await r.json();
+    set('mktmsg',o.error||(body.add?'Added.':'Removed.'));if(!o.error){$('addmarket').reset();loadSettings();refresh()}}
+  catch(e){set('mktmsg','That change did not go through.')}
+}
+$('addmarket').onsubmit=e=>{e.preventDefault();editMarket({add:e.target.elements.symbol.value.trim().toUpperCase()})};
 async function saveLimits(values){
   try{const r=await fetch('api/limits',{method:'POST',headers:{'X-Desk':'1'},body:JSON.stringify(values)});if(!r.ok)throw 0;const o=await r.json();
     set('limitmsg',o.error||'Saved.');if(!o.error)loadSettings()}catch(e){set('limitmsg','That change did not go through.')}

@@ -152,6 +152,9 @@ class Desk:
         self.db = sqlite3.connect(db_path, check_same_thread=False)
         self.db.execute("CREATE TABLE IF NOT EXISTS state (k TEXT PRIMARY KEY, v TEXT)")
         self.db.execute("CREATE TABLE IF NOT EXISTS log (t REAL, action TEXT, usd REAL, price REAL, why TEXT, verdict TEXT)")
+        saved = self.get("symbols", None)  # markets picked in the app win over the SYMBOLS variable
+        if isinstance(saved, list) and saved and all(isinstance(x, str) and SYMBOL_OK.match(x) for x in saved):
+            self.symbols = saved
         try:  # desks saved before multi-symbol get Bitcoin on their old rows
             self.db.execute("ALTER TABLE log ADD COLUMN symbol TEXT DEFAULT 'BTC/USD'")
         except sqlite3.OperationalError:
@@ -310,6 +313,17 @@ class Desk:
             rows = self.db.execute("SELECT " + ", ".join(self.COLUMNS) + " FROM log WHERE action != 'HOLD' ORDER BY t DESC LIMIT ?", (n,)).fetchall()
         return [dict(zip(self.COLUMNS, r)) for r in rows]
 
+    def add_symbol(self, sym):
+        with self.lock:
+            self.symbols = self.symbols + [sym]
+            self.put("symbols", self.symbols); self.db.commit()
+
+    def remove_symbol(self, sym):
+        with self.lock:
+            self.symbols = [s for s in self.symbols if s != sym]
+            self.markets.pop(sym, None)
+            self.put("symbols", self.symbols); self.db.commit()
+
     def limit(self, name):
         default, lo, hi = LIMITS[name]
         v = self.get("limits", {}).get(name)
@@ -366,9 +380,38 @@ class Desk:
 refresh_now = threading.Event()
 
 
+MAX_MARKETS = 6
+
+
+def add_market(desks, text):
+    """Start watching a market. Returns an error message, or "" when added."""
+    sym = str(text).strip().upper()
+    if not SYMBOL_OK.match(sym): return "Use a ticker like NVDA, or a crypto pair like SOL/USD."
+    desk = desks.get("crypto") if is_crypto(sym) else desks.get("stocks")
+    if desk is None: return "There is no desk for that kind of market."
+    if sym in desk.symbols: return "Already watching " + sym + "."
+    if len(desk.symbols) >= MAX_MARKETS: return f"At most {MAX_MARKETS} markets per desk. Remove one first."
+    if is_crypto(sym) or stock_keys():  # without Alpaca keys a stock can't be checked yet
+        try:
+            fetch_market(sym)
+        except Exception:
+            return f"Could not get prices for {sym}. Check the spelling and try again."
+    desk.add_symbol(sym)
+    return ""
+
+
+def remove_market(desks, text):
+    sym = str(text).strip().upper()
+    desk = next((d for d in desks.values() if sym in d.symbols), None)
+    if desk is None: return "Not on the list."
+    if sym == desk.symbols[0]: return sym + " is the benchmark for its desk, so it stays."
+    if desk.qty(sym) > 0: return "You hold " + sym + " right now. Remove it after the position is closed."
+    desk.remove_symbol(sym)
+    return ""
+
+
 def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None):
     desks = desks if isinstance(desks, dict) else {"crypto": desks}  # name -> Desk; the first is the default page
-    symbols = {s for d in desks.values() for s in d.symbols}
     secret = hashlib.sha256(("desk|" + (os.environ.get("SESSION_SECRET") or password or "")).encode()).digest()
     fails = {}  # client address -> times of recent wrong passwords
 
@@ -448,7 +491,7 @@ def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None):
             elif urllib.parse.urlsplit(self.path).path == "/api/candles":
                 q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
                 r, sym = q.get("r", [""])[0], q.get("s", [SYMBOL])[0]
-                if r not in RANGES or sym not in symbols or not (is_crypto(sym) or stock_keys()):
+                if r not in RANGES or not any(sym in d.symbols for d in desks.values()) or not (is_crypto(sym) or stock_keys()):
                     return self.send(404, b"[]")  # only symbols the desks watch, so nothing else reaches the price feed
                 try:
                     self.send(200, json.dumps(fetch_candles(r, sym)).encode())
@@ -472,10 +515,22 @@ def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None):
                 return self.team_post()
             if self.path == "/api/limits":
                 return self.limits_post()
+            if self.path == "/api/markets":
+                return self.markets_post()
             if self.path not in ("/api/halt", "/api/resume"):
                 return self.send(403, b"{}")
             for d in desks.values(): d.set_halt(self.path == "/api/halt")
             self.send(200, b"{}")
+
+        def markets_post(self):
+            try:
+                size = int(self.headers.get("Content-Length", 0))
+                if not 0 < size <= 100: raise ValueError
+                body = json.loads(self.rfile.read(size))
+                error = add_market(desks, body["add"]) if "add" in body else remove_market(desks, body["remove"])
+            except (ValueError, KeyError, TypeError):
+                return self.send(400, b"{}")
+            self.send(200, json.dumps({"error": error}).encode())
 
         def limits_post(self):
             try:
@@ -535,14 +590,13 @@ def main():
     team = Team(STORE / "team.db", get_json, os.environ, momentum_agent, headlines)
     crypto, stocks = parse_symbols(os.environ.get("SYMBOLS") or SYMBOLS)
     desks = {"crypto": Desk(STORE / "desk.db", team.decide, "Agent team", crypto)}
-    if stocks:
-        desks["stocks"] = Desk(STORE / "stocks.db", team.decide, "Agent team", stocks)
+    desks["stocks"] = Desk(STORE / "stocks.db", team.decide, "Agent team", stocks or ["SPY", "QQQ"])
 
     def loop():
         while True:
             for desk in desks.values():
                 bad = []
-                for sym in desk.symbols:
+                for sym in list(desk.symbols):
                     if not is_crypto(sym) and not stock_keys():
                         desk.notes[sym] = "Needs your Alpaca paper keys"
                         continue
@@ -552,7 +606,7 @@ def main():
                         bad.append(sym); print("Market data problem:", sym, type(e).__name__, e)
                 desk.error = "Market data problem: " + ", ".join(bad) if bad else ""
             try:
-                team.daily(desks["crypto"].recent() + (desks["stocks"].recent() if "stocks" in desks else []))
+                team.daily(desks["crypto"].recent() + desks["stocks"].recent())
             except Exception as e:
                 print("Team daily problem:", e)
             time.sleep(15)

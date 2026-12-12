@@ -247,3 +247,81 @@ class LimitTests(unittest.TestCase):
             self.assertEqual(got["limits"]["max_order"]["value"], 750); self.assertEqual(got["symbols"]["stocks"], ["SPY"])
         finally:
             srv.shutdown(); srv.server_close()
+
+
+class MarketListTests(unittest.TestCase):
+    def setUp(self):
+        self.crypto, self.stocks = Desk(":memory:", symbols=["BTC/USD", "ETH/USD"]), Desk(":memory:", symbols=["SPY", "QQQ"])
+        self.desks = {"crypto": self.crypto, "stocks": self.stocks}
+        self.real = desk_mod.get_json
+        desk_mod.get_json = lambda url, body=None, headers=None: (_ for _ in ()).throw(RuntimeError("no network in tests"))
+
+    def tearDown(self):
+        desk_mod.get_json = self.real
+
+    def good_feed(self):
+        def fake(url, body=None, headers=None):
+            sym = "SOL/USD" if "SOL" in url else "NVDA"
+            if "latest/quotes" in url: return {"quotes": {sym: {"bp": 100.0, "ap": 100.1, "t": "2026-12-11T15:00:00Z"}}}
+            return {"bars": {sym: [{"t": "2026-12-11T14:00:00Z", "o": 1, "h": 2, "l": 1, "c": 1.5}]}}
+        desk_mod.get_json = fake
+
+    def test_adding_a_crypto_pair_checks_it_has_prices(self):
+        self.assertIn("Could not get prices", desk_mod.add_market(self.desks, "SOL/USD"))
+        self.assertEqual(self.crypto.symbols, ["BTC/USD", "ETH/USD"])
+        self.good_feed()
+        self.assertEqual(desk_mod.add_market(self.desks, " sol/usd "), "")
+        self.assertEqual(self.crypto.symbols, ["BTC/USD", "ETH/USD", "SOL/USD"])
+
+    def test_stocks_go_to_the_stock_desk_and_wait_for_keys_when_there_are_none(self):
+        self.assertEqual(desk_mod.add_market(self.desks, "nvda"), "")  # no keys, so it can't be checked yet
+        self.assertEqual(self.stocks.symbols, ["SPY", "QQQ", "NVDA"])
+
+    def test_stocks_are_checked_when_keys_exist(self):
+        import os
+        os.environ.update(APCA_API_KEY_ID="id", APCA_API_SECRET_KEY="s")
+        try:
+            self.assertIn("Could not get prices", desk_mod.add_market(self.desks, "NOPE"))
+            self.good_feed()
+            self.assertEqual(desk_mod.add_market(self.desks, "NVDA"), "")
+        finally:
+            del os.environ["APCA_API_KEY_ID"], os.environ["APCA_API_SECRET_KEY"]
+
+    def test_odd_names_duplicates_and_too_many_are_refused(self):
+        for bad in ("", "DROP TABLE", "../x", "nvda; x", "TOOLONGNAME", "BTC/EUR"):
+            self.assertTrue(desk_mod.add_market(self.desks, bad), bad)
+        self.assertIn("Already", desk_mod.add_market(self.desks, "SPY"))
+        for t in ("AAA", "BBB", "CCC", "DDD"): self.assertEqual(desk_mod.add_market(self.desks, t), "")
+        self.assertIn("At most", desk_mod.add_market(self.desks, "EEE"))
+
+    def test_removing_keeps_the_benchmark_and_open_positions(self):
+        self.assertIn("benchmark", desk_mod.remove_market(self.desks, "BTC/USD"))
+        self.crypto.put("btc|ETH/USD", 0.5); self.crypto.db.commit()
+        self.assertIn("hold", desk_mod.remove_market(self.desks, "ETH/USD"))
+        self.crypto.put("btc|ETH/USD", 0.0); self.crypto.db.commit()
+        self.assertEqual(desk_mod.remove_market(self.desks, "ETH/USD"), "")
+        self.assertEqual(self.crypto.symbols, ["BTC/USD"])
+        self.assertTrue(desk_mod.remove_market(self.desks, "ETH/USD"))
+
+    def test_picked_markets_survive_a_restart_and_beat_the_variable(self):
+        import tempfile, os
+        path = os.path.join(tempfile.mkdtemp(), "s.db")
+        d = Desk(path, symbols=["SPY", "QQQ"]); d.add_symbol("IWM")
+        self.assertEqual(Desk(path, symbols=["SPY"]).symbols, ["SPY", "QQQ", "IWM"])
+
+    def test_the_markets_api(self):
+        import threading, urllib.request, urllib.error
+        srv = desk_mod.serve(self.desks, 0)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        base = f"http://127.0.0.1:{srv.server_address[1]}"
+        post = lambda body, h={"X-Desk": "1"}: urllib.request.urlopen(urllib.request.Request(base + "/api/markets", json.dumps(body).encode(), h))
+        try:
+            self.assertEqual(json.load(post({"add": "AMD"}))["error"], "")
+            self.assertEqual(json.load(post({"remove": "AMD"}))["error"], "")
+            self.assertTrue(json.load(post({"remove": "SPY"}))["error"])
+            with self.assertRaises(urllib.error.HTTPError) as c: post({"add": "AMD"}, {})
+            self.assertEqual(c.exception.code, 403)
+            with self.assertRaises(urllib.error.HTTPError) as c: post({"nope": 1})
+            self.assertEqual(c.exception.code, 400)
+        finally:
+            srv.shutdown(); srv.server_close()
