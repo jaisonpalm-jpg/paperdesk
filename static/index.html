@@ -68,7 +68,7 @@ input{font:inherit;color:var(--ink);background:var(--soft);border:1px solid var(
 .run .ping{transform-box:fill-box;transform-origin:center;animation:ping 2s ease-out infinite}
 .run .eye{transform-box:fill-box;transform-origin:center;animation:blink 4s infinite}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;scroll-behavior:auto!important}}
-@media (max-width:900px){.crewcard{order:4}.team{grid-template-columns:1fr}.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.layout{grid-template-columns:1fr}.main,.side{display:contents}.balance{order:1}.chartcard{order:2}.floorcard{order:3}.team{order:5}.review{order:6}.journal{order:7}.stats{order:8}}
+@media (max-width:900px){.crewcard{order:4}.team{grid-template-columns:1fr;display:contents}#team .agent{order:5}.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.layout{grid-template-columns:1fr}.main,.side{display:contents}.balance{order:1}.chartcard{order:2}.floorcard{order:3}.team{order:5}.review{order:6}.journal{order:7}.stats{order:8}}
 @media (max-width:900px){#watch{grid-template-columns:1fr}}
 @media (max-width:600px){.wrap{padding:16px 16px 100px}.stats,header nav{display:none}
 .tabbar{display:flex;position:fixed;left:12px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom));background:var(--card);border:1px solid var(--line);border-radius:999px;box-shadow:var(--shadow);z-index:2}
@@ -104,6 +104,7 @@ input{font:inherit;color:var(--ink);background:var(--soft);border:1px solid var(
 <section class="card chartcard"><div class="row" style="margin-bottom:12px"><h2><span id="ctitle">Bitcoin</span> <span class="mute small" id="price2"></span></h2><div class="group" role="group" aria-label="Time range" id="ranges"><button>1H</button><button>1D</button><button>7D</button><button>1M</button></div></div>
 <svg id="chart" viewBox="0 0 600 260" preserveAspectRatio="none" role="img" aria-label="Bitcoin candlestick chart"></svg><div class="small mute" id="chartnote"></div></section>
 <section class="team" id="team" aria-label="Agent team">
+<section class="card balance pop"><div class="mute small">Paper balance</div><div style="font-size:34px;font-weight:700" id="equity">–</div><div class="small" id="sub"></div><button id="halt">Halt all agents</button></section>
 <article class="card agent pop"><div class="row"><div><strong id="name">Agent</strong><div class="small mute">Trading now</div></div><span class="badge" id="view">–</span></div>
 <svg id="spark" viewBox="0 0 240 48" height="48" preserveAspectRatio="none" aria-hidden="true"></svg><div class="small mute" id="last">No decision yet</div></article>
 <article class="card agent pop" id="spend"><div class="row"><strong>Model spend</strong><span class="badge" id="spendstate">–</span></div>
@@ -114,7 +115,6 @@ input{font:inherit;color:var(--ink);background:var(--soft);border:1px solid var(
 <section class="card scroll journal" id="journal"><h2>Trade journal</h2><table><thead><tr><th>Time</th><th>Market</th><th>Side</th><th>Qty</th><th>Price</th><th>Result</th><th>Why</th></tr></thead><tbody id="rows"></tbody></table></section>
 </div>
 <aside class="side">
-<section class="card balance pop"><div class="mute small">Paper balance</div><div style="font-size:34px;font-weight:700" id="equity">–</div><div class="small" id="sub"></div><button id="halt">Halt all agents</button></section>
 <section class="card col review" id="review"><h2>Decision review</h2><div class="mute" id="why">No decision yet.</div><div class="inset"><div class="kv"><span>Order</span><span id="rorder">–</span></div><div class="kv"><span>Fill price</span><span id="rprice">–</span></div><div class="kv"><span>Risk gate</span><strong id="rgate">–</strong></div></div><div class="inset"><strong>Exit rules</strong><div class="small mute" id="exits">–</div><div id="position">–</div></div></section>
 <section class="card col floorcard"><div class="row"><h2>Team floor</h2><strong class="small" style="color:var(--accent)" id="fstate">–</strong></div>
 <div id="floor"><svg viewBox="0 0 300 270" role="img" aria-label="Team floor: the agent team around the market you are viewing. Bots that are on are lit; bots that are off are dim.">
