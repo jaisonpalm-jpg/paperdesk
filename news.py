@@ -6,7 +6,9 @@ Sources (each optional, each fails on its own):
   CryptoPanic        CRYPTOPANIC_API_KEY                      crypto only, per coin
 If every configured source fails, the general Fed/SEC feeds from the Watch tab are used instead.
 """
+import html
 import re
+import threading
 import time
 import urllib.parse
 from datetime import datetime, timezone
@@ -39,6 +41,11 @@ def age(seconds):
     return f"{round(seconds / 86400)} d ago"
 
 
+def plain(text):
+    """A headline with any HTML tags and entities removed."""
+    return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]*>", "", str(text)))).strip()
+
+
 def key_of(title):
     return re.sub(r"[^a-z0-9]+", " ", title.lower()).strip()[:60]
 
@@ -52,7 +59,7 @@ def mentions(symbol, text):
 class SymbolNews:
     def __init__(self, get_json, env, alpaca_auth, fallback=None, log=print):
         self.get_json, self.env, self.alpaca_auth, self.fallback, self.log = get_json, env, alpaca_auth, fallback, log
-        self.cache, self.warned, self.general = {}, set(), {}
+        self.cache, self.warned, self.general, self.shown = {}, set(), {}, {}
 
     def sources(self):
         """Names of the sources that have a key, for the logs and the Settings page."""
@@ -64,7 +71,7 @@ class SymbolNews:
         since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - DAYS * 86400))
         q = urllib.parse.urlencode({"symbols": symbol, "limit": 10, "sort": "desc", "start": since})
         items = (self.get_json(f"{ALPACA}?{q}", headers=self.alpaca_auth) or {}).get("news", [])
-        return [(when(i.get("created_at")), i["headline"], i.get("source") or "Benzinga") for i in items if i.get("headline")]
+        return [(when(i.get("created_at")), i["headline"], i.get("source") or "Benzinga", i.get("url")) for i in items if i.get("headline")]
 
     def finnhub_get(self, path, params):
         reply = self.get_json(f"{FINNHUB}/{path}?" + urllib.parse.urlencode(params), headers={"X-Finnhub-Token": self.env["FINNHUB_API_KEY"]})
@@ -77,7 +84,7 @@ class SymbolNews:
         return hit[1]
 
     def finnhub(self, symbol, now):
-        row = lambda i: (when(i.get("datetime")), i["headline"], i.get("source") or "Finnhub")
+        row = lambda i: (when(i.get("datetime")), i["headline"], i.get("source") or "Finnhub", i.get("url"))
         if is_crypto(symbol):
             return [row(i) for i in self.finnhub_general("crypto", now) if i.get("headline") and mentions(symbol, i["headline"] + " " + str(i.get("summary", "")))]
         day = lambda t: time.strftime("%Y-%m-%d", time.gmtime(t))
@@ -93,7 +100,7 @@ class SymbolNews:
             try:
                 q = urllib.parse.urlencode({"auth_token": self.env["CRYPTOPANIC_API_KEY"], "currencies": base, "public": "true"})
                 items = (self.get_json(f"{url}?{q}") or {}).get("results", [])
-                return [(when(i.get("published_at")), i["title"], (i.get("source") or {}).get("title") or "CryptoPanic")
+                return [(when(i.get("published_at")), i["title"], (i.get("source") or {}).get("title") or "CryptoPanic", i.get("url"))
                         for i in items if i.get("title")]
             except Exception as e:
                 last = e
@@ -121,13 +128,52 @@ class SymbolNews:
         if not worked:  # nothing configured, or everything failed: the general feeds are better than silence
             out = self.fallback() if self.fallback else []
             self.cache[symbol] = (now - FRESH + 60, out)  # look again in a minute
+            self.shown[symbol] = {"at": now, "fallback": True, "items": [{"title": str(t), "source": "Fed / SEC feed", "t": 0, "url": ""} for t in out]}
             return out
-        seen, out = set(), []
-        for t, title, src in sorted(found, key=lambda r: -(r[0] or 0)):
+        seen, out, items = set(), [], []
+        for t, title, src, url in sorted(found, key=lambda r: -(r[0] or 0)):
             k = key_of(title)
             if not k or k in seen or (t and now - t > DAYS * 86400): continue
             seen.add(k)
             out.append(f"{title} ({src}{', ' + age(max(0, now - t)) if t else ''})")
+            items.append({"title": plain(title)[:300], "source": str(src)[:60], "t": t or 0, "url": url if str(url or "").startswith(("https://", "http://")) else ""})
             if len(out) == KEEP: break
         self.cache[symbol] = (now, out)
+        self.shown[symbol] = {"at": now, "fallback": False, "items": items}
         return out
+
+    def items(self, symbol, now=None):
+        """The same headlines the News bot reads for this market, as structured rows for the News tab: {at, fallback, items:[{title, source, t, url}]}."""
+        self(symbol, now)
+        return self.shown.get(symbol) or {"at": 0, "fallback": False, "items": []}
+
+
+class Feed:
+    """Keeps the News tab's headlines fresh in the background so a page load never waits on the news sources."""
+
+    def __init__(self, news, symbols, now=time.time):
+        self.news, self.symbols, self.now = news, symbols, now
+        self.lock, self.running = threading.Lock(), False
+
+    def snapshot(self):
+        syms = list(self.symbols())
+        stale = [s for s in syms if self.now() - self.news.shown.get(s, {}).get("at", 0) > FRESH]
+        if stale: self.refresh(stale)
+        return {"markets": [{"symbol": s, **self.news.shown.get(s, {"at": 0, "fallback": False, "items": []})} for s in syms],
+                "sources": self.news.sources(), "busy": self.running}
+
+    def refresh(self, syms, wait=False):
+        with self.lock:
+            if self.running: return None
+            self.running = True
+        def run():
+            try:
+                for s in syms:
+                    try: self.news.items(s, self.now())
+                    except Exception as e: self.news.log(f"News feed problem: {s}: {type(e).__name__}")
+            finally:
+                with self.lock: self.running = False
+        t = threading.Thread(target=run, daemon=True)
+        t.start()
+        if wait: t.join()
+        return t

@@ -1,3 +1,4 @@
+import time
 import unittest
 from urllib.parse import parse_qs, urlsplit
 
@@ -134,3 +135,35 @@ class NewsTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class StructuredTests(unittest.TestCase):
+    def setUp(self):
+        self.now = 1_800_000_000.0
+        iso = lambda ago: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(self.now - ago))
+        self.rows = [{"created_at": iso(600), "headline": "Fed signals <b>patience</b> &amp; calm", "source": "benzinga", "url": "https://example.com/a"},
+                     {"created_at": iso(7200), "headline": "Chip stocks rally", "source": "benzinga", "url": "javascript:alert(1)"}]
+        self.n = news.SymbolNews(lambda url, body=None, headers=None: {"news": self.rows}, {}, {"k": "v"}, lambda: ["Fed holds rates"], lambda *a, **k: None)
+
+    def test_items_are_structured_and_clean_and_match_what_the_bot_reads(self):
+        got = self.n.items("SPY", self.now)
+        self.assertFalse(got["fallback"])
+        a, b = got["items"]
+        self.assertEqual((a["title"], a["source"], a["url"]), ("Fed signals patience & calm", "benzinga", "https://example.com/a"))
+        self.assertEqual(b["url"], "")  # only web links survive
+        self.assertEqual(len(self.n("SPY", self.now)), 2)  # the bot's text list comes from the same fetch
+
+    def test_fallback_items_say_where_they_came_from(self):
+        n = news.SymbolNews(lambda *a, **k: 1 / 0, {}, {}, lambda: ["Fed holds rates"], lambda *a, **k: None)
+        got = n.items("SPY", self.now)
+        self.assertTrue(got["fallback"]); self.assertEqual(got["items"][0]["source"], "Fed / SEC feed")
+
+    def test_feed_refreshes_in_the_background_and_serves_what_it_has(self):
+        feed = news.Feed(self.n, lambda: ["SPY", "QQQ"], now=lambda: self.now)
+        first = feed.snapshot()
+        self.assertEqual([m["symbol"] for m in first["markets"]], ["SPY", "QQQ"])
+        for _ in range(100):
+            if not feed.running: break
+            time.sleep(0.02)
+        second = feed.snapshot()
+        self.assertEqual(len(second["markets"][0]["items"]), 2); self.assertEqual(second["sources"], ["Alpaca"]); self.assertFalse(second["busy"])

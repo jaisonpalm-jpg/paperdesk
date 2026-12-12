@@ -10,6 +10,7 @@ import news as news_mod, scan, stats
 from alerts import Alerts
 from backtest import Replays
 from leaders import Leaders
+from predict import Book as PredictBook, Predict
 
 SYMBOL = "BTC/USD"  # Bitcoin is always watched; it also keeps the original saved-state names
 SYMBOLS = "BTC/USD,ETH/USD,SPY,QQQ"  # override with the SYMBOLS variable. Crypto and stocks get separate desks.
@@ -518,7 +519,7 @@ def remove_market(desks, text):
     return ""
 
 
-def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, alerts=None, replays=None, leaders=None):
+def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, alerts=None, replays=None, leaders=None, feed=None, predict=None):
     desks = desks if isinstance(desks, dict) else {"crypto": desks}  # name -> Desk; the first is the default page
     secret = hashlib.sha256(("desk|" + (os.environ.get("SESSION_SECRET") or password or "")).encode()).digest()
     fails = {}  # client address -> times of recent wrong passwords
@@ -593,6 +594,10 @@ def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, a
                 self.send(200, json.dumps(team.snapshot()).encode())
             elif self.path == "/api/alerts" and alerts:
                 self.send(200, json.dumps(alerts.snapshot()).encode())
+            elif self.path == "/api/predict" and predict:
+                self.send(200, json.dumps(predict.snapshot()).encode())
+            elif self.path == "/api/news" and feed:
+                self.send(200, json.dumps({**feed.snapshot(), "bot_on": bool(team and team.is_on("news")), "configured": bool(team and team.configured())}).encode())
             elif self.path == "/api/leaders" and leaders:
                 self.send(200, json.dumps(leaders.snapshot()).encode())
             elif self.path == "/api/replay" and replays:
@@ -644,6 +649,8 @@ def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, a
                 return self.order_post()
             if self.path == "/api/replay" and replays:
                 return self.replay_post()
+            if self.path == "/api/predict" and predict:
+                return self.predict_post()
             if self.path not in ("/api/halt", "/api/resume"):
                 return self.send(403, b"{}")
             for d in desks.values(): d.set_halt(self.path == "/api/halt")
@@ -658,6 +665,17 @@ def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, a
             except (ValueError, KeyError, TypeError):
                 return self.send(400, b"{}")
             self.send(200, json.dumps({"error": error}).encode())
+
+        def predict_post(self):
+            try:
+                size = int(self.headers.get("Content-Length", 0))
+                if not 0 < size <= 300: raise ValueError
+                body = json.loads(self.rfile.read(size))
+                if not isinstance(body, dict): raise ValueError
+                result = predict.act(body)
+            except (ValueError, KeyError, TypeError):
+                return self.send(400, b"{}")
+            self.send(200, json.dumps(result).encode())
 
         def replay_post(self):
             try:
@@ -830,7 +848,10 @@ def main():
     if password and len(password) < 12:
         raise SystemExit("APP_PASSWORD must be at least 12 characters.")
     print(f"Paper desk on port {port}. Agent: {team.label()}. Login {'on' if password else 'off (local only)'}.")
-    serve(desks, port, watch, password, host, team, alerts, replays, Leaders(STORE / "leaders.json")).serve_forever()
+    feed = news_mod.Feed(team.news, lambda: [s for d in desks.values() for s in d.symbols])
+    predict = Predict(PredictBook(STORE / "predict.db", alerts.add), get_json, team)
+    predict.start()
+    serve(desks, port, watch, password, host, team, alerts, replays, Leaders(STORE / "leaders.json"), feed, predict).serve_forever()
 
 
 if __name__ == "__main__":

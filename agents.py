@@ -149,12 +149,12 @@ class Team:
         return ""
 
     # --- calling a model ---
-    def ask(self, rid, user, now=None, task=""):
+    def ask(self, rid, user, now=None, task="", system=None):
         """One model call for one role. Returns None, without calling anything, if it is off, unconfigured or paused."""
         if not (self.is_on(rid) and self.configured()) or self.paused(now): return None
         base = self.env["LLM_BASE_URL"].rstrip("/")
         body = {"model": self.model(rid), "max_tokens": int(number(self.env.get("LLM_MAX_TOKENS"), 1200)) or 1200,  # room for models that think first
-                "messages": [{"role": "system", "content": COMMON + " " + BY_ID[rid]["prompt"] + (" " + task if task else "")},
+                "messages": [{"role": "system", "content": system or (COMMON + " " + BY_ID[rid]["prompt"] + (" " + task if task else ""))},
                              {"role": "user", "content": user}]}
         if "openrouter.ai" in base:
             body["usage"] = {"include": True}  # OpenRouter then reports the real cost of each call

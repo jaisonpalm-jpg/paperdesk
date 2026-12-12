@@ -59,12 +59,14 @@ svg{display:block;width:100%}
 #chart{height:260px}#lwc{height:300px;width:100%;border-radius:14px;overflow:hidden}#lwc[hidden]{display:none}.lwcredit{margin-top:6px}.lwcredit a{color:inherit}
 #err{color:var(--down);font-weight:600}#err:empty{display:none}
 .tabbar{display:none}
-#watch,#settings{display:none;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;align-items:start}
-body.watching #watch,body.settingsview #settings{display:grid}body.watching .layout,body.settingsview .layout{display:none}
+#watch,#settings,#newspage,#predictpage{display:none;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;align-items:start}
+body.watching #watch,body.settingsview #settings,body.newsview #newspage,body.predictview #predictpage{display:grid}body.watching .layout,body.settingsview .layout,body.newsview .layout,body.predictview .layout{display:none}
 #deskbar{display:flex;gap:12px;flex-wrap:wrap;align-items:center}#symbols button{flex-direction:column;align-items:flex-start;gap:0;min-height:48px;padding:4px 16px}
 #symbols button small{font-weight:500;color:var(--mute)}
-body.watching #deskbar,body.settingsview #deskbar{display:none}
+body.watching #deskbar,body.settingsview #deskbar,body.newsview #deskbar,body.predictview #deskbar{display:none}
 #settings .card{display:flex;flex-direction:column;gap:12px}#settings label{display:flex;flex-direction:column;gap:4px;font-size:13px}#settings .fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}#settings input{width:100%}#settings a{color:var(--accent)}#settings a.btn{color:var(--ink);text-decoration:none}#capform2{display:flex;gap:8px;align-items:flex-end}#capform2 label{flex:1}
+#newspage .card,#predictpage .card{display:flex;flex-direction:column;gap:12px;grid-column:1/-1}#newspage .headline a{color:var(--ink);font-weight:600;text-decoration:none}#newspage .headline a:hover{text-decoration:underline}.tag{display:inline-block;padding:1px 8px;border-radius:999px;background:var(--soft);border:1px solid var(--line);font-size:11px;font-weight:600}
+#predictpage .predsum{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}#predictpage .predsum div{background:var(--soft);border:1px solid var(--line);border-radius:14px;padding:8px 12px}#predictpage .predsum b{display:block;font-size:18px}.predactions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.predq{font-weight:600}.predq a{color:var(--ink);text-decoration:none}.predq a:hover{text-decoration:underline}
 #watch .card{display:flex;flex-direction:column;gap:12px}#newscard,#copycard{grid-column:1/-1}
 #watch a{color:var(--accent)}
 form{display:flex;gap:8px;flex-wrap:wrap}
@@ -90,10 +92,10 @@ input{font:inherit;color:var(--ink);background:var(--soft);border:1px solid var(
 @media (max-width:900px){#watch,#settings{grid-template-columns:1fr}}
 @media (max-width:600px){.wrap{padding:16px 16px 100px}.stats,header nav{display:none}
 .tabbar{display:flex;position:fixed;left:12px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom));background:var(--card);border:1px solid var(--line);border-radius:999px;box-shadow:var(--shadow);z-index:2}
-.tabbar a{flex:1;justify-content:center;font-weight:600}}
+.tabbar a{flex:1;justify-content:center;font-weight:600;padding:0 2px;font-size:12.5px}}
 </style></head><body><div class="wrap" id="top">
 <header class="card row" style="padding:10px 18px">
-<div class="row"><h1>Agent Desk</h1><nav aria-label="Main"><a href="#top">Desk</a><a href="#team">Agents</a><a href="#journal">Journal</a><a href="#watch">Watchlist</a><a href="#settings">Settings</a></nav></div>
+<div class="row"><h1>Agent Desk</h1><nav aria-label="Main"><a href="#top">Desk</a><a href="#team">Agents</a><a href="#journal">Journal</a><a href="#watch">Watchlist</a><a href="#headlines">News</a><a href="#predict">Predict</a><a href="#settings">Settings</a></nav></div>
 <div class="row"><span class="badge" style="color:var(--accent)">PAPER · no real money</span>
 <div class="group" role="group" aria-label="Color palette" id="palettes">
 <button data-v="slate"><span class="dot" style="background:#cdf27e"></span>Slate</button><button data-v="dusk"><span class="dot" style="background:#ffb59e"></span>Dusk</button><button data-v="mist"><span class="dot" style="background:#6a47e0"></span>Mist</button></div></div>
@@ -112,6 +114,20 @@ input{font:inherit;color:var(--ink);background:var(--soft);border:1px solid var(
 <section class="card" id="copycard"><h2>Copy test</h2><div class="small mute">What if you had bought each disclosed purchase at the next market open after it was filed? Compared with SPY (the S&amp;P 500 fund) over the same days. Equal amounts, 0.2% assumed cost. Past results don't predict future ones.</div><div id="copy" class="col"></div></section>
 <section class="card" id="newscard"><h2>Official news</h2><div class="small mute" id="newsnote"></div><div id="news" class="col scroll"></div></section>
 <div id="werr" class="down" role="status"></div>
+</main>
+<main id="newspage" aria-label="Headlines">
+<section class="card"><h2>Headlines</h2><div class="small mute" id="nbnote">Loading…</div><div class="group" id="nbchips" role="group" aria-label="Market"></div></section>
+<section class="card"><div id="nbrows" class="col"></div></section>
+</main>
+<main id="predictpage" aria-label="Predictions">
+<section class="card"><h2>Predictions</h2>
+<div class="small mute">Paper money only, in its own $10,000 account. Odds come live from Polymarket's public data (no key). Each market is a yes/no question: a YES share costs between 1¢ and 99¢ and pays $1 if the answer is yes, nothing if not. The price is the crowd's probability.</div>
+<div class="predsum" id="predsum"></div><div class="small" id="predwarn" role="status"></div></section>
+<section class="card"><h2>Your bets</h2><div id="predopen" class="col"></div><details id="predhist"><summary>Settled and sold</summary><div id="predhistrows" class="col"></div></details></section>
+<section class="card"><h2>Markets</h2>
+<div class="small mute">The most traded open markets right now. The team's estimate uses only the AI model's own knowledge, with no news, so treat it as a second opinion and not an edge. Fills pay the ask, plus a 1% paper cost for thin books.</div>
+<div class="row"><label class="small">Stake per bet, dollars<input id="prstake" type="number" min="1" max="250" step="1" value="50" inputmode="decimal" style="width:110px;min-width:0"></label></div>
+<div class="small" id="prmsg" role="status"></div><div id="predmarkets" class="col"></div></section>
 </main>
 <main id="settings" aria-label="Settings">
 <section class="card"><h2>AI team</h2><div class="small mute" id="aistatus">–</div>
@@ -186,7 +202,7 @@ input{font:inherit;color:var(--ink);background:var(--soft);border:1px solid var(
 <section class="card col crewcard" aria-label="Agent roles"><h2>Agents</h2><div id="crew"></div></section>
 </aside>
 </div></div>
-<nav class="tabbar" aria-label="Sections"><a href="#top">Desk</a><a href="#team">Agents</a><a href="#watch">Watch</a><a href="#journal">Journal</a><a href="#settings">Settings</a></nav>
+<nav class="tabbar" aria-label="Sections"><a href="#top">Desk</a><a href="#team">Agents</a><a href="#watch">Watch</a><a href="#headlines">News</a><a href="#predict">Predict</a><a href="#journal">Journal</a><a href="#settings">Settings</a></nav>
 <script src="lightweight-charts.js"></script>
 <script>
 const $=id=>document.getElementById(id);
@@ -390,6 +406,61 @@ async function loadLeaders(){
   if(o.busy&&!leadTimer)leadTimer=setInterval(loadLeaders,4000);
   if(!o.busy&&leadTimer){clearInterval(leadTimer);leadTimer=null}
 }
+
+
+// --- predictions tab ---
+let predData=null,predTimer=null;
+const cents=x=>Math.round(x*100)+'¢',sgn=v=>(v>=0?'+':'−')+usd(Math.abs(v)),endText=t=>t?new Date(t*1000).toLocaleDateString([],{month:'short',day:'numeric'}):'no end date';
+async function predPost(body){try{const r=await fetch('api/predict',{method:'POST',headers:{'X-Desk':'1'},body:JSON.stringify(body)});if(!r.ok)throw 0;return await r.json()}catch(e){return {error:'Could not reach the server.'}}}
+function predWords(o){return o.error||(o.verdict==='Filled on paper'?(o.payout!==undefined?'Sold for '+usd(o.payout)+' ('+sgn(o.pnl)+').':'Bought '+usd(o.stake)+' of '+(o.side||'')+' shares at '+cents(o.price)+' (paper).'):o.verdict||'')}
+function predBuy(m,side,label){
+  const b=el('button',label,'btn');b.style.minHeight='36px';b.id='pb'+m.id+side;
+  arm(b,async()=>{const stake=Number($('prstake').value);if(!(stake>=1)){set('prmsg','Enter a stake of at least $1.');return}
+    set('prmsg','Sending…');const o=await predPost({a:'buy',id:m.id,side,stake});if(o.verdict==='Filled on paper')o.side=side;set('prmsg',predWords(o));loadPredict()});return b}
+function renderPredict(){
+  const d=predData;if(!d||document.querySelector('#predictpage [data-armed]'))return;
+  const sum=$('predsum');sum.replaceChildren(...[['Account value',usd(d.equity)],['Since start',sgn(d.pnl),d.pnl>=0?'up':'down'],['Cash',usd(d.cash)]].map(([k,v,c])=>{const x=el('div');x.append(el('span',k,'small mute'),el('b',v,c||''));return x}));
+  set('predwarn',d.error||(!d.at?'Loading the odds…':!d.fresh?'The odds are out of date, so new bets are paused.':''));
+  $('predopen').replaceChildren(...(d.open.length?d.open.map(b=>{const box=el('div',null,'inset item');
+      box.append(el('div',b.side+' · '+b.question,'predq'),el('div',`Paid ${usd(b.cost)} at ${cents(b.entry)} · worth ${usd(b.value)} now · `+sgn(b.pnl)+' · pays '+usd(b.shares)+' if '+(b.side==='YES'?'yes':'no')+' · ends '+endText(b.end),'small mute'));
+      if(b.waiting)box.append(el('div','The market has closed. It pays out when the final result is posted.','small'));
+      else if(!b.known)box.append(el('div','No price right now.','small mute'));
+      else{const x=el('button','Sell now','btn');x.style.minHeight='36px';x.id='ps'+b.id;arm(x,async()=>{set('prmsg','Sending…');const o=await predPost({a:'sell',bet:b.id});set('prmsg',predWords(o));loadPredict()});box.append(x)}
+      return box}):[el('div','No open bets. Pick a market below.','small mute')]));
+  $('predhistrows').replaceChildren(...(d.history.length?d.history.map(b=>{const box=el('div',null,'inset item');
+      box.append(el('div',b.side+' · '+b.question,'predq'),el('div',({won:'Won',lost:'Lost',sold:'Sold'}[b.status]||b.status)+' · '+sgn(b.pnl)+' on '+usd(b.cost),'small '+(b.pnl>=0?'up':'down')));return box}):[el('div','Nothing settled yet.','small mute')]));
+  $('predmarkets').replaceChildren(...(d.markets.length?d.markets.map(m=>{const box=el('div',null,'inset item'),q=el('div',null,'predq');
+      if(m.url){const a=el('a',m.question);a.href=m.url;a.target='_blank';a.rel='noopener noreferrer';q.append(a)}else q.append(document.createTextNode(m.question));
+      box.append(q,el('div',`YES ${cents(m.yes)} · NO ${cents(1-m.yes)} · traded ${usd(m.volume24h).replace(/\.\d\d$/,'')} today · ends ${endText(m.end)}`+(m.held?' · you hold '+m.held:''),'small mute'));
+      const act=el('div',null,'predactions');
+      act.append(predBuy(m,'YES','Buy YES '+cents(m.ask)),predBuy(m,'NO','Buy NO '+cents(1-m.bid)));
+      const ask=el('button',m.est?'Ask again':'Ask the team','btn');ask.style.minHeight='36px';ask.disabled=!d.team_ready;if(!d.team_ready)ask.title='Connect an AI model and turn on the Desk Lead in Agents';
+      ask.onclick=async()=>{ask.disabled=true;ask.textContent='Asking…';set('prmsg','Asking the team… this takes a few seconds.');const o=await predPost({a:'ask',id:m.id});set('prmsg',o.error||(o.cached?'Showing the estimate from a few minutes ago.':''));loadPredict()};
+      act.append(ask);box.append(act);
+      if(m.est){const e=m.est,line=el('div',null,'small');line.append(el('b',`Team: ${Math.round(e.p*100)}% yes (${e.conf} confidence)`),document.createTextNode(` vs market ${Math.round(m.yes*100)}%. ${e.reason}`));box.append(line);
+        if(e.side){const bt=predBuy(m,e.side,`Bet on ${e.side}, the team's pick`);box.append(bt)}else box.append(el('div',e.conf==='low'?'Low confidence, so no bet is suggested.':'Within 10 points of the market, so no bet is suggested.','small mute'))}
+      return box}):[el('div',d.error||'Loading the markets…','small mute')]));
+}
+async function loadPredict(){try{const r=await fetch('api/predict');if(!r.ok)throw 0;predData=await r.json();renderPredict()}catch(e){set('predwarn','Could not load predictions.')}}
+setInterval(()=>{if(location.hash==='#predict')loadPredict()},30000);
+// --- news tab ---
+let newsData=null,newsPick='all',newsTimer=null;
+const agoText=t=>{const m=Math.max(0,Math.round((Date.now()/1000-t)/60));return m<1?'just now':m<60?m+' min ago':m<2880?Math.round(m/60)+' h ago':Math.round(m/1440)+' d ago'};
+function renderNews(){
+  const d=newsData;if(!d)return;
+  const names=d.markets.map(m=>m.symbol),pick=names.includes(newsPick)?newsPick:'all';
+  $('nbchips').replaceChildren(...['all',...names].map(n=>{const b=el('button',n==='all'?'All markets':short(n));b.setAttribute('aria-pressed',n===pick);b.onclick=()=>{newsPick=n;renderNews()};return b}));
+  const fb=d.markets.some(m=>m.fallback),src=d.sources.length?d.sources.join(', '):'none';
+  set('nbnote',(d.bot_on?'The News bot is on and reads these headlines before each decision.':'The News bot is off. These are the headlines it would read if you turn it on in Agents.')+' Newest first, up to 8 per market. Sources with a key: '+src+'.'+(fb?' Some markets show only the Fed and SEC headlines because no news source answered yet.':'')+(d.busy?' Refreshing…':''));
+  const seen=new Map();d.markets.filter(m=>pick==='all'||m.symbol===pick).forEach(m=>m.items.forEach(i=>{const k=i.title.toLowerCase().replace(/[^a-z0-9]+/g,' ').trim(),o=seen.get(k);if(o)o.symbols.push(m.symbol);else seen.set(k,{...i,symbols:[m.symbol]})}));const rows=[...seen.values()].sort((a,b)=>b.t-a.t);
+  $('nbrows').replaceChildren(...(rows.length?rows.map(i=>{const box=el('div',null,'inset item'),h=el('div',null,'headline');
+      if(i.url){const a=el('a',i.title);a.href=i.url;a.target='_blank';a.rel='noopener noreferrer';h.append(a)}else h.append(el('span',i.title));
+      const meta=el('div',null,'small mute');i.symbols.forEach(x=>{meta.append(el('span',short(x),'tag'),document.createTextNode(' '))});meta.append(document.createTextNode(i.source+(i.t?' · '+agoText(i.t):'')));
+      box.append(h,meta);return box}):[el('div',d.busy?'Reading the news sources…':'No headlines yet for this market.','small mute')]));
+  if(d.busy&&!newsTimer)newsTimer=setInterval(loadNews,3000);
+  if(!d.busy&&newsTimer){clearInterval(newsTimer);newsTimer=null}
+}
+async function loadNews(){try{const r=await fetch('api/news');if(!r.ok)throw 0;newsData=await r.json();renderNews()}catch(e){set('nbnote','Could not load the news.')}}
 let copySeq=0;
 async function loadWatch(){
   if(!document.body.classList.contains('watching'))return;
@@ -463,10 +534,13 @@ async function saveLimits(values){
 $('limitform').onsubmit=e=>{e.preventDefault();const v={};for(const [k,[,,f]] of Object.entries(LABELS))v[k]=Number(e.target.elements[k].value)/f;saveLimits(v)};
 $('limitdef').onclick=()=>{if(limits)saveLimits(Object.fromEntries(Object.entries(limits).map(([k,x])=>[k,x.default])))};
 $('capform2').onsubmit=async e=>{e.preventDefault();await postTeam({cap:Number(e.target.elements.cap.value)});set('capmsg','Saved.');loadSettings()};
-function view(){const h=location.hash,on=h==='#watch',cfg=h==='#settings';document.body.classList.toggle('watching',on);document.body.classList.toggle('settingsview',cfg);
+function view(){const h=location.hash,on=h==='#watch',cfg=h==='#settings',nw=h==='#headlines',pr=h==='#predict';document.body.classList.toggle('watching',on);document.body.classList.toggle('settingsview',cfg);document.body.classList.toggle('newsview',nw);document.body.classList.toggle('predictview',pr);
+  document.querySelectorAll('.tabbar a').forEach(a=>a.getAttribute('href')===h?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current'));
   if(cfg){scrollTo(0,0);loadSettings()}
+  else if(nw){scrollTo(0,0);loadNews()}
+  else if(pr){scrollTo(0,0);loadPredict()}
   else if(on){scrollTo(0,0);loadWatch()}else if(location.hash){const t=document.querySelector(location.hash);if(t)t.scrollIntoView()}}
-addEventListener('hashchange',view);view();setInterval(loadWatch,30000);
+addEventListener('hashchange',view);view();setInterval(loadWatch,30000);setInterval(()=>{if(location.hash==='#headlines')loadNews()},60000);
 
 const SHORT={scout:'Scout',news:'News',chart:'Chart',skeptic:'Skeptic',lead:'Lead',gate:'Gate',riskai:'Risk AI',journal:'Journal',coach:'Coach'};
 const STATE={on:'On',off:'Off',locked:'Always on','needs model':'Needs a model',paused:'Paused'};
