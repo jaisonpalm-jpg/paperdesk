@@ -114,9 +114,9 @@ input{font:inherit;color:var(--ink);background:var(--soft);border:1px solid var(
 <section class="card balance pop"><div class="mute small">Paper balance</div><div style="font-size:34px;font-weight:700" id="equity">–</div><div class="small" id="sub"></div><button id="halt">Halt all agents</button></section>
 <section class="card col review" id="review"><h2>Decision review</h2><div class="mute" id="why">No decision yet.</div><div class="inset"><div class="kv"><span>Order</span><span id="rorder">–</span></div><div class="kv"><span>Fill price</span><span id="rprice">–</span></div><div class="kv"><span>Risk gate</span><strong id="rgate">–</strong></div></div><div class="inset"><strong>Exit rules</strong><div class="small mute" id="exits">–</div><div id="position">–</div></div></section>
 <section class="card col floorcard"><div class="row"><h2>Team floor</h2><strong class="small" style="color:var(--accent)" id="fstate">–</strong></div>
-<div id="floor"><svg viewBox="0 0 300 270" role="img" aria-label="Team floor: the agent team around the Bitcoin market. Bots that are on are lit; bots that are off are dim.">
+<div id="floor"><svg viewBox="0 0 300 270" role="img" aria-label="Team floor: the agent team around the market you are viewing. Bots that are on are lit; bots that are off are dim.">
 <g id="spokes" fill="none" stroke-width="2"></g>
-<circle class="ping" cx="150" cy="135" r="26" fill="none" stroke-width="2" style="stroke:var(--accent)"/><circle cx="150" cy="135" r="24" style="fill:var(--glow);stroke:var(--accent)"/><text x="150" y="139" text-anchor="middle" font-size="12" font-weight="700" style="fill:var(--ink)">BTC</text>
+<circle class="ping" cx="150" cy="135" r="26" fill="none" stroke-width="2" style="stroke:var(--accent)"/><circle cx="150" cy="135" r="24" style="fill:var(--glow);stroke:var(--accent)"/><text x="150" y="139" text-anchor="middle" font-size="12" font-weight="700" style="fill:var(--ink)" id="hub">BTC</text>
 <defs><g id="bot"><path d="M0 -22V-30" stroke-width="2" style="stroke:var(--accent)"/><circle cy="-32" r="3" style="fill:var(--accent)"/><rect x="-24" y="-22" width="48" height="40" rx="19" stroke-width="1.5" style="fill:var(--soft);stroke:var(--accent)"/><rect x="-12" y="-10" width="7" height="10" rx="3.5" style="fill:var(--accent)"/><rect x="5" y="-10" width="7" height="10" rx="3.5" style="fill:var(--accent)"/><path d="M-8 9H8" stroke-width="2" stroke-linecap="round" style="stroke:var(--mute)"/></g></defs>
 <g id="nodes"></g>
 </svg></div><div class="inset" id="activity">Connecting…</div></section>
@@ -168,7 +168,7 @@ async function refresh(){
   set('err',s.error||(!s.ready?(me.note||'Waiting for prices…'):stale?'Price is stale; orders are blocked.':''));
   drawBar(s);
   set('halt',halted?'Halted · resume team':'Halt all agents');
-  set('price',px(s.bid));set('price2',s.bid?px(s.bid):'');set('sname',short(sym));set('ctitle',NAMES[short(sym)]||short(sym));set('holdlabel','Vs holding '+short(s.hold_symbol));set('equity',money(s.equity));
+  set('price',px(s.bid));set('price2',s.bid?px(s.bid):'');set('sname',short(sym));set('hub',short(sym));set('ctitle',NAMES[short(sym)]||short(sym));set('holdlabel','Vs holding '+short(s.hold_symbol));set('equity',money(s.equity));
   signed('today',s.today,money);signed('hold',s.vs_hold,n=>(n*100).toFixed(2)+'%');
   set('exp',Math.round(s.exposure*100)+'% / '+s.max_exposure*100+'%');
   set('sub',s.ready?`${s.today>=0?'▲':'▼'} ${money(Math.abs(s.today))} today · ${s.btc.toFixed(4)} ${short(sym)} held${s.vs_hold==null?'':' · vs holding '+short(s.hold_symbol)+' '+(s.vs_hold>=0?'+':'−')+Math.abs(s.vs_hold*100).toFixed(2)+'%'}`:'',
