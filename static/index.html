@@ -27,7 +27,11 @@ button{font:inherit;cursor:pointer;color:var(--ink)}
 .team{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px}
 .agent{background:radial-gradient(120% 90% at 0 0,var(--glow),var(--card) 65%);display:flex;flex-direction:column;gap:10px}
 .off{opacity:.8}
-.crew .agent{gap:8px}.crew .off{opacity:.62}
+.arow{border-top:1px solid var(--line);padding:6px 0}.arow:first-child{border-top:0}
+.ahead{display:flex;align-items:center;gap:8px;min-height:40px}.ahead strong{flex:1;min-width:0;font-size:14px;line-height:1.2}
+.ahead .btn{min-height:32px;padding:0 12px;font-size:13px}.dotst{width:9px;height:9px;border-radius:50%;flex:none;background:var(--line)}
+.dotst.on{background:var(--accent)}.dotst.bad{background:#ff9aa8}.arow.off strong{opacity:.62}
+.adetail{display:flex;flex-direction:column;gap:6px;padding:4px 0 8px 17px}.adetail input{width:100%}.adetail[hidden]{display:none}
 .btn[aria-pressed=true]{background:var(--accent);color:var(--onaccent);border-color:var(--accent)}
 .bar{height:10px;border-radius:99px;background:var(--soft);overflow:hidden}.bar>i{display:block;height:100%;background:var(--accent);border-radius:99px}
 .note{overflow-wrap:anywhere}
@@ -64,7 +68,7 @@ input{font:inherit;color:var(--ink);background:var(--soft);border:1px solid var(
 .run .ping{transform-box:fill-box;transform-origin:center;animation:ping 2s ease-out infinite}
 .run .eye{transform-box:fill-box;transform-origin:center;animation:blink 4s infinite}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;scroll-behavior:auto!important}}
-@media (max-width:900px){.team{grid-template-columns:1fr}.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.layout{grid-template-columns:1fr}.main,.side{display:contents}.balance{order:1}.chartcard{order:2}.floorcard{order:3}.team{order:4}.review{order:5}.journal{order:6}.stats{order:7}}
+@media (max-width:900px){.crewcard{order:4}.team{grid-template-columns:1fr}.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.layout{grid-template-columns:1fr}.main,.side{display:contents}.balance{order:1}.chartcard{order:2}.floorcard{order:3}.team{order:5}.review{order:6}.journal{order:7}.stats{order:8}}
 @media (max-width:900px){#watch{grid-template-columns:1fr}}
 @media (max-width:600px){.wrap{padding:16px 16px 100px}.stats,header nav{display:none}
 .tabbar{display:flex;position:fixed;left:12px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom));background:var(--card);border:1px solid var(--line);border-radius:999px;box-shadow:var(--shadow);z-index:2}
@@ -107,7 +111,6 @@ input{font:inherit;color:var(--ink);background:var(--soft);border:1px solid var(
 <form id="capform"><input name="cap" type="number" min="0" max="1000" step="1" inputmode="decimal" aria-label="Monthly cap in dollars" placeholder="Monthly cap, $"><button class="btn">Set cap</button></form>
 <div class="small mute" id="spendnote">An estimate from token counts. Your provider's bill is the real number. At the cap the bots pause; the risk gate and exit rules keep running.</div></article>
 </section>
-<section class="team crew" id="crew" aria-label="Agent roles"></section>
 <section class="card scroll journal" id="journal"><h2>Trade journal</h2><table><thead><tr><th>Time</th><th>Market</th><th>Side</th><th>Qty</th><th>Price</th><th>Result</th><th>Why</th></tr></thead><tbody id="rows"></tbody></table></section>
 </div>
 <aside class="side">
@@ -120,6 +123,7 @@ input{font:inherit;color:var(--ink);background:var(--soft);border:1px solid var(
 <defs><g id="bot"><path d="M0 -22V-30" stroke-width="2" style="stroke:var(--accent)"/><circle cy="-32" r="3" style="fill:var(--accent)"/><rect x="-24" y="-22" width="48" height="40" rx="19" stroke-width="1.5" style="fill:var(--soft);stroke:var(--accent)"/><rect x="-12" y="-10" width="7" height="10" rx="3.5" style="fill:var(--accent)"/><rect x="5" y="-10" width="7" height="10" rx="3.5" style="fill:var(--accent)"/><path d="M-8 9H8" stroke-width="2" stroke-linecap="round" style="stroke:var(--mute)"/></g></defs>
 <g id="nodes"></g>
 </svg></div><div class="inset" id="activity">Connecting…</div></section>
+<section class="card col crewcard" aria-label="Agent roles"><h2>Agents</h2><div id="crew"></div></section>
 </aside>
 </div></div>
 <nav class="tabbar" aria-label="Sections"><a href="#top">Desk</a><a href="#team">Agents</a><a href="#watch">Watch</a><a href="#review">Review</a><a href="#journal">Journal</a></nav>
@@ -261,7 +265,7 @@ addEventListener('hashchange',view);view();setInterval(loadWatch,30000);
 
 const SHORT={scout:'Scout',news:'News',chart:'Chart',skeptic:'Skeptic',lead:'Lead',gate:'Gate',riskai:'Risk AI',journal:'Journal',coach:'Coach'};
 const STATE={on:'On',off:'Off',locked:'Always on','needs model':'Needs a model',paused:'Paused'};
-let crew=null;
+let crew=null;const openRows=new Set();
 function drawFloor(){
   if(!crew)return;const n=crew.agents.length;let sp='',nd='';
   crew.agents.forEach((a,i)=>{
@@ -279,19 +283,25 @@ function renderCrew(){
     :t.paused?'Monthly cap reached. The bots are paused until next month or a higher cap. The risk gate and exit rules keep running.'
     :'An estimate from token counts. Your provider\'s bill is the real number. At the cap the bots pause; the risk gate and exit rules keep running.';
   $('crew').replaceChildren(...t.agents.map(a=>{
-    const c=el('article',null,'card agent pop'+(a.state==='off'?' off':'')),h=el('div',null,'row');
-    h.append(el('strong',a.name),el('span',STATE[a.state]||a.state,'badge'));
-    c.append(h,el('div',a.job,'small mute'));
+    const c=el('div',null,'arow'+(a.state==='off'?' off':'')),h=el('div',null,'ahead'),det=el('div',null,'adetail');
+    const dot=el('span',null,'dotst'+(a.state==='on'||a.state==='locked'?' on':a.state==='off'?'':' bad'));dot.title=STATE[a.state]||a.state;
+    h.append(dot,el('strong',a.name));
     if(a.kind==='model'){
-      const row=el('div',null,'row'),sw=el('button',a.on?'Turn off':'Turn on','btn');
-      sw.setAttribute('aria-pressed',a.on);sw.onclick=()=>postTeam({agent:a.id,on:!a.on});
+      const sw=el('button',a.on?'On':'Off','btn');sw.setAttribute('aria-pressed',a.on);sw.setAttribute('aria-label',a.name+(a.on?': turn off':': turn on'));
+      sw.onclick=()=>postTeam({agent:a.id,on:!a.on});h.append(sw);
+    }else h.append(el('span','Always on','badge'));
+    const more=el('button','⋯','btn');more.setAttribute('aria-label','Details for '+a.name);more.setAttribute('aria-expanded',openRows.has(a.id));
+    det.hidden=!openRows.has(a.id);
+    more.onclick=()=>{det.hidden=!det.hidden;det.hidden?openRows.delete(a.id):openRows.add(a.id);more.setAttribute('aria-expanded',!det.hidden)};
+    h.append(more);
+    det.append(el('div',a.job+(a.state==='needs model'||a.state==='paused'?' · '+STATE[a.state]:''),'small mute'));
+    if(a.kind==='model'){
       const m=el('input');m.value=a.model;m.placeholder=t.default_model||'Model name';m.setAttribute('aria-label',a.name+' model');m.maxLength=80;
-      m.onchange=()=>postTeam({agent:a.id,model:m.value.trim()});
-      row.append(sw,m);c.append(row);
-    }else c.append(el('div','Plain code. The agents only propose; this decides what goes through.','small mute'));
-    if(a.last&&(a.last.text||a.last.error))c.append(el('div',(a.last.error||a.last.text),'small note'+(a.last.error?' down':'')),el('div',time(a.last.t)+' · '+a.calls+' calls','small mute'));
-    else if(a.kind==='model')c.append(el('div',a.on?'No notes yet.':'Built and wired in. No model calls while off.','small mute'));
-    return c}));
+      m.onchange=()=>postTeam({agent:a.id,model:m.value.trim()});det.append(m);
+    }else det.append(el('div','Plain code. The agents only propose; this decides what goes through.','small mute'));
+    if(a.last&&(a.last.text||a.last.error))det.append(el('div',(a.last.error||a.last.text),'small note'+(a.last.error?' down':'')),el('div',time(a.last.t)+' · '+a.calls+' calls','small mute'));
+    else if(a.kind==='model')det.append(el('div',a.on?'No notes yet.':'Built and wired in. No model calls while off.','small mute'));
+    c.append(h,det);return c}));
   drawFloor();
 }
 async function loadTeam(force){
