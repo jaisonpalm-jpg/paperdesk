@@ -1,5 +1,5 @@
 """Paper trading desk. Real BTC prices, simulated money. No broker, no real orders."""
-import hashlib, hmac, inspect, json, math, os, re, sqlite3, threading, time, urllib.parse, urllib.request
+import hashlib, hmac, inspect, json, math, os, re, sqlite3, threading, time, urllib.error, urllib.parse, urllib.request
 from http.cookies import SimpleCookie
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -120,7 +120,8 @@ def fetch_candles(name, sym=SYMBOL):
 def fetch_market(sym=SYMBOL):
     base, extra, headers, days = source(sym, 2)
     start = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    quote = get_json(f"{base}/latest/quotes?" + urllib.parse.urlencode({"symbols": sym, **extra}), None, headers)["quotes"][sym]
+    latest = "latest/quotes" if is_crypto(sym) else "quotes/latest"  # Alpaca words the two paths differently
+    quote = get_json(f"{base}/{latest}?" + urllib.parse.urlencode({"symbols": sym, **extra}), None, headers)["quotes"][sym]
     b = urllib.parse.urlencode({"symbols": sym, "timeframe": "15Min", "start": start, "limit": 200, "sort": "desc", **extra})
     bars = get_json(f"{base}/bars?{b}", None, headers)["bars"][sym]
     now = time.time()
@@ -603,7 +604,9 @@ def main():
                     try:
                         desk.tick(fetch_market(sym)); desk.notes.pop(sym, None)
                     except Exception as e:
-                        bad.append(sym); print("Market data problem:", sym, type(e).__name__, e)
+                        bad.append(sym)
+                        why = e.read()[:200].decode("utf-8", "replace") if isinstance(e, urllib.error.HTTPError) else ""
+                        print("Market data problem:", sym, type(e).__name__, e, why)
                 desk.error = "Market data problem: " + ", ".join(bad) if bad else ""
             try:
                 team.daily(desks["crypto"].recent() + desks["stocks"].recent())

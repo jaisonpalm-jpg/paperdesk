@@ -186,7 +186,7 @@ class MultiMarketTests(unittest.TestCase):
         calls = []
         def fake(url, body=None, headers=None):
             calls.append((url, headers))
-            if "latest/quotes" in url: return {"quotes": {"QQQ": {"bp": 640.0, "ap": 640.1, "t": "2026-12-11T15:00:00Z"}}}
+            if "/v2/stocks/quotes/latest?" in url: return {"quotes": {"QQQ": {"bp": 640.0, "ap": 640.1, "t": "2026-12-11T15:00:00Z"}}}
             return {"bars": {"QQQ": [{"t": "2026-12-11T14:00:00Z", "o": 1, "h": 2, "l": 1, "c": 1.5}]}}
         os.environ.update(APCA_API_KEY_ID="id", APCA_API_SECRET_KEY="secret")
         real, desk_mod.get_json = desk_mod.get_json, fake
@@ -262,7 +262,7 @@ class MarketListTests(unittest.TestCase):
     def good_feed(self):
         def fake(url, body=None, headers=None):
             sym = "SOL/USD" if "SOL" in url else "NVDA"
-            if "latest/quotes" in url: return {"quotes": {sym: {"bp": 100.0, "ap": 100.1, "t": "2026-12-11T15:00:00Z"}}}
+            if "/v2/stocks/quotes/latest?" in url or "/crypto/us/latest/quotes?" in url: return {"quotes": {sym: {"bp": 100.0, "ap": 100.1, "t": "2026-12-11T15:00:00Z"}}}
             return {"bars": {sym: [{"t": "2026-12-11T14:00:00Z", "o": 1, "h": 2, "l": 1, "c": 1.5}]}}
         desk_mod.get_json = fake
 
