@@ -35,6 +35,7 @@ button{font:inherit;cursor:pointer;color:var(--ink)}
 .btn[aria-pressed=true]{background:var(--accent);color:var(--onaccent);border-color:var(--accent)}
 .bar{height:10px;border-radius:99px;background:var(--soft);overflow:hidden}.bar>i{display:block;height:100%;background:var(--accent);border-radius:99px}
 .note{overflow-wrap:anywhere}
+.alertrow{border-top:1px solid var(--line);padding:6px 0;font-size:13px}.alertrow:first-child{border-top:0}.alertrow .t{display:flex;justify-content:space-between;gap:8px}.alertrow.exit .n,.alertrow.risk .n,.alertrow.budget .n{color:var(--accent)}#settings label.chk{flex-direction:row;align-items:center;justify-content:flex-start;gap:10px;min-height:36px;font-size:14px}#settings label.chk input{width:20px;min-width:20px;height:20px;min-height:0;padding:0;flex:none;margin:0}
 .perfcard h3.subh{font-size:13px;margin:10px 0 2px;color:var(--mute);font-weight:600}.ptiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.ptile{background:var(--soft);border-radius:14px;padding:10px 12px}.ptile .k{font-size:11px;color:var(--mute)}.ptile .v{font-size:18px;font-weight:600;margin-top:2px}
 .prow{display:flex;justify-content:space-between;gap:8px;padding:4px 0;border-top:1px solid var(--line);font-size:13px}.prow:first-child{border-top:0}
 .trip{border-top:1px solid var(--line);padding:6px 0;font-size:13px}.trip:first-child{border-top:0}.trip summary{cursor:pointer;display:flex;justify-content:space-between;gap:8px;list-style:none}.trip summary::-webkit-details-marker{display:none}.trip .tn{margin-top:4px}
@@ -80,7 +81,7 @@ input{font:inherit;color:var(--ink);background:var(--soft);border:1px solid var(
 .run .ping{transform-box:fill-box;transform-origin:center;animation:ping 2s ease-out infinite}
 .run .eye{transform-box:fill-box;transform-origin:center;animation:blink 4s infinite}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;scroll-behavior:auto!important}}
-@media (max-width:900px){.perfcard{order:7}.ptiles{grid-template-columns:repeat(2,minmax(0,1fr))}.pickscard{order:3}.crewcard{order:4}.team{grid-template-columns:1fr;display:contents}#team .agent{order:5}.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.layout{grid-template-columns:1fr}.main,.side{display:contents}.balance{order:1}.chartcard{order:2}.floorcard{order:3}.team{order:5}.review{order:6}.journal{order:7}.stats{order:8}}
+@media (max-width:900px){.alertscard{order:3}.perfcard{order:7}.ptiles{grid-template-columns:repeat(2,minmax(0,1fr))}.pickscard{order:3}.crewcard{order:4}.team{grid-template-columns:1fr;display:contents}#team .agent{order:5}.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.layout{grid-template-columns:1fr}.main,.side{display:contents}.balance{order:1}.chartcard{order:2}.floorcard{order:3}.team{order:5}.review{order:6}.journal{order:7}.stats{order:8}}
 @media (max-width:900px){#watch,#settings{grid-template-columns:1fr}}
 @media (max-width:600px){.wrap{padding:16px 16px 100px}.stats,header nav{display:none}
 .tabbar{display:flex;position:fixed;left:12px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom));background:var(--card);border:1px solid var(--line);border-radius:999px;box-shadow:var(--shadow);z-index:2}
@@ -116,6 +117,9 @@ input{font:inherit;color:var(--ink);background:var(--soft);border:1px solid var(
 <form id="addmarket"><input name="symbol" placeholder="Ticker, like NVDA, or pair, like SOL/USD" aria-label="Market to add" maxlength="10" autocapitalize="characters" autocomplete="off" required><button class="btn">Add</button></form>
 <div class="small" id="mktmsg" role="status"></div>
 <div class="small mute">Up to 6 per desk. Stocks go to the Stocks desk, crypto pairs to the Crypto desk. Stocks need the Alpaca paper keys. A market you hold can't be removed, and each desk's first market is its benchmark and stays.</div></section>
+<section class="card"><h2>Alerts</h2><div class="small mute" id="alertstatus">–</div><div id="alertkinds" class="col"></div>
+<div class="row"><button type="button" class="btn" id="alerttest">Send a test alert</button></div><div class="small" id="alertmsg" role="status"></div>
+<div class="small mute">Alerts always appear on the Desk page. For phone alerts, install the free ntfy app, subscribe to a long random topic name, and put that same name in the NTFY_TOPIC variable on Railway. Anyone who knows the topic can read the alerts, so make it hard to guess.</div></section>
 <section class="card"><h2>Account</h2><div class="small mute">Paper money only. Sign out here on a shared device.</div><a class="btn" style="display:inline-flex;align-items:center;justify-self:start;width:fit-content" href="/logout">Sign out</a></section>
 </main>
 <div class="layout">
@@ -156,6 +160,7 @@ input{font:inherit;color:var(--ink);background:var(--soft);border:1px solid var(
 <g id="nodes"></g><g id="botrows"></g>
 </svg></div><div class="inset" id="activity">Connecting…</div></section>
 <section class="card col pickscard" id="pickscard" aria-label="Scout picks" hidden><div class="row"><h2>Scout's picks</h2><span class="small mute" id="scanned"></span></div><div id="picks"></div><div class="small" id="pickmsg" role="status"></div></section>
+<section class="card col alertscard" id="alertscard" aria-label="Alerts"><div class="row"><h2>Alerts</h2><span class="small mute" id="alertpush"></span></div><div id="alertlist"></div></section>
 <section class="card col crewcard" aria-label="Agent roles"><h2>Agents</h2><div id="crew"></div></section>
 </aside>
 </div></div>
@@ -437,6 +442,20 @@ async function loadStats(){
     if(t.notes)Object.entries(t.notes).forEach(([k,v])=>d.append(el('div',(NOTE_NAMES[k]||k)+': '+v,'tn small mute')));
     return d}):[el('div','No closed trades yet. A round trip is a buy followed by selling all of it.','small mute')]));
 }
+
+async function loadAlerts(){
+  let o;try{const r=await fetch('api/alerts');if(!r.ok)throw 0;o=await r.json()}catch(e){return}
+  set('alertpush',o.push?'Phone alerts on':'In the app only');
+  $('alertlist').replaceChildren(...(o.items.length?o.items.slice(0,6).map(a=>{const r=el('div',null,'alertrow '+a.kind),t=el('div',null,'t');
+    t.append(el('strong',a.title,'n'),el('span',time(a.t),'small mute'));r.append(t);if(a.body)r.append(el('div',a.body,'small mute'));return r}):[el('div','Trades, exits and warnings show here.','small mute')]));
+  set('alertstatus',o.topic_problem?'The NTFY_TOPIC value is not valid (use 8 to 64 letters, numbers, - or _), so phone alerts are off.':o.push?'Phone alerts are on. Pick what you want to hear about:':'Phone alerts are off until NTFY_TOPIC is set. These still appear in the app. Pick what to show:');
+  $('alertkinds').replaceChildren(...Object.entries(o.kinds).map(([k,v])=>{const l=el('label',null,'chk'),i=el('input');i.type='checkbox';i.checked=v.on;
+    i.onchange=async()=>{try{await fetch('api/alerts',{method:'POST',headers:{'X-Desk':'1'},body:JSON.stringify({kind:k,on:i.checked})})}catch(e){}};l.append(i,el('span',v.label));return l}));
+}
+$('alerttest').onclick=async()=>{set('alertmsg','Sending…');
+  try{const r=await fetch('api/alerts',{method:'POST',headers:{'X-Desk':'1'},body:JSON.stringify({test:true})});if(!r.ok)throw 0;const o=await r.json();
+    set('alertmsg',o.push?'Sent. It should reach your phone in a few seconds.':'Saved in the app. Set NTFY_TOPIC on Railway for phone alerts.');loadAlerts()}
+  catch(e){set('alertmsg','Could not send the test.')}};
 function renderPicks(){
   const t=crew,sc=t.agents.find(a=>a.id==='scout'),show=sc&&(sc.state==='on');
   $('pickscard').hidden=!show;if(!show)return;
@@ -494,5 +513,5 @@ async function postTeam(body){
 }
 $('capform').onsubmit=e=>{e.preventDefault();const v=e.target.elements.cap.value;if(v!=='')postTeam({cap:Number(v)});e.target.reset()};
 loadTeam(true);setInterval(loadTeam,10000);
-refresh();setInterval(refresh,3000);loadStats();setInterval(loadStats,30000);setInterval(loadRange,60000);
+refresh();setInterval(refresh,3000);loadStats();setInterval(loadStats,30000);loadAlerts();setInterval(loadAlerts,15000);setInterval(loadRange,60000);
 </script></body></html>

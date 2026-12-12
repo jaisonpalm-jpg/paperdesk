@@ -7,6 +7,7 @@ from pathlib import Path
 from watch import Watch
 from agents import Team
 import news as news_mod, scan, stats
+from alerts import Alerts
 
 SYMBOL = "BTC/USD"  # Bitcoin is always watched; it also keeps the original saved-state names
 SYMBOLS = "BTC/USD,ETH/USD,SPY,QQQ"  # override with the SYMBOLS variable. Crypto and stocks get separate desks.
@@ -152,6 +153,7 @@ class Desk:
     def __init__(self, db_path, agent=momentum_agent, name="Momentum", symbols=None):
         self.agent, self.name, self.symbols = agent, name, symbols or [SYMBOL]
         self.lock = threading.RLock()
+        self.alert = None  # set to Alerts.add by main(); called as alert(kind, title, body)
         self.markets, self.error, self.thinking, self.notes = {}, "", False, {}
         self.db = sqlite3.connect(db_path, check_same_thread=False)
         self.db.execute("CREATE TABLE IF NOT EXISTS state (k TEXT PRIMARY KEY, v TEXT)")
@@ -214,6 +216,13 @@ class Desk:
     def log(self, now, action, usd, price, why, verdict, sym, notes=None):
         self.db.execute("INSERT INTO log (t, action, usd, price, why, verdict, symbol, notes) VALUES (?,?,?,?,?,?,?,?)",
                         (now, action, usd, price, why, verdict, sym, json.dumps(notes) if notes else None))
+        if verdict == "Filled on paper" and self.alert:
+            name = sym.replace("/USD", "")
+            exit_rule = "Stop-loss" if str(why).startswith("Stop-loss") else "Take profit" if str(why).startswith("Take profit") else ""
+            if exit_rule:
+                self.alert("exit", f"{exit_rule}: sold {name}", f"${usd:,.0f} at {price:,.2f}. {why}")
+            else:
+                self.alert("fill", f"{'Bought' if action == 'BUY' else 'Sold'} {name} ${usd:,.0f}", f"At {price:,.2f}. {why}")
 
     def execute(self, p, now, sym=SYMBOL):
         action, usd, fee = p["action"], p["usd"], fee_of(sym)
@@ -222,6 +231,10 @@ class Desk:
             blocked = self.risk_check(action, usd, now, sym)
             if blocked:
                 verdict = "Blocked: " + blocked
+                day = datetime.fromtimestamp(now, timezone.utc).strftime("%Y-%m-%d")
+                if blocked == "daily loss stop" and self.alert and self.get("loss_alert", "") != day:  # once a day, not every candle
+                    self.put("loss_alert", day)
+                    self.alert("risk", f"Daily loss stop reached ({sym.replace('/USD', '')} desk)", "New buys are blocked until tomorrow (UTC). Exit rules still run.")
             else:
                 m = self.markets[sym]
                 cash, btc, _ = self.account(sym)
@@ -451,7 +464,7 @@ def remove_market(desks, text):
     return ""
 
 
-def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None):
+def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, alerts=None):
     desks = desks if isinstance(desks, dict) else {"crypto": desks}  # name -> Desk; the first is the default page
     secret = hashlib.sha256(("desk|" + (os.environ.get("SESSION_SECRET") or password or "")).encode()).digest()
     fails = {}  # client address -> times of recent wrong passwords
@@ -524,6 +537,8 @@ def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None):
                 self.send(200, json.dumps(snap).encode())
             elif self.path == "/api/team" and team:
                 self.send(200, json.dumps(team.snapshot()).encode())
+            elif self.path == "/api/alerts" and alerts:
+                self.send(200, json.dumps(alerts.snapshot()).encode())
             elif urllib.parse.urlsplit(self.path).path == "/api/stats":
                 q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
                 d = desks.get(q.get("d", [""])[0]) or next(iter(desks.values()))
@@ -565,6 +580,8 @@ def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None):
                 return self.markets_post()
             if self.path == "/api/picks" and team:
                 return self.picks_post()
+            if self.path == "/api/alerts" and alerts:
+                return self.alerts_post()
             if self.path not in ("/api/halt", "/api/resume"):
                 return self.send(403, b"{}")
             for d in desks.values(): d.set_halt(self.path == "/api/halt")
@@ -577,6 +594,19 @@ def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None):
                 body = json.loads(self.rfile.read(size))
                 error = add_market(desks, body["add"]) if "add" in body else remove_market(desks, body["remove"])
             except (ValueError, KeyError, TypeError):
+                return self.send(400, b"{}")
+            self.send(200, json.dumps({"error": error}).encode())
+
+        def alerts_post(self):
+            try:
+                size = int(self.headers.get("Content-Length", 0))
+                if not 0 < size <= 200: raise ValueError
+                body = json.loads(self.rfile.read(size))
+                if body.get("test"):
+                    alerts.add("test", "Test alert", "If you can read this, alerts are working.")
+                    return self.send(200, json.dumps({"error": "", "push": bool(alerts.topic())}).encode())
+                error = alerts.set_pref(str(body["kind"]), body["on"])
+            except (ValueError, KeyError, TypeError, AttributeError):
                 return self.send(400, b"{}")
             self.send(200, json.dumps({"error": error}).encode())
 
@@ -654,6 +684,9 @@ def main():
     crypto, stocks = parse_symbols(os.environ.get("SYMBOLS") or SYMBOLS)
     desks = {"crypto": Desk(STORE / "desk.db", team.decide, "Agent team", crypto)}
     desks["stocks"] = Desk(STORE / "stocks.db", team.decide, "Agent team", stocks or ["SPY", "QQQ"])
+    alerts = Alerts(STORE / "alerts.db", os.environ)
+    team.alert = alerts.add
+    for d in desks.values(): d.alert = alerts.add
 
     def loop():
         while True:
@@ -707,7 +740,7 @@ def main():
     if password and len(password) < 12:
         raise SystemExit("APP_PASSWORD must be at least 12 characters.")
     print(f"Paper desk on port {port}. Agent: {team.label()}. Login {'on' if password else 'off (local only)'}.")
-    serve(desks, port, watch, password, host, team).serve_forever()
+    serve(desks, port, watch, password, host, team, alerts).serve_forever()
 
 
 if __name__ == "__main__":

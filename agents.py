@@ -70,6 +70,7 @@ class Team:
     def __init__(self, path, call, env, fallback, news=None):
         """call(url, body, headers) -> parsed JSON. fallback(closes, held) decides when the team can't."""
         self.call, self.env, self.fallback, self.news = call, env, fallback, news
+        self.alert = None  # set to Alerts.add by main(); called as alert(kind, title, body)
         self.lock = threading.RLock()
         self.busy = set()  # roles with a model call in flight, so the floor can show who is working
         self.db = sqlite3.connect(path, check_same_thread=False)
@@ -172,6 +173,10 @@ class Team:
         if not (self.configured() and self.is_on("lead")):
             return self.fallback(closes, held)
         if self.paused(now):
+            month = time.strftime("%Y-%m", time.gmtime(now or time.time()))
+            if self.alert and self.get("cap_alert", "") != month:  # once a month
+                self.put("cap_alert", month)
+                self.alert("budget", "Agent budget reached", f"${self.spent(now):.2f} of ${self.cap():.2f} spent. The bots are paused; exit rules and the risk gate still run.")
             return {"action": "HOLD", "usd": 0, "why": "Agents paused: monthly spend cap reached."}
         facts = (f"<data>Market: {clean(symbol or 'BTC/USD', 12)}. Position value: {held:.0f} USD. Last 32 closes of 15 minutes, oldest first: "
                  f"{[round(c, 1) for c in closes[-32:]]}</data>")
@@ -253,6 +258,9 @@ class Team:
                                  "why": clean(item.get("why", ""), 160), "t": now, "status": "new"})
                     added += 1
             self.put("picks", keep[-30:])
+        if added and self.alert:
+            fresh = keep[-added:]  # the ones just stored are last
+            self.alert("pick", "Scout found " + ", ".join(p["symbol"] for p in fresh), "; ".join(f"{p['symbol']}: {p['why']}" for p in fresh) + " Open the app to add or dismiss.")
         return added
 
     def set_pick(self, sym, status, by="you"):
