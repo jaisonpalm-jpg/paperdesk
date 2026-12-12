@@ -139,7 +139,7 @@ input{font:inherit;color:var(--ink);background:var(--soft);border:1px solid var(
 <section class="card col floorcard"><div class="row"><h2>Team floor</h2><strong class="small" style="color:var(--accent)" id="fstate">–</strong></div>
 <div id="floor"><svg id="floorsvg" viewBox="0 0 300 190" role="img" aria-label="Team floor: the agent team and what each bot is doing. Bots that are on are lit; bots that are off are dim; moving bars mean a bot is working.">
 <g id="spokes" fill="none" stroke-width="2"></g>
-<circle class="ping" cx="150" cy="34" r="24" fill="none" stroke-width="2" style="stroke:var(--accent)"/><circle cx="150" cy="34" r="22" style="fill:var(--glow);stroke:var(--accent)"/><text x="150" y="38" text-anchor="middle" font-size="12" font-weight="700" style="fill:var(--ink)" id="hub">BTC</text>
+<circle class="ping" cx="28" cy="24" r="18" fill="none" stroke-width="2" style="stroke:var(--accent)"/><circle cx="28" cy="24" r="16" style="fill:var(--glow);stroke:var(--accent)"/><text x="28" y="28" text-anchor="middle" font-size="11" font-weight="700" style="fill:var(--ink)" id="hub">BTC</text><text x="56" y="28" font-size="11" style="fill:var(--mute)">Every 15-minute candle</text>
 <defs><g id="bot"><path d="M0 -22V-30" stroke-width="2" style="stroke:var(--accent)"/><circle cy="-32" r="3" style="fill:var(--accent)"/><rect x="-24" y="-22" width="48" height="40" rx="19" stroke-width="1.5" style="fill:var(--soft);stroke:var(--accent)"/><rect class="eye" x="-12" y="-10" width="7" height="10" rx="3.5" style="fill:var(--accent)"/><rect class="eye" x="5" y="-10" width="7" height="10" rx="3.5" style="fill:var(--accent)"/><path d="M-8 9H8" stroke-width="2" stroke-linecap="round" style="stroke:var(--mute)"/></g></defs>
 <g id="nodes"></g><g id="botrows"></g>
 </svg></div><div class="inset" id="activity">Connecting…</div></section>
@@ -320,24 +320,27 @@ addEventListener('hashchange',view);view();setInterval(loadWatch,30000);
 const SHORT={scout:'Scout',news:'News',chart:'Chart',skeptic:'Skeptic',lead:'Lead',gate:'Gate',riskai:'Risk AI',journal:'Journal',coach:'Coach'};
 const STATE={on:'On',off:'Off',locked:'Always on','needs model':'Needs a model',paused:'Paused'};
 let crew=null;const openRows=new Set();
-const WORD={scout:'Scanning',news:'News',chart:'Reading',skeptic:'Doubting',lead:'Deciding',gate:'Checking',riskai:'Reviewing',journal:'Writing',coach:'Coaching'};
+const WORD={scout:'Scanning',news:'Reading news',chart:'Reading',skeptic:'Doubting',lead:'Deciding',gate:'Checking',riskai:'Reviewing',journal:'Writing',coach:'Coaching'};
+const CHAIN=['scout','news','chart','skeptic','lead','gate','riskai'];
 let thinkNow=false,floorSig='';
 function drawFloor(){
   if(!crew)return;const ag=crew.agents,live=a=>a.state==='on'||a.state==='locked';
   const anyBusy=ag.some(a=>a.busy),busy=a=>live(a)&&(a.busy||(a.id==='gate'&&thinkNow&&!anyBusy));
   const sig=ag.map(a=>a.id+a.state+(busy(a)?1:0)).join();
   if(sig===floorSig)return;floorSig=sig;
-  const on=ag.filter(live),per=Math.min(5,Math.max(on.length,1));let sp='',nd='',h=0;
-  on.forEach((a,k)=>{
-    const row=Math.floor(k/per),cnt=Math.min(per,on.length-row*per),x=150+(k%per-(cnt-1)/2)*Math.min(72,290/cnt),y=100+row*104,lvl=busy(a)?'busy':'idle';
-    const word=lvl==='busy'?(WORD[a.id]||'Working'):a.kind==='code'?'Ready':'Waiting';let bars='';
-    if(row===0)sp+=`<path class="flow" d="M150 56L${x.toFixed(1)} ${y-26}" style="stroke:var(--accent)" stroke-width="2"/>`;
-    const nb=per>4?5:7;for(let i=0;i<nb;i++)bars+=`<rect class="bar" x="${(-(nb*8-3)/2+i*8).toFixed(1)}" y="-10" width="5" height="20" rx="2.5" style="fill:var(--accent);animation-duration:${(lvl==='busy'?.7+((i*7+k*3)%5)*.15:2.6+((i*7+k*3)%5)*.4).toFixed(2)}s;animation-delay:-${(((i*3+k)%6)*.17).toFixed(2)}s"/>`;
-    nd+=`<g transform="translate(${x.toFixed(1)} ${y})"><g transform="scale(.62)"><g class="bob"><use href="#bot"/></g></g><text y="32" text-anchor="middle" font-size="12" style="fill:var(--ink)">${SHORT[a.id]||a.name}</text><g class="lv-${lvl}" transform="translate(0 50)">${bars}</g><text y="72" text-anchor="middle" font-size="11" style="fill:var(--mute)">${word}</text></g>`;
-    h=y+82});
+  const chain=CHAIN.map(id=>ag.find(a=>a.id===id)).filter(a=>a&&live(a)),daily=ag.filter(a=>!CHAIN.includes(a.id)&&live(a));
+  let sp='',nd='',y=76,prev=42,k=0;
+  const row=(a,link)=>{
+    const lvl=busy(a)?'busy':'idle',word=lvl==='busy'?(WORD[a.id]||'Working'):a.kind==='code'?'Ready':'Waiting';let bars='';
+    for(let i=0;i<10;i++)bars+=`<rect class="bar" x="${i*13}" y="-10" width="6" height="20" rx="3" style="fill:var(--accent);animation-duration:${(lvl==='busy'?.7+((i*7+k*3)%5)*.15:2.6+((i*7+k*3)%5)*.4).toFixed(2)}s;animation-delay:-${(((i*3+k)%6)*.17).toFixed(2)}s"/>`;
+    if(link)sp+=`<path class="flow" d="M28 ${prev}L28 ${y-15}" style="stroke:var(--accent)" stroke-width="2"/>`;
+    nd+=`<g transform="translate(28 ${y}) scale(.42)"><g class="bob"><use href="#bot"/></g></g><text x="56" y="${y-2}" font-size="12" style="fill:var(--ink)">${SHORT[a.id]||a.name}</text><text x="56" y="${y+12}" font-size="11" style="fill:var(--mute)">${word}</text><g class="lv-${lvl}" transform="translate(152 ${y})">${bars}</g>`;
+    prev=y+11;y+=50;k++};
+  chain.forEach((a,i)=>row(a,true));
+  if(daily.length){nd+=`<text x="14" y="${y-14}" font-size="11" style="fill:var(--mute)">Once a day</text>`;y+=8;daily.forEach(a=>row(a,false))}
   const off=ag.filter(a=>!live(a)).map(a=>SHORT[a.id]||a.name);
-  if(off.length){nd+=`<text x="14" y="${h+8}" font-size="11" style="fill:var(--mute)">Off · ${off.join(', ')}</text>`;h+=22}
-  $('floorsvg').setAttribute('viewBox',`0 0 300 ${h+8}`);
+  if(off.length){nd+=`<text x="14" y="${y-12}" font-size="11" style="fill:var(--mute)">Off · ${off.join(', ')}</text>`;y+=16}
+  $('floorsvg').setAttribute('viewBox',`0 0 300 ${y-22}`);
   $('spokes').innerHTML=sp;$('nodes').innerHTML=nd;$('botrows').innerHTML='';
 }
 function renderCrew(){
