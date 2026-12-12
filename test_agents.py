@@ -183,6 +183,25 @@ class OpenRouterTests(unittest.TestCase):
         self.assertEqual(seen, [{"chart"}, {"skeptic"}, {"lead"}])
         self.assertFalse(any(a["busy"] for a in t.snapshot()["agents"]))
 
+    def test_a_failed_call_says_why_with_the_provider_message(self):
+        import io, json as j, urllib.error
+        def call(url, body, headers):
+            raise urllib.error.HTTPError(url, 402, "Payment Required", {}, io.BytesIO(j.dumps({"error": {"message": "Insufficient credits"}}).encode()))
+        t = Team(":memory:", call, {**ENV, "LLM_API_KEY": "sk-secret-123"}, lambda c, h: {"action": "HOLD", "usd": 0, "why": "rules"})
+        p = t.decide(CLOSES, 0)
+        last = {a["id"]: a["last"] for a in t.snapshot()["agents"]}
+        self.assertEqual(last["chart"]["error"], "Call failed: HTTP 402: Insufficient credits")
+        self.assertIn("HTTP 402: Insufficient credits", p["why"])
+        self.assertNotIn("sk-secret-123", str(last) + p["why"])
+
+    def test_an_empty_or_non_json_reply_is_explained(self):
+        t, _ = team(replies={"Chart and Setup Analyst": "  ", "Skeptic and Research Reviewer": "ok", "Desk Lead": "I would buy."})
+        p = t.decide(CLOSES, 0)
+        last = {a["id"]: a["last"] for a in t.snapshot()["agents"]}
+        self.assertIn("no text", last["chart"]["error"])
+        self.assertIn("not JSON", last["lead"]["error"])
+        self.assertEqual(p["action"], "HOLD")
+
     def test_a_failing_call_does_not_leave_a_role_busy(self):
         t, _ = team(replies={})
         t.note("chart", "x")

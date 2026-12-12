@@ -166,11 +166,13 @@ class Desk:
         return self.markets.get(SYMBOL)
 
     def get(self, k, default):
-        row = self.db.execute("SELECT v FROM state WHERE k=?", (k,)).fetchone()
+        with self.lock:  # one shared connection, many threads: take turns
+            row = self.db.execute("SELECT v FROM state WHERE k=?", (k,)).fetchone()
         return json.loads(row[0]) if row else default
 
     def put(self, k, v):
-        self.db.execute("INSERT OR REPLACE INTO state VALUES (?,?)", (k, json.dumps(v)))
+        with self.lock:
+            self.db.execute("INSERT OR REPLACE INTO state VALUES (?,?)", (k, json.dumps(v)))
 
     def qty(self, sym):
         return self.get(pos("btc", sym), 0.0)

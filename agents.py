@@ -1,7 +1,7 @@
 """The agent team. Every bot here only ADVISES. The code risk gate in desk.py has the final say.
 
 A bot that is switched off makes no model calls and costs nothing. A monthly spend cap pauses all of them."""
-import json, math, re, sqlite3, threading, time
+import json, math, re, sqlite3, threading, time, urllib.error
 from datetime import datetime, timezone
 
 COMMON = ("This is a PAPER trading desk: simulated money, real market prices. You only advise. "
@@ -45,6 +45,24 @@ def number(text, default):
 
 def clean(text, n=600):
     return re.sub(r"[<>]", "", str(text))[:n]
+
+
+def explain(e):
+    """A short reason a model call failed, with no keys in it, so the Agents list and the log say what went wrong."""
+    if isinstance(e, urllib.error.HTTPError):
+        msg = ""
+        try:
+            body = json.loads(e.read().decode("utf-8", "replace"))
+            err = body.get("error", body) if isinstance(body, dict) else ""
+            msg = err.get("message", "") if isinstance(err, dict) else str(err)
+        except Exception:
+            pass
+        return f"HTTP {e.code}" + (": " + clean(msg, 140) if msg else "")
+    if isinstance(e, urllib.error.URLError):
+        return "Network: " + clean(e.reason, 80)
+    if isinstance(e, TimeoutError):
+        return "Timed out"
+    return clean(str(e) or type(e).__name__, 140)
 
 
 class Team:
@@ -123,7 +141,9 @@ class Team:
             out = self.call(base + "/chat/completions", body, {"Authorization": "Bearer " + self.env["LLM_API_KEY"]})
         finally:
             with self.lock: self.busy.discard(rid)
-        text = str(out["choices"][0]["message"]["content"]).strip()
+        text = str(out["choices"][0]["message"].get("content") or "").strip()
+        if not text:
+            raise ValueError("The model sent no text (a thinking model can use the whole token budget before answering)")
         use = out.get("usage") or {}
         real = use.get("cost")
         cost = float(real) if isinstance(real, (int, float)) and not isinstance(real, bool) and 0 <= real < 10 else (
@@ -141,7 +161,9 @@ class Team:
             text = self.ask(rid, user, now)
             return clean(text, 400) if text else None
         except Exception as e:
-            self.put("last:" + rid, {"t": now or time.time(), "text": "", "error": f"Call failed: {type(e).__name__}"})
+            why = explain(e)
+            print(f"Model call problem: {rid} {why}", flush=True)
+            self.put("last:" + rid, {"t": now or time.time(), "text": "", "error": "Call failed: " + why})
             return None
 
     # --- the decision: scout / news / chart -> skeptic -> lead -> (risk adviser) ---
@@ -167,13 +189,17 @@ class Team:
         if skeptic: parts.append("Skeptic: " + skeptic)
         try:
             text = self.ask("lead", "\n".join(parts), now)
+            if not text or "{" not in text or "}" not in text:
+                raise ValueError("The reply was not JSON: " + clean(text or "nothing", 100))
             d = json.loads(text[text.index("{"):text.rindex("}") + 1])
             action = str(d["action"]).upper()
             proposal = {"action": action if action in ("BUY", "SELL", "HOLD") else "HOLD",
                         "usd": number(d.get("usd"), 0.0), "why": clean(d.get("why", ""), 300)}
         except Exception as e:
-            self.put("last:lead", {"t": now or time.time(), "text": "", "error": f"Call failed: {type(e).__name__}"})
-            return {"action": "HOLD", "usd": 0, "why": f"Desk Lead failed: {type(e).__name__}"}
+            why = explain(e)
+            print(f"Model call problem: lead {why}", flush=True)
+            self.put("last:lead", {"t": now or time.time(), "text": "", "error": "Call failed: " + why})
+            return {"action": "HOLD", "usd": 0, "why": "Desk Lead failed: " + why}
         if proposal["action"] != "HOLD":
             flag = self.note("riskai", f"Proposed: {proposal['action']} {proposal['usd']:.0f} USD. Reason: {proposal['why']}\n" + facts, now)
             if flag and not flag.upper().startswith("NO CONCERN"):
