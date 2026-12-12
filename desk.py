@@ -8,6 +8,7 @@ from watch import Watch
 from agents import Team
 import news as news_mod, scan, stats
 from alerts import Alerts
+from backtest import Replays
 
 SYMBOL = "BTC/USD"  # Bitcoin is always watched; it also keeps the original saved-state names
 SYMBOLS = "BTC/USD,ETH/USD,SPY,QQQ"  # override with the SYMBOLS variable. Crypto and stocks get separate desks.
@@ -121,6 +122,21 @@ def fetch_candles(name, sym=SYMBOL):
     return out
 
 
+def fetch_bars(sym, start_ts, end_ts):
+    """Every 15-minute candle between two times, oldest first, for a replay. Follows Alpaca's pages."""
+    base, extra, headers, _ = source(sym, 1)
+    iso = lambda t: datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    out, token = [], None
+    for _ in range(14):
+        q = {"symbols": sym, "timeframe": "15Min", "start": iso(start_ts), "end": iso(end_ts), "limit": 1000, "sort": "asc", **extra}
+        if token: q["page_token"] = token
+        reply = get_json(f"{base}/bars?" + urllib.parse.urlencode(q), None, headers)
+        out += [candle(x) for x in (reply.get("bars") or {}).get(sym, [])]
+        token = reply.get("next_page_token")
+        if not token: break
+    return out
+
+
 def fetch_market(sym=SYMBOL):
     base, extra, headers, days = source(sym, 2)
     start = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -142,6 +158,13 @@ def momentum_agent(closes, position_value, symbol=SYMBOL):
     if fast < slow and position_value > 0:
         return {"action": "SELL", "usd": position_value, "why": f"2h average {fast:,.2f} fell below 8h average {slow:,.2f}."}
     return {"action": "HOLD", "usd": 0, "why": "Trend is down and there is nothing to sell."}
+
+
+def new_replay_desk(agent, sym, limits):
+    """A fresh in-memory desk with $100,000 of paper money, for a replay. It carries over the live desk's risk limits, nothing else."""
+    d = Desk(":memory:", agent, "Replay", [sym])
+    if limits: d.put("limits", limits)
+    return d
 
 
 def pos(name, sym):
@@ -494,7 +517,7 @@ def remove_market(desks, text):
     return ""
 
 
-def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, alerts=None):
+def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, alerts=None, replays=None):
     desks = desks if isinstance(desks, dict) else {"crypto": desks}  # name -> Desk; the first is the default page
     secret = hashlib.sha256(("desk|" + (os.environ.get("SESSION_SECRET") or password or "")).encode()).digest()
     fails = {}  # client address -> times of recent wrong passwords
@@ -569,6 +592,8 @@ def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, a
                 self.send(200, json.dumps(team.snapshot()).encode())
             elif self.path == "/api/alerts" and alerts:
                 self.send(200, json.dumps(alerts.snapshot()).encode())
+            elif self.path == "/api/replay" and replays:
+                self.send(200, json.dumps(replays.snapshot()).encode())
             elif urllib.parse.urlsplit(self.path).path == "/api/stats":
                 q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
                 d = desks.get(q.get("d", [""])[0]) or next(iter(desks.values()))
@@ -614,6 +639,8 @@ def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, a
                 return self.alerts_post()
             if self.path == "/api/order":
                 return self.order_post()
+            if self.path == "/api/replay" and replays:
+                return self.replay_post()
             if self.path not in ("/api/halt", "/api/resume"):
                 return self.send(403, b"{}")
             for d in desks.values(): d.set_halt(self.path == "/api/halt")
@@ -628,6 +655,21 @@ def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, a
             except (ValueError, KeyError, TypeError):
                 return self.send(400, b"{}")
             self.send(200, json.dumps({"error": error}).encode())
+
+        def replay_post(self):
+            try:
+                size = int(self.headers.get("Content-Length", 0))
+                if not 0 < size <= 300: raise ValueError
+                body = json.loads(self.rfile.read(size))
+                if body.get("cancel"):
+                    replays.cancel.set()
+                    return self.send(200, b'{"error": ""}')
+                if not is_crypto(str(body["s"]).upper()) and not stock_keys():
+                    return self.send(200, json.dumps({"error": "Stock replays need your Alpaca paper keys."}).encode())
+                result = replays.start(str(body["d"]), str(body["s"]).upper(), int(body["days"]), str(body["who"]), int(body.get("step", 1)), bool(body.get("confirm")))
+            except (ValueError, KeyError, TypeError):
+                return self.send(400, b"{}")
+            self.send(200, json.dumps(result).encode())
 
         def order_post(self):
             try:
@@ -728,6 +770,8 @@ def main():
     desks = {"crypto": Desk(STORE / "desk.db", team.decide, "Agent team", crypto)}
     desks["stocks"] = Desk(STORE / "stocks.db", team.decide, "Agent team", stocks or ["SPY", "QQQ"])
     alerts = Alerts(STORE / "alerts.db", os.environ)
+    replays = Replays(STORE / "replays.json", desks, team, fetch_bars,
+                      lambda agent, sym, limits: new_replay_desk(agent, sym, limits), fee_of)
     team.alert = alerts.add
     for d in desks.values(): d.alert = alerts.add
 
@@ -783,7 +827,7 @@ def main():
     if password and len(password) < 12:
         raise SystemExit("APP_PASSWORD must be at least 12 characters.")
     print(f"Paper desk on port {port}. Agent: {team.label()}. Login {'on' if password else 'off (local only)'}.")
-    serve(desks, port, watch, password, host, team, alerts).serve_forever()
+    serve(desks, port, watch, password, host, team, alerts, replays).serve_forever()
 
 
 if __name__ == "__main__":

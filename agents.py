@@ -110,6 +110,28 @@ class Team:
     def paused(self, now=None):
         return self.spent(now) >= self.cap()
 
+    def call_cost(self):
+        """A rough cost of one model call, in dollars: what this month's calls have averaged, or a guess from the prices."""
+        calls = sum(self.get("calls:" + r["id"], 0) for r in ROLES if r["kind"] == "model")
+        spent = self.spent()
+        if calls >= 20 and spent > 0: return spent / calls
+        return (700 * number(self.env.get("LLM_PRICE_IN"), 1.0) + 250 * number(self.env.get("LLM_PRICE_OUT"), 4.0)) / 1e6
+
+    def replica(self, cap):
+        """A throwaway copy of the team for a replay: same bots on, same models, own spend counter and cap. Scout, News, Journal and Coach stay off."""
+        t = Team(":memory:", self.call, self.env, self.fallback, None)
+        for r in ROLES:
+            if r["kind"] == "code": continue
+            t.put("on:" + r["id"], False if r["id"] in ("scout", "news", "journal", "coach") else self.is_on(r["id"]))
+            t.put("model:" + r["id"], self.model(r["id"]))
+        t.put("cap", max(0.0, cap))
+        return t
+
+    def charge(self, amount):
+        """Add money spent elsewhere (a replay) to this month's total."""
+        with self.lock:
+            self.put("spent:" + self.month(), self.spent() + amount)
+
     def set_agent(self, rid, on=None, model=None):
         r = BY_ID.get(rid)
         if not r: return "Unknown agent."

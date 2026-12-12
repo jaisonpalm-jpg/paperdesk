@@ -35,12 +35,13 @@ button{font:inherit;cursor:pointer;color:var(--ink)}
 .btn[aria-pressed=true]{background:var(--accent);color:var(--onaccent);border-color:var(--accent)}
 .bar{height:10px;border-radius:99px;background:var(--soft);overflow:hidden}.bar>i{display:block;height:100%;background:var(--accent);border-radius:99px}
 .note{overflow-wrap:anywhere}
+.replayrow{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.replayrow label{display:flex;flex-direction:column;gap:4px;font-size:12px}.replayrow[hidden],#rstepbox[hidden]{display:none}select{font:inherit;color:var(--ink);background:var(--soft);border:1px solid var(--line);border-radius:999px;min-height:44px;padding:0 12px;min-width:0;width:100%}.rscroll{overflow-x:auto;max-width:100%}.rtable{min-width:0;width:100%;border-collapse:collapse;font-size:13px;table-layout:fixed}.rtable td,.rtable th{white-space:normal!important;font-variant-numeric:tabular-nums;}.rtable td:nth-child(2){white-space:nowrap!important}.rtable th:first-child,.rtable td:first-child{width:34%}.rtable td,.rtable th{padding:6px 4px;border-top:1px solid var(--line);text-align:right}.rtable th:first-child,.rtable td:first-child{text-align:left}.rtable th{font-weight:600;color:var(--mute);border-top:0;font-size:12px}.legend{display:flex;gap:12px;flex-wrap:wrap;font-size:12px}.legend i{display:inline-block;width:14px;height:0;border-top:3px solid;margin-right:5px;vertical-align:middle}
 .orderrow{display:grid;grid-template-columns:minmax(0,1.3fr) repeat(3,minmax(0,1fr));gap:8px;align-items:end}.orderrow label{display:flex;flex-direction:column;gap:4px;font-size:12px}.orderrow input{min-width:0;width:100%}
 .btn.buy{border-color:var(--up);color:var(--up)}.btn.sell{border-color:var(--down);color:var(--down)}.btn[data-armed]{background:var(--ink);color:var(--bg,#000);border-color:var(--ink)}.btn:disabled{opacity:.45}
 .mrow{display:flex;justify-content:space-between;gap:8px;font-size:13px;margin-bottom:4px}.meter{height:10px;border-radius:99px;background:var(--soft);overflow:hidden}.meter>i{display:block;height:100%;border-radius:99px;background:var(--up);transition:width .4s}.meter>i.warn{background:#e8b04a}.meter>i.hot{background:var(--down)}
 .inds{margin:0 0 8px;width:fit-content;max-width:100%;flex-wrap:wrap}.inds[hidden]{display:none}
 .alertrow{border-top:1px solid var(--line);padding:6px 0;font-size:13px}.alertrow:first-child{border-top:0}.alertrow .t{display:flex;justify-content:space-between;gap:8px}.alertrow.exit .n,.alertrow.risk .n,.alertrow.budget .n{color:var(--accent)}#settings label.chk{flex-direction:row;align-items:center;justify-content:flex-start;gap:10px;min-height:36px;font-size:14px}#settings label.chk input{width:20px;min-width:20px;height:20px;min-height:0;padding:0;flex:none;margin:0}
-.perfcard h3.subh{font-size:13px;margin:10px 0 2px;color:var(--mute);font-weight:600}.ptiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.ptile{background:var(--soft);border-radius:14px;padding:10px 12px}.ptile .k{font-size:11px;color:var(--mute)}.ptile .v{font-size:18px;font-weight:600;margin-top:2px}
+.perfcard h3.subh,.replaycard h3.subh{font-size:13px;margin:10px 0 2px;color:var(--mute);font-weight:600}.ptiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.ptile{background:var(--soft);border-radius:14px;padding:10px 12px}.ptile .k{font-size:11px;color:var(--mute)}.ptile .v{font-size:18px;font-weight:600;margin-top:2px}
 .prow{display:flex;justify-content:space-between;gap:8px;padding:4px 0;border-top:1px solid var(--line);font-size:13px}.prow:first-child{border-top:0}
 .trip{border-top:1px solid var(--line);padding:6px 0;font-size:13px}.trip:first-child{border-top:0}.trip summary{cursor:pointer;display:flex;justify-content:space-between;gap:8px;list-style:none}.trip summary::-webkit-details-marker{display:none}.trip .tn{margin-top:4px}
 #curve{width:100%;height:110px;margin-top:8px}#curve path{vector-effect:non-scaling-stroke}#curve[hidden]{display:none}
@@ -85,7 +86,7 @@ input{font:inherit;color:var(--ink);background:var(--soft);border:1px solid var(
 .run .ping{transform-box:fill-box;transform-origin:center;animation:ping 2s ease-out infinite}
 .run .eye{transform-box:fill-box;transform-origin:center;animation:blink 4s infinite}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;scroll-behavior:auto!important}}
-@media (max-width:900px){.ordercard,.riskcard{order:2}.orderrow{grid-template-columns:1fr 1fr 1fr}.orderrow label{grid-column:1/-1}.alertscard{order:3}.perfcard{order:7}.ptiles{grid-template-columns:repeat(2,minmax(0,1fr))}.pickscard{order:3}.crewcard{order:4}.team{grid-template-columns:1fr;display:contents}#team .agent{order:5}.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.layout{grid-template-columns:1fr}.main,.side{display:contents}.balance{order:1}.chartcard{order:2}.floorcard{order:3}.team{order:5}.review{order:6}.journal{order:7}.stats{order:8}}
+@media (max-width:900px){.replaycard{order:7}.replayrow{grid-template-columns:1fr}.ordercard,.riskcard{order:2}.orderrow{grid-template-columns:1fr 1fr 1fr}.orderrow label{grid-column:1/-1}.alertscard{order:3}.perfcard{order:7}.ptiles{grid-template-columns:repeat(2,minmax(0,1fr))}.pickscard{order:3}.crewcard{order:4}.team{grid-template-columns:1fr;display:contents}#team .agent{order:5}.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.layout{grid-template-columns:1fr}.main,.side{display:contents}.balance{order:1}.chartcard{order:2}.floorcard{order:3}.team{order:5}.review{order:6}.journal{order:7}.stats{order:8}}
 @media (max-width:900px){#watch,#settings{grid-template-columns:1fr}}
 @media (max-width:600px){.wrap{padding:16px 16px 100px}.stats,header nav{display:none}
 .tabbar{display:flex;position:fixed;left:12px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom));background:var(--card);border:1px solid var(--line);border-radius:999px;box-shadow:var(--shadow);z-index:2}
@@ -160,6 +161,14 @@ input{font:inherit;color:var(--ink);background:var(--soft);border:1px solid var(
 <div class="small mute" id="curvenote"></div>
 <h3 class="subh">How trades ended</h3><div id="pexits"></div>
 <h3 class="subh">Recent round trips</h3><div id="ptrips"></div></section>
+<section class="card col replaycard" id="replaycard" aria-label="Replay"><div class="row"><h2>Replay</h2><span class="small mute" id="replaynote"></span></div>
+<div class="small mute">Run the rules, and optionally the AI team, over the market you are viewing as it was in the past. Same risk gate, same exit rules, same fees. Nothing real is touched.</div>
+<div class="replayrow"><label>Period<select id="rdays"><option value="1">1 day</option><option value="3" selected>3 days</option><option value="7">7 days</option><option value="14">14 days</option></select></label>
+<label>Who trades<select id="rwho"><option value="rules">Trend rule vs holding (free)</option><option value="team">Add the AI team (costs a few cents)</option></select></label>
+<label id="rstepbox" hidden>Team looks<select id="rstep"><option value="4">Every hour</option><option value="1">Every 15 minutes (4x the cost)</option></select></label></div>
+<div class="row"><button class="btn" id="rrun">Run replay</button><button class="btn" id="rcancel" hidden>Stop</button></div>
+<div class="meter" id="rbar" hidden><i style="width:0"></i></div><div class="small" id="rmsg" role="status"></div>
+<div id="rresult"></div></section>
 </div>
 <aside class="side">
 <section class="card col review" id="review"><h2>Decision review</h2><div class="mute" id="why">No decision yet.</div><div class="inset"><div class="kv"><span>Order</span><span id="rorder">–</span></div><div class="kv"><span>Fill price</span><span id="rprice">–</span></div><div class="kv"><span>Risk gate</span><strong id="rgate">–</strong></div></div><div class="inset"><strong>Exit rules</strong><div class="small mute" id="exits">–</div><div id="position">–</div></div></section>
@@ -528,6 +537,60 @@ function renderRisk(){
     i.className=f>=.85?'hot':f>=.6?'warn':'';i.style.width=Math.round(f*100)+'%';m.append(i);d.append(t,m);return d}));
   set('risknote',halted?'Halted':worst>=.85?'Near a limit':worst>=.6?'Getting close':'Plenty of room');
 }
+
+// --- replay ---
+let replayTimer=null,replayAsk=null;
+const RCOL={'Simple trend rule':'#5b9cf5','AI team':'var(--accent)'};
+function tripNode(t){
+  const d=el('details',null,'trip'),sm=el('summary'),mins=Math.max(1,Math.round((t.t1-t.t0)/60));
+  sm.append(el('span',short(t.symbol)+' · '+t.exit+' · '+(mins>=120?Math.round(mins/60)+' h':mins+' min')),el('span',(t.pnl>=0?'+':'')+usd(t.pnl),t.pnl>=0?'up':'down'));
+  d.append(sm,el('div','Opened: '+(t.why||'–'),'tn small'));
+  if(t.notes)Object.entries(t.notes).forEach(([k,v])=>d.append(el('div',(NOTE_NAMES[k]||k)+': '+v,'tn small mute')));
+  return d}
+function renderReplay(o){
+  const j=o.job,res=o.results[0];
+  $('rrun').disabled=j.running;$('rcancel').hidden=!j.running;$('rbar').hidden=!j.running;
+  if(j.running){$('rbar').firstChild.style.width=Math.round(100*j.done/Math.max(1,j.total))+'%';set('rmsg','Replaying '+j.label+'… '+j.done+' of '+j.total+' candles')}
+  else if(j.error)set('rmsg',j.error);else if(!replayAsk)set('rmsg','');
+  set('replaynote',res?short(res.symbol)+' · '+res.days+' days':'');
+  if(!res){$('rresult').replaceChildren(el('div','No replay yet. Run one to see how the rules would have done.','small mute'));return}
+  const lines=res.runs.map(r=>({name:r.name,curve:r.curve,col:RCOL[r.name]||'var(--ink)',dash:''})).concat([{name:res.hold.name,curve:res.hold.curve,col:'var(--mute)',dash:'4 4'}]);
+  const all=lines.flatMap(l=>l.curve),t0=Math.min(...all.map(p=>p[0])),t1=Math.max(...all.map(p=>p[0])),lo=Math.min(...all.map(p=>p[1])),hi=Math.max(...all.map(p=>p[1]));
+  const X=t=>6+(t-t0)/((t1-t0)||1)*288,Y=v=>84-(v-lo)/((hi-lo)||1)*78,path=c=>'M'+c.map(p=>X(p[0]).toFixed(1)+' '+Y(p[1]).toFixed(1)).join('L');
+  const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('viewBox','0 0 300 90');svg.setAttribute('preserveAspectRatio','none');svg.setAttribute('role','img');svg.setAttribute('aria-label','Account value over the replay');svg.id='rcurve';
+  svg.innerHTML=lines.map(l=>`<path d="${path(l.curve)}" fill="none" stroke-width="2" ${l.dash?`stroke-dasharray="${l.dash}"`:''} style="stroke:${l.col}"/>`).join('');
+  const legend=el('div',null,'legend');lines.forEach(l=>{const s=el('span');const i=document.createElement('i');i.style.borderColor=l.col;if(l.dash)i.style.borderTopStyle='dashed';s.append(i,l.name);legend.append(s)});
+  const tbl=document.createElement('table');tbl.className='rtable';
+  tbl.innerHTML='<thead><tr><th></th><th>Result</th><th>Trades</th><th>Win</th><th>Dip</th></tr></thead>';
+  const body=document.createElement('tbody');
+  res.runs.forEach(r=>{const tr=document.createElement('tr'),m=r.summary;
+    [r.name,(r.pnl>=0?'+':'−')+'$'+Math.abs(Math.round(r.pnl)).toLocaleString(),m.trades,pct(m.win_rate),pct(r.drawdown,1)].forEach((v,i)=>{const td=document.createElement('td');td.textContent=v;if(i===1)td.className=r.pnl>=0?'up':'down';tr.append(td)});body.append(tr)});
+  const h=document.createElement('tr');[res.hold.name,(res.hold.pnl>=0?'+':'−')+'$'+Math.abs(Math.round(res.hold.pnl)).toLocaleString(),'–','–',pct(res.hold.drawdown,1)].forEach((v,i)=>{const td=document.createElement('td');td.textContent=v;if(i===1)td.className=res.hold.pnl>=0?'up':'down';h.append(td)});body.append(h);tbl.append(body);
+  const wrap=el('div',null,'rscroll');wrap.append(tbl);const nodes=[wrap,svg,legend];
+  const team=res.runs.find(r=>r.name==='AI team'),show=team||res.runs[0];
+  if(team)nodes.push(el('div',`AI team: ${team.calls} model calls, about ${usd(team.cost)}, added to this month's spend.`+(team.note?' '+team.note:''),'small mute'));
+  nodes.push(el('h3','Trades: '+show.name,'subh'));
+  nodes.push(...(show.trips.length?show.trips.map(tripNode):[el('div','No closed trades in this period.','small mute')]));
+  nodes.push(el('div','Read this as a sanity check, not proof. Fills use candle prices, the team sees no news in a replay, and an AI model may already know how this period went. A real test is the live paper run.','small mute'));
+  $('rresult').replaceChildren(...nodes);
+}
+async function loadReplay(){
+  try{const r=await fetch('api/replay');if(!r.ok)throw 0;const o=await r.json();renderReplay(o);
+    if(o.job.running&&!replayTimer)replayTimer=setInterval(loadReplay,2000);
+    if(!o.job.running&&replayTimer){clearInterval(replayTimer);replayTimer=null}}
+  catch(e){}}
+async function postReplay(extra){
+  const body=Object.assign({d:deskName,s:sym,days:Number($('rdays').value),who:$('rwho').value,step:Number($('rstep').value)},extra||{});
+  try{const r=await fetch('api/replay',{method:'POST',headers:{'X-Desk':'1'},body:JSON.stringify(body)});if(!r.ok)throw 0;return await r.json()}
+  catch(e){return {error:'Could not reach the server.'}}}
+$('rwho').onchange=()=>{$('rstepbox').hidden=$('rwho').value!=='team';replayAsk=null;set('rmsg','')};
+$('rrun').onclick=async()=>{
+  if(replayAsk){replayAsk=null;const o=await postReplay({confirm:true});set('rmsg',o.error||'');$('rrun').textContent='Run replay';loadReplay();return}
+  set('rmsg','Starting…');const o=await postReplay();
+  if(o.needs_confirm){replayAsk=o.plan;$('rrun').textContent='Yes, run it';set('rmsg',`About ${o.plan.decisions} team decisions and ${o.plan.calls} model calls: roughly ${usd(o.plan.cost)} and ${o.plan.minutes} minutes. It comes out of this month's AI budget. Tap again to start.`);return}
+  set('rmsg',o.error||'');loadReplay()};
+$('rcancel').onclick=async()=>{await fetch('api/replay',{method:'POST',headers:{'X-Desk':'1'},body:JSON.stringify({cancel:true})}).catch(()=>{});set('rmsg','Stopping…')};
+['rdays','rstep'].forEach(id=>$(id).onchange=()=>{if(replayAsk){replayAsk=null;$('rrun').textContent='Run replay';set('rmsg','')}});
 function renderPicks(){
   const t=crew,sc=t.agents.find(a=>a.id==='scout'),show=sc&&(sc.state==='on');
   $('pickscard').hidden=!show;if(!show)return;
@@ -585,5 +648,5 @@ async function postTeam(body){
 }
 $('capform').onsubmit=e=>{e.preventDefault();const v=e.target.elements.cap.value;if(v!=='')postTeam({cap:Number(v)});e.target.reset()};
 loadTeam(true);setInterval(loadTeam,10000);
-refresh();setInterval(refresh,3000);loadStats();setInterval(loadStats,30000);loadAlerts();setInterval(loadAlerts,15000);setInterval(loadRange,60000);
+refresh();setInterval(refresh,3000);loadStats();setInterval(loadStats,30000);loadAlerts();setInterval(loadAlerts,15000);loadReplay();setInterval(loadRange,60000);
 </script></body></html>
