@@ -230,7 +230,7 @@ class Team:
             on = self.is_on(r["id"])
             state = "locked" if r["kind"] == "code" else "off" if not on else "needs model" if not ok else "paused" if paused else "on"
             agents.append({"id": r["id"], "name": r["name"], "job": r["job"], "kind": r["kind"], "on": on, "state": state,
-                           "busy": r["id"] in self.busy, "model": self.get("model:" + r["id"], ""), "calls": self.get("calls:" + r["id"], 0),
+                           "busy": r["id"] in self.busy, "model": self.get("model:" + r["id"], ""), "effective": self.model(r["id"]) if r["kind"] == "model" else "", "calls": self.get("calls:" + r["id"], 0),
                            "last": self.get("last:" + r["id"])})
         return {"configured": ok, "default_model": self.env.get("LLM_MODEL", ""), "cap": self.cap(),
                 "spent": round(self.spent(), 4), "paused": paused, "month": self.month(), "agents": agents}

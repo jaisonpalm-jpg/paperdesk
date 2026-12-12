@@ -374,8 +374,8 @@ function renderCrew(){
     h.append(more);
     det.append(el('div',a.job+(a.state==='needs model'||a.state==='paused'?' · '+STATE[a.state]:''),'small mute'));
     if(a.kind==='model'){
-      const m=el('input');m.value=a.model;m.placeholder=t.default_model||'Model name';m.setAttribute('aria-label',a.name+' model');m.maxLength=80;
-      m.onchange=()=>postTeam({agent:a.id,model:m.value.trim()});det.append(m);
+      const m=el('input');m.value=a.model;m.placeholder=a.effective||t.default_model||'Model name';m.setAttribute('aria-label',a.name+' model');m.maxLength=80;
+      m.onchange=()=>postTeam({agent:a.id,model:m.value.trim()});det.append(el('div','Running on '+(a.effective||'no model yet')+(a.model?' (set here)':' (server setting)'),'small mute'),m);
     }else det.append(el('div','Plain code. The agents only propose; this decides what goes through.','small mute'));
     if(a.last&&(a.last.text||a.last.error))det.append(el('div',(a.last.error||a.last.text),'small note'+(a.last.error?' down':'')),el('div',time(a.last.t)+' · '+a.calls+' calls','small mute'));
     else if(a.kind==='model')det.append(el('div',a.on?'No notes yet.':'Built and wired in. No model calls while off.','small mute'));

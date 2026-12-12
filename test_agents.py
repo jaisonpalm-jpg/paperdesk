@@ -207,6 +207,13 @@ class OpenRouterTests(unittest.TestCase):
         t.note("chart", "x")
         self.assertFalse(any(a["busy"] for a in t.snapshot()["agents"]))
 
+    def test_the_snapshot_says_which_model_each_role_really_uses(self):
+        t, _ = team(env={**ENV, "LLM_MODEL_SKEPTIC": "other/model"})
+        m = {a["id"]: a["effective"] for a in t.snapshot()["agents"]}
+        self.assertEqual((m["chart"], m["skeptic"], m["gate"]), ("base-model", "other/model", ""))
+        t.set_agent("skeptic", model="mine/set")
+        self.assertEqual({a["id"]: a["effective"] for a in t.snapshot()["agents"]}["skeptic"], "mine/set")
+
     def test_models_can_be_set_per_role_with_variables(self):
         t, seen = self.spy({})
         t.env["LLM_MODEL_LEAD"] = "moonshotai/kimi-k3.1-pro"
