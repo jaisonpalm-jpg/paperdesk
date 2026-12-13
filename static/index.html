@@ -108,9 +108,19 @@ body:not(.journalview) .journalonly,body:not(.calview) .calonly{display:none!imp
 @media (max-width:600px){.stats{display:grid!important;grid-template-columns:1fr;order:3!important}.stats .card:not(.statbal){display:none}}
 #topband{display:grid;gap:18px;margin-bottom:18px}body.watching #topband,body.settingsview #topband,body.newsview #topband,body.predictview #topband,body.teamview #topband,body.journalview #topband,body.calview #topband{display:none}
 .strip a{color:var(--accent)}
+body:not(.resultsview) .resultsonly{display:none!important}body.resultsview .main>:not(.resultsonly):not(#deskbar),body.resultsview .side>:not(.resultsonly),body.resultsview #topband{display:none!important}
+/* slim top band */
+#topband{gap:10px;margin-bottom:14px}.ticker{min-height:34px}.tkrun{min-height:32px}.strip{padding:8px 16px;display:flex;align-items:baseline;gap:12px;justify-content:space-between}.strip .row{display:contents}.strip .small.mute{display:none}#stripline{margin:0;font-size:14px;order:-1}
+.review{display:grid!important;grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr) minmax(0,1.3fr);grid-template-rows:auto 1fr;gap:6px 14px;padding:12px 18px}.review>h2{grid-column:1;grid-row:1;margin:0;font-size:16px}.review>#why{grid-column:1;grid-row:2;font-size:13px}.review>#why+.inset{grid-column:2;grid-row:1/3}.review>.inset+.inset{grid-column:3;grid-row:1/3}.review>.inset{padding:8px 12px;border-radius:16px}.review .kv{padding:1px 0}
+/* slim stat row */
+.stats{gap:10px}.stats .card{padding:8px 14px}.stats .card .big{font-size:18px;margin-top:2px}.stats .card .small{font-size:11px}
+@media (max-width:900px){.review{grid-template-columns:1fr}.review>h2,.review>#why,.review>#why+.inset,.review>.inset+.inset{grid-column:1;grid-row:auto}}
+/* compact floor on phones */
+@media (max-width:900px){#floorsvg{max-height:300px}}
+@media (max-width:600px){.floorcard #activity{display:none}.floorcard{padding-bottom:14px}#team .agent{order:12!important}.strip a{white-space:nowrap}#stripline{font-size:13px}}
 </style></head><body><div class="wrap" id="top">
 <header class="card row" style="padding:10px 18px">
-<div class="row"><h1>Agent Desk</h1><nav aria-label="Main"><a href="#top">Desk</a><a href="#agents">Agents</a><a href="#predict">Predict</a><a href="#watch">Watchlist</a><a href="#headlines">News</a><a href="#journal">Journal</a><a href="#calendar">Calendar</a><a href="#settings">Settings</a></nav></div>
+<div class="row"><h1>Agent Desk</h1><nav aria-label="Main"><a href="#top">Desk</a><a href="#agents">Agents</a><a href="#predict">Predict</a><a href="#watch">Watchlist</a><a href="#headlines">News</a><a href="#journal">Journal</a><a href="#results">Results</a><a href="#calendar">Calendar</a><a href="#settings">Settings</a></nav></div>
 <div class="row"><span class="badge" style="color:var(--accent)">PAPER · no real money</span>
 <div class="group" role="group" aria-label="Color palette" id="palettes">
 <button data-v="slate"><span class="dot" style="background:#cdf27e"></span>Slate</button><button data-v="dusk"><span class="dot" style="background:#ffb59e"></span>Dusk</button><button data-v="mist"><span class="dot" style="background:#6a47e0"></span>Mist</button></div></div>
@@ -200,16 +210,16 @@ body:not(.journalview) .journalonly,body:not(.calview) .calonly{display:none!imp
 <div class="small mute">Each day adds up the trades that closed that day, after fees, in your time zone. Green is a winning day, red a losing day. Open trades show once they close. Tap a day for its trades.</div>
 <div id="calday" class="col"></div></section>
 <section class="card scroll journal journalonly" id="journal"><h2>Trade journal</h2><table><thead><tr><th>Time</th><th>Market</th><th>Side</th><th>Qty</th><th>Price</th><th>Result</th><th>Why</th></tr></thead><tbody id="rows"></tbody></table></section>
-<section class="card col scorecard" id="scorecard" aria-label="Scoreboard"><div class="row"><h2>Scoreboard</h2><span class="small mute" id="scorenote"></span></div>
+<section class="card col resultsonly scorecard" id="scorecard" aria-label="Scoreboard"><div class="row"><h2>Scoreboard</h2><span class="small mute" id="scorenote"></span></div>
 <div class="small mute">Is the team any better than something simple? A second account trades the same live prices with the simple trend rule, under the same fees and limits. All three are measured from the same start.</div>
 <div class="rscroll"><table class="rtable" id="scoretable"></table></div><div class="small" id="scoreverdict" role="status"></div></section>
-<section class="card col perfcard" id="perfcard" aria-label="Performance"><div class="row"><h2>Performance</h2><span class="small mute" id="perfnote"></span></div>
+<section class="card col resultsonly perfcard" id="perfcard" aria-label="Performance"><div class="row"><h2>Performance</h2><span class="small mute" id="perfnote"></span></div>
 <div class="ptiles" id="ptiles"></div><div class="small tip" id="ptip" hidden></div><div class="small mute">Tap any number to see what it means. A round trip is a buy followed by selling all of it.</div>
 <svg id="curve" viewBox="0 0 300 90" preserveAspectRatio="none" role="img" aria-label="Account value over time, with what holding would have been worth" hidden></svg>
 <div class="small mute" id="curvenote"></div>
 <h3 class="subh">How trades ended</h3><div id="pexits"></div>
 <h3 class="subh">Recent round trips</h3><div id="ptrips"></div></section>
-<section class="card col replaycard" id="replaycard" aria-label="Replay"><div class="row"><h2>Replay</h2><span class="small mute" id="replaynote"></span></div>
+<section class="card col resultsonly replaycard" id="replaycard" aria-label="Replay"><div class="row"><h2>Replay</h2><span class="small mute" id="replaynote"></span></div>
 <div class="small mute">Run the rules, and optionally the AI team, over the market you are viewing as it was in the past. Same risk gate, same exit rules, same fees. Nothing real is touched.</div>
 <div class="replayrow"><label>Period<select id="rdays"><option value="1">1 day</option><option value="3" selected>3 days</option><option value="7">7 days</option><option value="14">14 days</option></select></label>
 <label>Who trades<select id="rwho"><option value="rules">Trend rule vs holding (free)</option><option value="team">Add the AI team (costs a few cents)</option></select></label>
@@ -244,7 +254,7 @@ body:not(.journalview) .journalonly,body:not(.calview) .calonly{display:none!imp
 </aside>
 </div></div>
 <nav class="tabbar" aria-label="Sections"><a href="#top">Desk</a><a href="#agents">Agents</a><a href="#predict">Predict</a><a href="#watch">Watch</a><button id="morebtn" aria-expanded="false" aria-controls="moremenu">More</button>
-<div id="moremenu" hidden><a href="#headlines">News</a><a href="#journal">Journal</a><a href="#calendar">Calendar</a><a href="#settings">Settings</a></div></nav>
+<div id="moremenu" hidden><a href="#headlines">News</a><a href="#results">Results</a><a href="#journal">Journal</a><a href="#calendar">Calendar</a><a href="#settings">Settings</a></div></nav>
 <script src="lightweight-charts.js"></script>
 <script>
 const $=id=>document.getElementById(id);
@@ -629,14 +639,14 @@ async function saveLimits(values){
 $('limitform').onsubmit=e=>{e.preventDefault();const v={};for(const [k,[,,f]] of Object.entries(LABELS))v[k]=Number(e.target.elements[k].value)/f;saveLimits(v)};
 $('limitdef').onclick=()=>{if(limits)saveLimits(Object.fromEntries(Object.entries(limits).map(([k,x])=>[k,x.default])))};
 $('capform2').onsubmit=async e=>{e.preventDefault();await postTeam({cap:Number(e.target.elements.cap.value)});set('capmsg','Saved.');loadSettings()};
-function view(){const h=location.hash,on=h==='#watch',cfg=h==='#settings',nw=h==='#headlines',pr=h==='#predict',ag=h==='#agents',jr=h==='#journal',ca=h==='#calendar';document.body.classList.toggle('teamview',ag);document.body.classList.toggle('journalview',jr);document.body.classList.toggle('calview',ca);document.body.classList.toggle('watching',on);document.body.classList.toggle('settingsview',cfg);document.body.classList.toggle('newsview',nw);document.body.classList.toggle('predictview',pr);
+function view(){const h=location.hash,on=h==='#watch',cfg=h==='#settings',nw=h==='#headlines',pr=h==='#predict',ag=h==='#agents',jr=h==='#journal',ca=h==='#calendar',rs=h==='#results';document.body.classList.toggle('resultsview',rs);document.body.classList.toggle('teamview',ag);document.body.classList.toggle('journalview',jr);document.body.classList.toggle('calview',ca);document.body.classList.toggle('watching',on);document.body.classList.toggle('settingsview',cfg);document.body.classList.toggle('newsview',nw);document.body.classList.toggle('predictview',pr);
   document.querySelectorAll('.tabbar a').forEach(a=>a.getAttribute('href')===h?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current'));
   const inMore=!!document.querySelector('#moremenu a[href="'+h+'"]');$('morebtn').toggleAttribute('aria-current',inMore);$('moremenu').hidden=true;$('morebtn').setAttribute('aria-expanded','false');
   if(cfg){scrollTo(0,0);loadSettings()}
   else if(nw){scrollTo(0,0);loadNews()}
   else if(pr){scrollTo(0,0);loadPredict()}
   else if(ag){scrollTo(0,0);loadAuto()}
-  else if(jr){scrollTo(0,0)}
+  else if(jr||rs){scrollTo(0,0)}
   else if(ca){scrollTo(0,0);loadCal()}
   else if(on){scrollTo(0,0);loadWatch()}else if(location.hash){const t=document.querySelector(location.hash);if(t)t.scrollIntoView()}}
 $('morebtn').onclick=e=>{e.stopPropagation();const m=$('moremenu');m.hidden=!m.hidden;$('morebtn').setAttribute('aria-expanded',String(!m.hidden))};
