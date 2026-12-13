@@ -244,6 +244,7 @@ function lwTheme(){
   lwSeries.applyOptions({upColor:css('--up'),downColor:css('--down'),wickUpColor:css('--up'),wickDownColor:css('--down'),borderVisible:false});
   lwLevels=''; // colours changed: redraw the lines next time
 }
+var lwMoved=false;
 function lwStart(){
   if(lw||!window.LightweightCharts)return !!lw;
   try{
@@ -251,7 +252,11 @@ function lwStart(){
     lw=L.createChart($('lwc'),{autoSize:true,timeScale:{timeVisible:true,secondsVisible:false,rightOffset:3},handleScale:{axisPressedMouseMove:true}});
     lwSeries=lw.addSeries(L.CandlestickSeries,{priceFormat:{type:'price',precision:2,minMove:.01}});
     lwMarks=L.createSeriesMarkers(lwSeries,[]);
-    lwTheme();return true;
+    lwTheme();
+    // the box can change size after the first fit (fonts and cards settle, the phone rotates): fit again, unless you moved the chart yourself
+    const box=$('lwc');['pointerdown','wheel','touchstart'].forEach(ev=>box.addEventListener(ev,()=>{lwMoved=true},{passive:true}));
+    if(window.ResizeObserver){let w=box.clientWidth,timer=null;new ResizeObserver(()=>{if(box.clientWidth===w)return;w=box.clientWidth;clearTimeout(timer);timer=setTimeout(()=>{if(lw&&!lwMoved&&box.clientWidth>0)lw.timeScale().fitContent()},120)}).observe(box)}
+    return true;
   }catch(e){lw=null;return false}
 }
 
@@ -292,7 +297,7 @@ function drawChart(){
   const key=deskName+'|'+sym+'|'+range;
   lwSeries.setData(c.map(x=>({time:zoned(x[0]),open:x[1],high:x[2],low:x[3],close:x[4]})));
   drawInds(c);
-  if(key!==fitKey){fitKey=key;lw.timeScale().fitContent();setTimeout(()=>lw&&fitKey===key&&lw.timeScale().fitContent(),150)} // again once the box has its final size
+  if(key!==fitKey){fitKey=key;lwMoved=false;lw.timeScale().fitContent();setTimeout(()=>lw&&fitKey===key&&lw.timeScale().fitContent(),150)} // again once the box has its final size
   // exit levels: plain numbers from the server, the same ones the exit rules use
   const lv=state&&state.levels,sig=JSON.stringify([key,lv]);
   if(sig!==lwLevels){
