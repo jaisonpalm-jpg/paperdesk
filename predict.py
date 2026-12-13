@@ -25,6 +25,10 @@ STALE = 600         # odds older than this cannot be traded on
 EVERY = 90          # seconds between refreshes
 SHOW = 30           # markets listed
 EST_FRESH = 1800    # a team estimate is reused for this long, so tapping twice costs nothing
+SCAN_EVERY = 3 * 3600   # seconds between the team's own looks at the top markets
+SCAN_BATCH = 5          # markets estimated per look
+SCAN_DAY = 20           # markets estimated per day by the scan (UTC), so it can never run up a bill
+SCAN_FRESH = 6 * 3600   # a market estimated this recently is skipped
 EDGE = 0.10         # the team only suggests a bet when it differs from the market by at least this much
 
 FORECAST = ("You estimate the probability that a yes/no question resolves YES. You have no internet access and no news feed. "
@@ -79,7 +83,7 @@ def parse_market(m):
     ev = next((e for e in (m.get("events") or []) if isinstance(e, dict) and e.get("slug")), None)
     tokens = [str(t) for t in listy(m.get("clobTokenIds"))]
     return {"id": str(m["id"]), "token": tokens[0] if tokens and TOKEN_OK.match(tokens[0]) else "", "question": clean(m.get("question"), 220), "yes": yes, "bid": bid, "ask": ask,
-            "volume24h": fnum(m.get("volume24hr")) or 0.0, "liquidity": fnum(m.get("liquidityNum")) or 0.0, "end": when(m.get("endDate")),
+            "volume24h": fnum(m.get("volume24hr")) or 0.0, "move": max(-1.0, min(1.0, fnum(m.get("oneDayPriceChange")) or 0.0)), "liquidity": fnum(m.get("liquidityNum")) or 0.0, "end": when(m.get("endDate")),
             "closed": bool(m.get("closed")), "active": m.get("active") is not False, "accepting": m.get("acceptingOrders") is not False,
             "url": "https://polymarket.com/event/" + urllib.parse.quote(str(ev["slug"])) if ev else ""}
 
@@ -249,6 +253,8 @@ class Predict:
         def loop():
             while True:
                 self.tick()
+                try: self.scan()
+                except Exception as e: self.log(f"Predictions problem: scan: {type(e).__name__} {e}", flush=True)
                 time.sleep(EVERY)
         threading.Thread(target=loop, daemon=True).start()
 
@@ -337,6 +343,36 @@ class Predict:
         side = None if conf == "low" or abs(edge) < EDGE else "YES" if edge > 0 else "NO"
         return {"t": now, "p": round(p, 3), "conf": conf, "reason": clean(d.get("reason"), 220), "edge": round(edge, 3), "side": side, "yes": m["yes"]}
 
+    # --- the team looks at the busiest markets by itself ---
+    def scan_state(self):
+        st = self.book.get("scan", {})
+        day = datetime.fromtimestamp(self.now(), timezone.utc).strftime("%Y-%m-%d")
+        return {"on": st.get("on", True), "last": st.get("last", 0), "day": day, "n": st.get("n", 0) if st.get("day") == day else 0, "found": st.get("found", 0)}
+
+    def set_scan(self, on):
+        st = self.scan_state(); st["on"] = bool(on); self.book.put("scan", st)
+        return {"error": "", "on": st["on"]}
+
+    def scan(self, force=False):
+        """Estimate up to SCAN_BATCH of the busiest markets that have no recent estimate. Returns {error, done}."""
+        now, t, st = self.now(), self.team, self.scan_state()
+        if not (t and t.configured() and t.is_on("lead")): return {"error": "Connect an AI model and turn the Desk Lead on in Agents first.", "done": 0}
+        if not force and (not st["on"] or now - st["last"] < SCAN_EVERY): return {"error": "", "done": 0}
+        if not self.fresh(self.feed_at) or not self.feed: return {"error": "The odds are out of date, so the scan waits.", "done": 0}
+        st["last"] = now
+        ests, done, err = self.estimates(), 0, ""
+        with self.lock: feed = list(self.feed)
+        for m in feed:
+            if done >= SCAN_BATCH or st["n"] >= SCAN_DAY: break
+            have = ests.get(m["id"])
+            if have and now - have["t"] < SCAN_FRESH: continue
+            r = self.estimate(m["id"])
+            if r.get("error"): err = r["error"]; break
+            done += 1; st["n"] += 1
+        st["found"] = sum(1 for e in self.estimates().values() if e.get("side") and now - e["t"] < SCAN_FRESH)
+        self.book.put("scan", st)
+        return {"error": err, "done": done}
+
     # --- what the page shows ---
     def snapshot(self):
         now = self.now()
@@ -358,11 +394,13 @@ class Predict:
         return {"at": feed_at, "fresh": self.fresh(feed_at), "error": error, "cash": cash, "equity": equity, "start": START, "pnl": equity - START,
                 "open": rows, "history": [{**b, "pnl": (b["payout"] or 0) - b["cost"]} for b in self.book.bets("done", 15)],
                 "markets": [{**m, "est": ests.get(m["id"]), "held": held.get(m["id"])} for m in feed],
-                "limits": LIMITS, "fee": FEE, "team_ready": bool(t and t.configured() and t.is_on("lead"))}
+                "limits": LIMITS, "fee": FEE, "scan": {k: v for k, v in self.scan_state().items() if k in ("on", "last", "n", "found")} | {"max": SCAN_DAY}, "team_ready": bool(t and t.configured() and t.is_on("lead"))}
 
     def act(self, body):
         now, a = self.now(), body.get("a")
         if a == "ask": return self.estimate(str(body.get("id")))
+        if a == "scan_on": return self.set_scan(body.get("on"))
+        if a == "scan_now": return self.scan(force=True)
         if a == "buy":
             m, fresh = self.market(str(body.get("id")))
             if not m: return {"error": "That market is not in the list. Reload and try again."}

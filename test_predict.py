@@ -216,6 +216,36 @@ if __name__ == "__main__":
     unittest.main()
 
 
+
+class ScanTests(EstimateTests):
+    def setUp(self):
+        super().setUp()
+        self.p = Predict(Book(":memory:"), lambda *a, **k: [raw(i, 0.40, oneDayPriceChange=0.07 if i == 2 else 0) for i in range(1, 9)], self.team, now=lambda: self.t[0], log=lambda *a, **k: None); self.p.tick()
+
+    def test_a_scan_estimates_a_few_busy_markets_once_then_waits(self):
+        r = self.p.scan(); self.assertEqual((r["error"], r["done"]), ("", 5)); self.assertEqual(len(self.seen), 5)
+        self.assertEqual(self.p.scan()["done"], 0)                                   # not due again yet
+        self.t[0] += 3 * 3600 + 5; self.p.tick(); r = self.p.scan(); self.assertEqual(r["done"], 3)   # only the three it has not seen
+        self.assertEqual(len(self.seen), 8)
+
+    def test_daily_cap_off_switch_and_refusals(self):
+        self.assertEqual(self.p.set_scan(False)["on"], False); self.assertEqual(self.p.scan()["done"], 0); self.assertEqual(self.seen, [])
+        self.p.set_scan(True)
+        import predict; old, predict.SCAN_DAY = predict.SCAN_DAY, 6
+        try:
+            self.p.scan(force=True); self.p.scan(force=True)
+            self.assertEqual(len(self.seen), 6)                                      # stops at the daily cap
+        finally: predict.SCAN_DAY = old
+        self.team.set_agent("lead", on=False); self.assertIn("Desk Lead", self.p.scan(force=True)["error"])
+
+    def test_snapshot_carries_scan_status_and_one_day_move(self):
+        self.p.scan(); s = self.p.snapshot()
+        self.assertEqual((s["scan"]["on"], s["scan"]["n"], s["scan"]["max"]), (True, 5, 20)); self.assertEqual(s["markets"][1]["move"], 0.07)
+
+    def test_buttons_work_through_act(self):
+        self.assertEqual(self.p.act({"a": "scan_now"})["done"], 5); self.assertEqual(self.p.act({"a": "scan_on", "on": False})["on"], False)
+
+
 class ApiTests(unittest.TestCase):
     def test_predict_and_news_routes_over_http(self):
         import threading, urllib.request, urllib.error
