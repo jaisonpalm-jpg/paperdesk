@@ -244,3 +244,65 @@ class ApiTests(unittest.TestCase):
             self.assertEqual([m["symbol"] for m in news["markets"]], ["SPY"]); self.assertEqual(news["sources"], ["Alpaca"]); self.assertFalse(news["bot_on"])
         finally:
             server.shutdown(); server.server_close()
+
+
+TOKEN = "71321045679252212594626385532706912750332728571942532289631379312455583992563"
+
+
+class HistoryTests(unittest.TestCase):
+    def build(self, history=None, fail=False, **kw):
+        urls = []
+        def get_json(url):
+            urls.append(url)
+            if fail: raise OSError("down")
+            return {"history": history if history is not None else [{"t": NOW - 3600 * (50 - i), "p": 0.4 + i * 0.002} for i in range(50)]}
+        p = Predict(Book(os.path.join(tempfile.mkdtemp(), "p.db")), get_json, now=lambda: NOW, log=lambda *a: None)
+        p.feed, p.feed_at = [mk(1, 0.5, **{"clobTokenIds": json.dumps([TOKEN, "999"]), **kw})], NOW
+        return p, urls
+
+    def test_parse_keeps_the_yes_token_only_when_it_looks_like_one(self):
+        self.assertEqual(mk(1, clobTokenIds=json.dumps([TOKEN, "5"]))["token"], TOKEN)
+        for bad in (None, "junk", "[]", json.dumps(["abc"]), json.dumps(["../../x"])): self.assertEqual(mk(1, clobTokenIds=bad)["token"], "", bad)
+
+    def test_asks_polymarket_for_the_yes_token_with_the_range_settings_and_returns_clean_points(self):
+        p, urls = self.build(); out = p.history("1", "1w")
+        q = parse_qs(urlsplit(urls[0]).query); self.assertTrue(urls[0].startswith("https://clob.polymarket.com/prices-history?"))
+        self.assertEqual((q["market"], q["interval"], q["fidelity"]), ([TOKEN], ["1w"], ["60"]))
+        self.assertEqual(out["error"], ""); self.assertEqual(len(out["points"]), 50); self.assertEqual(out["points"], sorted(out["points"]))
+        p.history("1", "all"); self.assertEqual(parse_qs(urlsplit(urls[-1]).query)["interval"], ["max"])
+
+    def test_bad_points_are_dropped_long_series_are_thinned_and_the_last_point_is_kept(self):
+        junk = [{"t": 1, "p": 2}, {"t": "x", "p": .5}, {"p": .5}, "z", {"t": 2, "p": True}, {"t": 3, "p": float("nan")}, {"t": 4, "p": -0.1}]
+        p, _ = self.build(junk + [{"t": 10, "p": .3}, {"t": 5, "p": .2}]); self.assertEqual(p.history("1", "1d")["points"], [[5, .2], [10, .3]])
+        p, _ = self.build([{"t": i, "p": (i % 100) / 100} for i in range(1, 1001)]); pts = p.history("1", "1m")["points"]
+        self.assertLessEqual(len(pts), 151); self.assertEqual(pts[-1], [1000, 0.0])
+
+    def test_cached_for_two_minutes_and_each_range_is_separate(self):
+        p, urls = self.build(); p.history("1", "1d"); p.history("1", "1d"); self.assertEqual(len(urls), 1)
+        p.history("1", "1w"); self.assertEqual(len(urls), 2); p.now = lambda: NOW + 130; p.history("1", "1d"); self.assertEqual(len(urls), 3)
+
+    def test_errors_are_plain_words_and_never_raise(self):
+        p, urls = self.build(); self.assertIn("Pick", p.history("1", "5y")["error"]); self.assertIn("not in the list", p.history("nope", "1d")["error"]); self.assertEqual(urls, [])
+        p, _ = self.build(fail=True); out = p.history("1", "1d"); self.assertEqual(out["points"], []); self.assertIn("Could not load", out["error"])
+        p, _ = self.build([]); self.assertIn("No price history", p.history("1", "1d")["error"])
+        p, urls = self.build(clobTokenIds=None); self.assertIn("no price history", p.history("1", "1d")["error"]); self.assertEqual(urls, [])
+
+    def test_works_for_a_market_only_known_from_an_open_bet(self):
+        p, urls = self.build(); p.marks, p.marks_at, p.feed = {"9": mk(9, 0.5, clobTokenIds=json.dumps([TOKEN]))}, NOW, []
+        self.assertEqual(p.history("9", "1d")["error"], ""); self.assertEqual(len(urls), 1)
+
+
+class HistoryRouteTests(unittest.TestCase):
+    def test_route_returns_points_and_rejects_nothing_dangerous(self):
+        import threading, urllib.request
+        from desk import Desk, serve
+        p, _ = HistoryTests().build()
+        d = Desk(":memory:", lambda *a, **k: {"action": "HOLD", "usd": 0, "why": "-"}, "x", ["BTC/USD"])
+        server = serve({"crypto": d}, 0, predict=p); threading.Thread(target=server.serve_forever, daemon=True).start()
+        base = f"http://127.0.0.1:{server.server_address[1]}"
+        try:
+            o = json.load(urllib.request.urlopen(base + "/api/predict/history?id=1&r=1w")); self.assertEqual(len(o["points"]), 50)
+            self.assertIn("Pick", json.load(urllib.request.urlopen(base + "/api/predict/history?id=1&r=%27%3Bdrop"))["error"])
+            self.assertIn("not in the list", json.load(urllib.request.urlopen(base + "/api/predict/history"))["error"])
+        finally:
+            server.shutdown(); server.server_close()

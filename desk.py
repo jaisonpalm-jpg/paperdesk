@@ -688,6 +688,9 @@ def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, a
                 self.send(200, json.dumps(autopilot.snapshot()).encode())
             elif self.path == "/api/lock" and lock:
                 self.send(200, json.dumps(lock.status()).encode())
+            elif urllib.parse.urlsplit(self.path).path == "/api/predict/history" and predict:
+                q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+                self.send(200, json.dumps(predict.history(str(q.get("id", [""])[0])[:40], str(q.get("r", ["1d"])[0])[:8])).encode())
             elif self.path == "/api/predict" and predict:
                 self.send(200, json.dumps(predict.snapshot()).encode())
             elif self.path == "/api/news" and feed:

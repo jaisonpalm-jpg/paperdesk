@@ -13,6 +13,9 @@ import urllib.parse
 from datetime import datetime, timezone
 
 GAMMA = "https://gamma-api.polymarket.com/markets"
+CLOB = "https://clob.polymarket.com/prices-history"
+RANGES = {"1d": ("1d", 15), "1w": ("1w", 60), "1m": ("1m", 360), "all": ("max", 1440)}   # name -> (interval, minutes per point)
+TOKEN_OK = re.compile(r"^[0-9]{10,100}$")
 START = 10_000.0
 LIMITS = {"max_stake": 250.0, "max_market": 500.0, "max_open": 3000.0, "min_volume": 10_000.0, "min_liquidity": 5_000.0,
           "min_price": 0.05, "max_price": 0.95, "min_hours": 1.0}
@@ -74,7 +77,8 @@ def parse_market(m):
     bid, ask = fnum(m.get("bestBid")), fnum(m.get("bestAsk"))
     if bid is None or ask is None or not 0 <= bid <= ask <= 1: bid, ask = clip(yes - HALF), clip(yes + HALF)
     ev = next((e for e in (m.get("events") or []) if isinstance(e, dict) and e.get("slug")), None)
-    return {"id": str(m["id"]), "question": clean(m.get("question"), 220), "yes": yes, "bid": bid, "ask": ask,
+    tokens = [str(t) for t in listy(m.get("clobTokenIds"))]
+    return {"id": str(m["id"]), "token": tokens[0] if tokens and TOKEN_OK.match(tokens[0]) else "", "question": clean(m.get("question"), 220), "yes": yes, "bid": bid, "ask": ask,
             "volume24h": fnum(m.get("volume24hr")) or 0.0, "liquidity": fnum(m.get("liquidityNum")) or 0.0, "end": when(m.get("endDate")),
             "closed": bool(m.get("closed")), "active": m.get("active") is not False, "accepting": m.get("acceptingOrders") is not False,
             "url": "https://polymarket.com/event/" + urllib.parse.quote(str(ev["slug"])) if ev else ""}
@@ -216,6 +220,7 @@ class Predict:
         self.book, self.get_json, self.team, self.now, self.log = book, get_json, team, now, log
         self.lock = threading.RLock()
         self.feed, self.feed_at, self.marks, self.marks_at, self.error, self.warned = [], 0.0, {}, 0.0, "", False
+        self.hist = {}
 
     # --- keeping the odds fresh ---
     def tick(self):
@@ -256,6 +261,36 @@ class Predict:
             m, at = next(((x, self.feed_at) for x in self.feed if x["id"] == mid), (None, 0))
             if m is None and mid in self.marks: m, at = self.marks[mid], self.marks_at
             return m, self.fresh(at)
+
+    # --- the odds over time, for the chart ---
+    def history(self, mid, rng):
+        """Points [[unix time, yes price 0..1], ...] for one market's Yes side, thinned to about 150. Returns {error, points}."""
+        if rng not in RANGES: return {"error": "Pick 1D, 1W, 1M or All.", "points": []}
+        m, _ = self.market(mid)
+        if not m: return {"error": "That market is not in the list. Reload and try again.", "points": []}
+        if not m.get("token"): return {"error": "Polymarket gave no price history for this one.", "points": []}
+        now = self.now()
+        with self.lock:
+            hit = self.hist.get((m["token"], rng))
+        if hit and now - hit[0] < 120: return {"error": "", "points": hit[1]}
+        interval, fidelity = RANGES[rng]
+        try:
+            raw = (self.get_json(f"{CLOB}?" + urllib.parse.urlencode({"market": m["token"], "interval": interval, "fidelity": fidelity})) or {}).get("history") or []
+        except Exception as e:
+            self.log(f"Predictions problem: price history: {type(e).__name__} {e}")
+            return {"error": "Could not load the price history right now.", "points": []}
+        pts = []
+        for r in raw:
+            t, p = (r.get("t"), r.get("p")) if isinstance(r, dict) else (None, None)
+            if isinstance(t, (int, float)) and isinstance(p, (int, float)) and not isinstance(t, bool) and not isinstance(p, bool) and 0 <= p <= 1 and math.isfinite(p): pts.append([int(t), round(p, 4)])
+        pts.sort()
+        if len(pts) > 150:
+            step = len(pts) / 150
+            pts = [pts[int(i * step)] for i in range(150)] + [pts[-1]]
+        with self.lock:
+            self.hist[(m["token"], rng)] = (now, pts)
+            if len(self.hist) > 60: self.hist.pop(next(iter(self.hist)))
+        return {"error": "" if pts else "No price history yet for this range.", "points": pts}
 
     # --- the team's estimate ---
     def estimates(self):

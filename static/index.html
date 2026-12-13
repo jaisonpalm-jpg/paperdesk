@@ -479,6 +479,30 @@ function predBuy(m,side,label){
   const b=el('button',label,'btn');b.style.minHeight='36px';b.id='pb'+m.id+side;
   arm(b,async()=>{const stake=Number($('prstake').value);if(!(stake>=1)){set('prmsg','Enter a stake of at least $1.');return}
     set('prmsg','Sending…');const o=await predPost({a:'buy',id:m.id,side,stake});if(o.verdict==='Filled on paper')o.side=side;set('prmsg',predWords(o));loadPredict()});return b}
+
+// --- prediction odds chart ---
+const predOpen=new Map(),predPts={};   // market id -> chosen range; "id|range" -> points
+function oddsSvg(pts){
+  if(pts.length<2)return null;
+  const t0=pts[0][0],t1=pts[pts.length-1][0],lo=Math.max(0,Math.min(...pts.map(p=>p[1]))-.03),hi=Math.min(1,Math.max(...pts.map(p=>p[1]))+.03),X=t=>6+(t-t0)/((t1-t0)||1)*288,Y=v=>100-6-(v-lo)/((hi-lo)||1)*88;
+  const d='M'+pts.map(p=>X(p[0]).toFixed(1)+' '+Y(p[1]).toFixed(1)).join('L'),svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+  svg.setAttribute('viewBox','0 0 300 100');svg.setAttribute('preserveAspectRatio','none');svg.setAttribute('role','img');svg.setAttribute('aria-label','Chance of yes over time');svg.style.cssText='width:100%;height:110px';
+  svg.innerHTML=`<path d="${d}L${X(t1).toFixed(1)} 98L${X(t0).toFixed(1)} 98Z" style="fill:var(--accent);opacity:.12"/><path d="${d}" fill="none" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke" style="stroke:var(--accent)"/>`;
+  return {svg,lo,hi}}
+async function drawOdds(id,host){
+  const rng=predOpen.get(id),key=id+'|'+rng;host.replaceChildren(el('div','Loading the odds history…','small mute'));
+  let o=predPts[key];if(!o||Date.now()-o.at>120000){try{const r=await fetch('api/predict/history?id='+encodeURIComponent(id)+'&r='+rng);o={...(await r.json()),at:Date.now()};if(!o.error)predPts[key]=o}catch(e){o={error:'Could not load the price history.',points:[]}}}
+  if(predOpen.get(id)!==rng)return;
+  const g=oddsSvg(o.points||[]);if(!g){host.replaceChildren(el('div',o.error||'Not enough history yet for this range.','small mute'));return}
+  const a=o.points[0][1],b=o.points[o.points.length-1][1],ch=Math.round((b-a)*100);
+  host.replaceChildren(g.svg,el('div',`${Math.round(g.lo*100)}% to ${Math.round(g.hi*100)}% over this range · ${Math.round(a*100)}% then, ${Math.round(b*100)}% now (${ch>=0?'+':'−'}${Math.abs(ch)} points)`,'small mute'))}
+function oddsPanel(m){
+  const box=el('div',null,'col'),btn=el('button',predOpen.has(m.id)?'Hide chart':'Odds chart','btn');btn.style.minHeight='36px';
+  const host=el('div'),chips=el('div',null,'group');chips.setAttribute('role','group');chips.setAttribute('aria-label','Chart range');
+  const paint=()=>{chips.replaceChildren(...[['1d','1D'],['1w','1W'],['1m','1M'],['all','All']].map(([k,w])=>{const c=el('button',w);c.setAttribute('aria-pressed',String(predOpen.get(m.id)===k));c.onclick=()=>{predOpen.set(m.id,k);paint();drawOdds(m.id,host)};return c}))};
+  btn.onclick=()=>{if(predOpen.has(m.id)){predOpen.delete(m.id);chips.hidden=true;host.replaceChildren();btn.textContent='Odds chart'}else{predOpen.set(m.id,'1w');chips.hidden=false;paint();btn.textContent='Hide chart';drawOdds(m.id,host)}};
+  chips.hidden=!predOpen.has(m.id);if(predOpen.has(m.id)){paint();drawOdds(m.id,host);btn.textContent='Hide chart'}
+  box.append(btn,chips,host);return box}
 function renderPredict(){
   const d=predData;if(!d||document.querySelector('#predictpage [data-armed]'))return;
   const sum=$('predsum');sum.replaceChildren(...[['Account value',usd(d.equity)],['Since start',sgn(d.pnl),d.pnl>=0?'up':'down'],['Cash',usd(d.cash)]].map(([k,v,c])=>{const x=el('div');x.append(el('span',k,'small mute'),el('b',v,c||''));return x}));
@@ -498,7 +522,7 @@ function renderPredict(){
       act.append(predBuy(m,'YES','Buy YES '+cents(m.ask)),predBuy(m,'NO','Buy NO '+cents(1-m.bid)));
       const ask=el('button',m.est?'Ask again':'Ask the team','btn');ask.style.minHeight='36px';ask.disabled=!d.team_ready;if(!d.team_ready)ask.title='Connect an AI model and turn on the Desk Lead in Agents';
       ask.onclick=async()=>{ask.disabled=true;ask.textContent='Asking…';set('prmsg','Asking the team… this takes a few seconds.');const o=await predPost({a:'ask',id:m.id});set('prmsg',o.error||(o.cached?'Showing the estimate from a few minutes ago.':''));loadPredict()};
-      act.append(ask);box.append(act);
+      act.append(ask);box.append(act);box.append(oddsPanel(m));
       if(m.est){const e=m.est,line=el('div',null,'small');line.append(el('b',`Team: ${Math.round(e.p*100)}% yes (${e.conf} confidence)`),document.createTextNode(` vs market ${Math.round(m.yes*100)}%. ${e.reason}`));box.append(line);
         if(e.side){const bt=predBuy(m,e.side,`Bet on ${e.side}, the team's pick`);box.append(bt)}else box.append(el('div',e.conf==='low'?'Low confidence, so no bet is suggested.':'Within 10 points of the market, so no bet is suggested.','small mute'))}
       return box}):[el('div',d.error||'Loading the markets…','small mute')]));
