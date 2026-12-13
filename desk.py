@@ -986,7 +986,7 @@ def main():
         raise SystemExit("APP_PASSWORD must be at least 12 characters.")
     print(f"Paper desk on port {port}. Agent: {team.label()}. Login {'on' if password else 'off (local only)'}.")
     feed = news_mod.Feed(team.news, lambda: [s for d in desks.values() for s in d.symbols])
-    predict = Predict(PredictBook(STORE / "predict.db", alerts.add), get_json, team, prices=lambda sym: (lambda m: ((m["bid"] + m["ask"]) / 2, m["time"]) if m else None)(desks["crypto"].markets.get(sym)))
+    predict = Predict(PredictBook(STORE / "predict.db", alerts.add), get_json, team, candles=lambda sym: fetch_candles("1H", sym), prices=lambda sym: (lambda m: ((m["bid"] + m["ask"]) / 2, m["time"]) if m else None)(desks["crypto"].markets.get(sym)))
     predict.start()
     autopilot = Autopilot(STORE / "autopilot.json", team, desks, team.news, add_market, remove_market, shadows, alerts.add)
 

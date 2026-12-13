@@ -73,9 +73,9 @@ class BookTests(BookBase, unittest.TestCase):
         self.t[0] = NOW + 1000; self.markets = [km("KXBTC15M-W-1", NOW + 600, result="yes", status="finalized")]; self.p.quick_tick()
         s = self.p.snapshot(); self.assertEqual((s["open"], s["history"][0]["status"]), ([], "won")); self.assertGreater(self.p.book.get("cash", 0), cash)
 
-    def test_the_team_does_not_estimate_quick_markets_and_there_is_no_chart(self):
+    def test_the_team_does_not_estimate_quick_markets_and_has_no_chart_without_a_price_source(self):
         self.assertIn("does not estimate", self.p.act({"a": "ask", "id": "K:KXBTC15M-W-1"})["error"])
-        self.assertIn("no price history", self.p.history("K:KXBTC15M-W-1", "1d")["error"])
+        self.assertIn("No live price chart", self.p.history("K:KXBTC15M-W-1", "1d")["error"])
 
 
 if __name__ == "__main__":
@@ -138,3 +138,14 @@ class RuleBettorTests(BookBase, unittest.TestCase):
     def test_record_counts_only_settled_rule_bets(self):
         self.t[0] = NOW + 1000; self.markets = [km("KXBTC15M-W-1", NOW + 600, result="yes", status="finalized", floor_strike=100000.0), km("KXBTC15M-W-2", NOW + 1500, result="yes", status="finalized", floor_strike=100000.0)]
         self.p.quick_tick(); r = self.p.snapshot()["rule"]; self.assertEqual((r["on"], r["record"]["n"], r["record"]["won"]), (True, 2, 2)); self.assertGreater(r["record"]["pnl"], 0); self.assertIn("Too early", r["record"]["verdict"])
+
+
+class CoinChartTests(BookBase, unittest.TestCase):
+    def test_chart_is_the_coins_last_hour_with_the_strike_and_a_live_point(self):
+        self.p.candles = lambda sym: [[NOW - 3600 + 60 * i, 0, 0, 0, 73000 + i] for i in range(60)]
+        self.p.prices = lambda sym: (73100.0, NOW)
+        out = self.p.history("K:KXBTC15M-W-1", "1h")
+        self.assertEqual((out["error"], out["asset"], out["strike"], len(out["points"])), ("", "Bitcoin", 73473.31, 61)); self.assertEqual(out["points"][-1], [int(NOW), 73100.0])
+        self.p.candles = lambda sym: (_ for _ in ()).throw(OSError("down")); self.t[0] += 60
+        self.assertIn("Could not load", self.p.history("K:KXBTC15M-W-1", "1h")["error"])
+        self.p.candles = None; self.assertIn("No live price chart", self.p.history("K:KXBTC15M-W-1", "1h")["error"]); self.assertIn("not in the list", self.p.history("K:nope", "1h")["error"])

@@ -530,6 +530,28 @@ async function drawOdds(id,host){
   const g=oddsSvg(o.points||[]);if(!g){host.replaceChildren(el('div',o.error||'Not enough history yet for this range.','small mute'));return}
   const a=o.points[0][1],b=o.points[o.points.length-1][1],ch=Math.round((b-a)*100);
   host.replaceChildren(g.svg,el('div',`${Math.round(g.lo*100)}% to ${Math.round(g.hi*100)}% over this range · ${Math.round(a*100)}% then, ${Math.round(b*100)}% now (${ch>=0?'+':'−'}${Math.abs(ch)} points)`,'small mute'))}
+function coinSvg(o){
+  const pts=o.points;if(!pts||pts.length<2)return null;
+  const vals=pts.map(p=>p[1]).concat([o.strike]),lo0=Math.min(...vals),hi0=Math.max(...vals),pad=(hi0-lo0)*.08||1,lo=lo0-pad,hi=hi0+pad,t0=pts[0][0],t1=Math.max(pts[pts.length-1][0],o.now),
+    X=t=>6+(t-t0)/((t1-t0)||1)*288,Y=v=>100-6-(v-lo)/((hi-lo)||1)*88,
+    d='M'+pts.map(p=>X(p[0]).toFixed(1)+' '+Y(p[1]).toFixed(1)).join('L'),svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+  svg.setAttribute('viewBox','0 0 300 100');svg.setAttribute('preserveAspectRatio','none');svg.setAttribute('role','img');svg.setAttribute('aria-label','Recent price against the strike');svg.style.cssText='width:100%;height:110px';
+  svg.innerHTML=`<line x1="6" x2="294" y1="${Y(o.strike).toFixed(1)}" y2="${Y(o.strike).toFixed(1)}" stroke-width="1.5" stroke-dasharray="4 3" vector-effect="non-scaling-stroke" style="stroke:var(--mute)"/><path d="${d}" fill="none" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke" style="stroke:var(--accent)"/>`;
+  return svg}
+async function drawCoin(m,host){
+  const key=m.id+'|q';let o=predPts[key];
+  const paint=()=>{if(!predOpen.has(m.id))return;const g=o&&!o.error?coinSvg(o):null;
+    if(!g){host.replaceChildren(el('div',(o&&o.error)||'Loading the price…','small mute'));return}
+    const last=o.points[o.points.length-1][1],diff=last-o.strike;
+    host.replaceChildren(g,el('div',`${m.asset} ${usd(last)} now · strike ${usd(o.strike)} (dashed) · `+(diff>=0?usd(diff)+' above':usd(-diff)+' below')+` · last hour, closes in ${leftText(o.end)}`,'small mute'))};
+  if(o)paint();
+  if(!o||Date.now()-o.at>8000){try{const r=await fetch('api/predict/history?id='+encodeURIComponent(m.id)+'&r=1h');o={...(await r.json()),at:Date.now()};predPts[key]=o}catch(e){o={error:'Could not load the price chart.',points:[],at:Date.now()}}paint()}}
+function quickPanel(m){
+  const box=el('div',null,'col'),host=el('div'),btn=el('button',predOpen.has(m.id)?'Hide chart':'Chart','btn');btn.style.minHeight='36px';
+  box.style.display=predOpen.has(m.id)?'':'none';
+  btn.onclick=()=>{if(predOpen.has(m.id)){predOpen.delete(m.id);box.style.display='none';host.replaceChildren();btn.textContent='Chart'}else{predOpen.set(m.id,'1h');box.style.display='';btn.textContent='Hide chart';drawCoin(m,host)}};
+  if(predOpen.has(m.id))drawCoin(m,host);
+  box.append(host);return {btn,box}}
 function oddsPanel(m){
   const box=el('div',null,'col'),btn=el('button',predOpen.has(m.id)?'Hide chart':'Chart','btn');btn.style.minHeight='36px';
   const host=el('div'),chips=el('div',null,'group');chips.setAttribute('role','group');chips.setAttribute('aria-label','Chart range');
@@ -588,7 +610,7 @@ function renderPredict(){
       const act=el('div',null,'predactions'),odds=oddsPanel(m);
       act.append(predBuy(m,'YES','Buy YES '+cents(m.ask)),predBuy(m,'NO','Buy NO '+cents(1-m.bid)));
       if(m.est&&m.est.side)act.append(predBuy(m,m.est.side,'Team: '+m.est.side,'t'));
-      if(qk){box.append(act);return box}
+      if(qk){const q=quickPanel(m);act.append(q.btn);box.append(act,q.box);return box}
       const ask=el('button',m.est?'Re-ask':'Ask','btn');ask.style.minHeight='36px';ask.disabled=!d.team_ready;if(!d.team_ready)ask.title='Connect an AI model and turn on the Desk Lead in Agents';
       ask.onclick=async()=>{ask.disabled=true;ask.textContent='Asking…';set('prmsg','Asking the team… this takes a few seconds.');const o=await predPost({a:'ask',id:m.id});set('prmsg',o.error||(o.cached?'Showing the estimate from a few minutes ago.':''));loadPredict()};
       act.append(ask,odds.btn);box.append(act);box.append(odds.box);

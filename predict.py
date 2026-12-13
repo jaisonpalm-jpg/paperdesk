@@ -230,8 +230,8 @@ def fetch_ids(get_json, ids):
 
 
 class Predict:
-    def __init__(self, book, get_json, team=None, now=time.time, log=print, prices=None):
-        self.book, self.get_json, self.team, self.now, self.log, self.prices = book, get_json, team, now, log, prices
+    def __init__(self, book, get_json, team=None, now=time.time, log=print, prices=None, candles=None):
+        self.book, self.get_json, self.team, self.now, self.log, self.prices, self.candles = book, get_json, team, now, log, prices, candles
         self.samples = {}
         self.lock = threading.RLock()
         self.feed, self.feed_at, self.marks, self.marks_at, self.error, self.warned = [], 0.0, {}, 0.0, "", False
@@ -317,6 +317,7 @@ class Predict:
     # --- the odds over time, for the chart ---
     def history(self, mid, rng):
         """Points [[unix time, yes price 0..1], ...] for one market's Yes side, thinned to about 150. Returns {error, points}."""
+        if str(mid).startswith(kalshi.PREFIX): return self.quick_chart(mid)
         if rng not in RANGES: return {"error": "Pick 1D, 1W, 1M or All.", "points": []}
         m, _ = self.market(mid)
         if not m: return {"error": "That market is not in the list. Reload and try again.", "points": []}
@@ -344,6 +345,28 @@ class Predict:
             self.hist[(m["token"], rng)] = (now, pts)
             if len(self.hist) > 60: self.hist.pop(next(iter(self.hist)))
         return {"error": "" if pts else "No price history yet for this range.", "points": pts}
+
+    def quick_chart(self, mid):
+        """The last hour of the coin a short market is about, for a chart with the strike drawn on it."""
+        m, _ = self.market(mid)
+        sym = quickrule.ASSETS.get(m.get("asset")) if m else None
+        if not m: return {"error": "That market is not in the list. Reload and try again.", "points": []}
+        if not sym or not self.candles: return {"error": "No live price chart for this coin.", "points": []}
+        now = self.now()
+        with self.lock: hit = self.hist.get(("q", sym))
+        if hit and now - hit[0] < 30: pts = hit[1]
+        else:
+            try: rows = self.candles(sym)
+            except Exception as e:
+                self.log(f"Predictions problem: coin chart: {type(e).__name__} {e}", flush=True)
+                return {"error": "Could not load the price chart right now.", "points": []}
+            pts = [[int(r[0]), float(r[4])] for r in rows if isinstance(r, (list, tuple)) and len(r) >= 5 and r[4] and r[0]][-60:]
+            with self.lock: self.hist[("q", sym)] = (now, pts)
+        pts = list(pts)
+        try: live = self.prices(sym) if self.prices else None
+        except Exception: live = None
+        if live and live[0] and pts and live[1] > pts[-1][0]: pts.append([int(live[1]), float(live[0])])
+        return {"error": "" if len(pts) > 1 else "No price history yet.", "points": pts, "strike": m["strike"], "end": m["end"], "asset": m["asset"], "now": now}
 
     # --- the team's estimate ---
     def estimates(self):
