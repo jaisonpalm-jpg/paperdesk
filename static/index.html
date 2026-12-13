@@ -90,7 +90,7 @@ input{font:inherit;color:var(--ink);background:var(--soft);border:1px solid var(
 .run .eye{transform-box:fill-box;transform-origin:center;animation:blink 4s infinite}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;scroll-behavior:auto!important}}
 @media (max-width:900px){.scorecard{order:6}.replaycard{order:7}.replayrow{grid-template-columns:1fr}.ordercard,.riskcard{order:2}.orderrow{grid-template-columns:1fr 1fr 1fr}.orderrow label{grid-column:1/-1}.alertscard{order:3}.perfcard{order:7}.ptiles{grid-template-columns:repeat(2,minmax(0,1fr))}.pickscard{order:3}.crewcard{order:4}.team{grid-template-columns:1fr;display:contents}#team .agent{order:5}.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.layout{grid-template-columns:1fr}.main,.side{display:contents}.balance{order:1}.chartcard{order:2}.floorcard{order:3}.team{order:5}.review{order:6}.journal{order:7}.stats{order:8}}
-#lockpick[hidden]{display:none}body:not(.teamview) .teamonly{display:none!important}body.teamview .main>:not(.teamonly):not(.both),body.teamview .side>:not(.teamonly):not(.both){display:none!important}
+#lockpick[hidden],#floorlock[hidden]{display:none}#floorlock{display:grid;gap:8px}body:not(.teamview) .teamonly{display:none!important}body.teamview .main>:not(.teamonly):not(.both),body.teamview .side>:not(.teamonly):not(.both){display:none!important}
 @media (max-width:900px){.chatcard,.crewcard,.pickscard{order:2}body.teamview .alertscard{order:1}body.teamview .crewcard,body.teamview .pickscard{order:3}}
 .strip{padding:12px 16px}#stripline{font-weight:600;font-size:15px;margin-top:2px}#orderdet summary{cursor:pointer;font-weight:600;padding:4px 0}
 @media (max-width:900px){.strip{order:0}.balance{order:1}.floorcard{order:2}.chatcard{order:3}.chartcard{order:4}.ordercard,.riskcard{order:5}.stats{order:8}.review{order:6}}
@@ -205,7 +205,8 @@ input{font:inherit;color:var(--ink);background:var(--soft);border:1px solid var(
 </div>
 <aside class="side">
 <section class="card col review" id="review"><h2>Decision review</h2><div class="mute" id="why">No decision yet.</div><div class="inset"><div class="kv"><span>Order</span><span id="rorder">–</span></div><div class="kv"><span>Fill price</span><span id="rprice">–</span></div><div class="kv"><span>Risk gate</span><strong id="rgate">–</strong></div></div><div class="inset"><strong>Exit rules</strong><div class="small mute" id="exits">–</div><div id="position">–</div></div></section>
-<section class="card col floorcard"><div class="row"><h2>Team floor</h2><strong class="small" style="color:var(--accent)" id="fstate">–</strong></div>
+<section class="card col floorcard"><div class="row"><h2>Team floor</h2><span class="row" style="gap:10px"><strong class="small" style="color:var(--accent)" id="fstate">–</strong><button class="btn" id="floorlockbtn" style="min-height:34px;padding:0 12px" aria-expanded="false">Lock in</button></span></div>
+<div id="floorlock" hidden><div class="small mute">Turn off manual orders and Halt so the team can work. Tap a length twice to lock in.</div><div class="group" id="floorpick" role="group" aria-label="Lock for"><button data-d="1">1 day</button><button data-d="7">7 days</button><button data-d="30">30 days</button></div><div class="small" id="floorlockmsg" role="status"></div></div>
 <div id="floor"><svg id="floorsvg" viewBox="0 0 300 190" role="img" aria-label="Team floor: the agent team and what each bot is doing. Bots that are on are lit; bots that are off are dim; moving bars mean a bot is working.">
 <g id="spokes" fill="none" stroke-width="2"></g>
 <g id="hubg" transform="translate(150 150)"><circle class="ping" r="20" fill="none" stroke-width="2" style="stroke:var(--accent)"/><circle r="18" style="fill:var(--glow);stroke:var(--accent)"/><text y="4" text-anchor="middle" font-size="12" font-weight="700" style="fill:var(--ink)" id="hub">BTC</text></g>
@@ -651,11 +652,16 @@ function renderLock(o){lockOn=!!o.active;
   const d=$('orderdet');if(d){d.hidden=lockOn;if(lockOn)d.open=false}
   let n=$('lockbanner');if(!n){n=el('div',null,'small mute');n.id='lockbanner';$('ordercard').append(n)}
   n.textContent=lockOn?'Locked in until '+lockText(o.until)+'. Manual orders are off while the team works.':'';
+  const fb=$('floorlockbtn');fb.textContent=lockOn?'Locked in':'Lock in';fb.dataset.on=lockOn?'1':'';if(lockOn){$('floorlock').hidden=true;fb.setAttribute('aria-expanded','false')}
   const h=$('halt');h.disabled=lockOn&&!halted;h.title=lockOn?'Lock-in is on':'';}
 async function loadLock(){try{const r=await fetch('api/lock');if(r.ok)renderLock(await r.json())}catch(e){}}
 async function lockPost(b){try{const r=await fetch('api/lock',{method:'POST',headers:{'X-Desk':'1','Content-Type':'application/json'},body:JSON.stringify(b)});const o=await r.json();set('lockmsg',o.error||'');if(r.ok&&o.active!==undefined)renderLock(o)}catch(e){set('lockmsg','That did not go through.')}}
 document.querySelectorAll('#lockpick button').forEach(b=>b.onclick=()=>{if(b.dataset.armed){delete b.dataset.armed;lockPost({a:'start',days:+b.dataset.d});return}
   document.querySelectorAll('#lockpick button').forEach(x=>{delete x.dataset.armed});b.dataset.armed='1';set('lockmsg','Tap '+b.textContent+' again to lock in.');setTimeout(()=>{delete b.dataset.armed},4000)});
+
+$('floorlockbtn').onclick=()=>{if(lockOn){location.hash='#settings';return}const f=$('floorlock');f.hidden=!f.hidden;$('floorlockbtn').setAttribute('aria-expanded',String(!f.hidden));set('floorlockmsg','')};
+document.querySelectorAll('#floorpick button').forEach(b=>b.onclick=async()=>{if(b.dataset.armed){delete b.dataset.armed;await lockPost({a:'start',days:+b.dataset.d});set('floorlockmsg',$('lockmsg').textContent);return}
+  document.querySelectorAll('#floorpick button').forEach(x=>{delete x.dataset.armed});b.dataset.armed='1';set('floorlockmsg','Tap '+b.textContent+' again to lock in.');setTimeout(()=>{delete b.dataset.armed},4000)});
 $('lockunlock').onclick=()=>lockPost({a:$('lockunlock').dataset.a});
 async function loadScore(){try{const r=await fetch('api/scoreboard?d='+encodeURIComponent(deskName));if(!r.ok)throw 0;renderScore(await r.json())}catch(e){}}
 async function loadStats(){
