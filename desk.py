@@ -12,6 +12,7 @@ from backtest import Replays
 from leaders import Leaders
 from predict import Book as PredictBook, Predict
 import scoreboard
+from lockin import Lock
 
 SYMBOL = "BTC/USD"  # Bitcoin is always watched; it also keeps the original saved-state names
 SYMBOLS = "BTC/USD,ETH/USD,SPY,QQQ"  # override with the SYMBOLS variable. Crypto and stocks get separate desks.
@@ -545,7 +546,7 @@ def remove_market(desks, text):
     return ""
 
 
-def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, alerts=None, replays=None, leaders=None, feed=None, predict=None, shadows=None):
+def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, alerts=None, replays=None, leaders=None, feed=None, predict=None, shadows=None, lock=None):
     desks = desks if isinstance(desks, dict) else {"crypto": desks}  # name -> Desk; the first is the default page
     secret = hashlib.sha256(("desk|" + (os.environ.get("SESSION_SECRET") or password or "")).encode()).digest()
     fails = {}  # client address -> times of recent wrong passwords
@@ -624,6 +625,8 @@ def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, a
                 name = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("d", ["crypto"])[0]
                 if name not in desks or name not in shadows: return self.send(404, b"{}")
                 self.send(200, json.dumps(scoreboard.board(desks[name], shadows[name], time.time())).encode())
+            elif self.path == "/api/lock" and lock:
+                self.send(200, json.dumps(lock.status()).encode())
             elif self.path == "/api/predict" and predict:
                 self.send(200, json.dumps(predict.snapshot()).encode())
             elif self.path == "/api/news" and feed:
@@ -675,7 +678,10 @@ def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, a
                 return self.picks_post()
             if self.path == "/api/alerts" and alerts:
                 return self.alerts_post()
+            if self.path == "/api/lock" and lock:
+                return self.lock_post()
             if self.path == "/api/order":
+                if lock and lock.active(): return self.send(200, json.dumps({"error": "Lock-in is on, so manual orders are off. The team keeps trading."}).encode())
                 return self.order_post()
             if self.path == "/api/replay" and replays:
                 return self.replay_post()
@@ -683,6 +689,8 @@ def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, a
                 return self.predict_post()
             if self.path not in ("/api/halt", "/api/resume"):
                 return self.send(403, b"{}")
+            if lock and lock.active() and self.path == "/api/halt":
+                return self.send(423, json.dumps({"error": "Lock-in is on, so Halt is off. Resuming is still allowed."}).encode())
             for d in desks.values(): d.set_halt(self.path == "/api/halt")
             self.send(200, b"{}")
 
@@ -721,6 +729,16 @@ def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, a
             except (ValueError, KeyError, TypeError):
                 return self.send(400, b"{}")
             self.send(200, json.dumps(result).encode())
+
+        def lock_post(self):
+            try:
+                size = int(self.headers.get("Content-Length", 0))
+                if not 0 < size <= 100: raise ValueError
+                body = json.loads(self.rfile.read(size))
+                error = lock.act(str(body["a"]), body.get("days"))
+            except (ValueError, KeyError, TypeError, AttributeError):
+                return self.send(400, b"{}")
+            self.send(200, json.dumps({"error": error, **lock.status()}).encode())
 
         def order_post(self):
             try:
@@ -887,7 +905,7 @@ def main():
     feed = news_mod.Feed(team.news, lambda: [s for d in desks.values() for s in d.symbols])
     predict = Predict(PredictBook(STORE / "predict.db", alerts.add), get_json, team)
     predict.start()
-    serve(desks, port, watch, password, host, team, alerts, replays, Leaders(STORE / "leaders.json"), feed, predict, shadows).serve_forever()
+    serve(desks, port, watch, password, host, team, alerts, replays, Leaders(STORE / "leaders.json"), feed, predict, shadows, Lock(STORE / "lockin.json")).serve_forever()
 
 
 if __name__ == "__main__":

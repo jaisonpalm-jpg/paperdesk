@@ -90,7 +90,7 @@ input{font:inherit;color:var(--ink);background:var(--soft);border:1px solid var(
 .run .eye{transform-box:fill-box;transform-origin:center;animation:blink 4s infinite}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;scroll-behavior:auto!important}}
 @media (max-width:900px){.scorecard{order:6}.replaycard{order:7}.replayrow{grid-template-columns:1fr}.ordercard,.riskcard{order:2}.orderrow{grid-template-columns:1fr 1fr 1fr}.orderrow label{grid-column:1/-1}.alertscard{order:3}.perfcard{order:7}.ptiles{grid-template-columns:repeat(2,minmax(0,1fr))}.pickscard{order:3}.crewcard{order:4}.team{grid-template-columns:1fr;display:contents}#team .agent{order:5}.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.layout{grid-template-columns:1fr}.main,.side{display:contents}.balance{order:1}.chartcard{order:2}.floorcard{order:3}.team{order:5}.review{order:6}.journal{order:7}.stats{order:8}}
-body:not(.teamview) .teamonly{display:none!important}body.teamview .main>:not(.teamonly):not(.both),body.teamview .side>:not(.teamonly):not(.both){display:none!important}
+#lockpick[hidden]{display:none}body:not(.teamview) .teamonly{display:none!important}body.teamview .main>:not(.teamonly):not(.both),body.teamview .side>:not(.teamonly):not(.both){display:none!important}
 @media (max-width:900px){.chatcard,.crewcard,.pickscard{order:2}body.teamview .alertscard{order:1}body.teamview .crewcard,body.teamview .pickscard{order:3}}
 .strip{padding:12px 16px}#stripline{font-weight:600;font-size:15px;margin-top:2px}#orderdet summary{cursor:pointer;font-weight:600;padding:4px 0}
 @media (max-width:900px){.strip{order:0}.balance{order:1}.floorcard{order:2}.chatcard{order:3}.chartcard{order:4}.ordercard,.riskcard{order:5}.stats{order:8}.review{order:6}}
@@ -148,6 +148,10 @@ body:not(.teamview) .teamonly{display:none!important}body.teamview .main>:not(.t
 <section class="card"><h2>Alerts</h2><div class="small mute" id="alertstatus">–</div><div id="alertkinds" class="col"></div>
 <div class="row"><button type="button" class="btn" id="alerttest">Send a test alert</button></div><div class="small" id="alertmsg" role="status"></div>
 <div class="small mute">Alerts always appear on the Desk page. For phone alerts, install the free ntfy app, subscribe to a long random topic name, and put that same name in the NTFY_TOPIC variable on Railway. Anyone who knows the topic can read the alerts, so make it hard to guess.</div></section>
+<section class="card col" id="lockcard" aria-label="Lock-in"><div class="row"><h2>Lock-in</h2><span class="small mute" id="locknote">–</span></div>
+<div class="small mute">The app exists to take your emotions out of trading. Lock-in is a promise to let the team work: manual orders and Halt are turned off for the time you pick. The team, the risk gate and the exit rules keep running. To leave early you ask to unlock and wait 10 minutes.</div>
+<div class="group" id="lockpick" role="group" aria-label="Lock for"><button data-d="1">1 day</button><button data-d="7">7 days</button><button data-d="30">30 days</button></div>
+<button class="btn" id="lockunlock" hidden>Ask to unlock</button><div class="small" id="lockmsg" role="status"></div></section>
 <section class="card"><h2>Account</h2><div class="small mute">Paper money only. Sign out here on a shared device.</div><a class="btn" style="display:inline-flex;align-items:center;justify-self:start;width:fit-content" href="/logout">Sign out</a></section>
 </main>
 <div class="layout">
@@ -397,7 +401,7 @@ async function refresh(){
 }
 $('halt').onclick=async()=>{
   const r=await fetch(halted?'api/resume':'api/halt',{method:'POST',headers:{'X-Desk':'1'}}).catch(()=>null);
-  if(!r||!r.ok){set('err','Halt/resume did not go through.');return}
+  if(!r||!r.ok){let m='Halt/resume did not go through.';try{if(r&&r.status===423)m=(await r.json()).error}catch(e){}set('err',m);return}
   refresh();
 };
 function drawBar(s){
@@ -635,6 +639,24 @@ function renderScore(b){
   t.append(body);
   set('scoreverdict',b.verdict);
 }
+
+// --- lock-in ---
+let lockOn=false;
+function lockText(t){return new Date(t*1000).toLocaleString([],{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})}
+function renderLock(o){lockOn=!!o.active;
+  set('locknote',o.active?'On until '+lockText(o.until):'Off');
+  $('lockpick').hidden=o.active;$('lockunlock').hidden=!o.active;
+  $('lockunlock').textContent=o.unlock_at?'Cancel unlock (unlocks at '+lockText(o.unlock_at)+')':'Ask to unlock';
+  $('lockunlock').dataset.a=o.unlock_at?'cancel':'unlock';
+  const d=$('orderdet');if(d){d.hidden=lockOn;if(lockOn)d.open=false}
+  let n=$('lockbanner');if(!n){n=el('div',null,'small mute');n.id='lockbanner';$('ordercard').append(n)}
+  n.textContent=lockOn?'Locked in until '+lockText(o.until)+'. Manual orders are off while the team works.':'';
+  const h=$('halt');h.disabled=lockOn&&!halted;h.title=lockOn?'Lock-in is on':'';}
+async function loadLock(){try{const r=await fetch('api/lock');if(r.ok)renderLock(await r.json())}catch(e){}}
+async function lockPost(b){try{const r=await fetch('api/lock',{method:'POST',headers:{'X-Desk':'1','Content-Type':'application/json'},body:JSON.stringify(b)});const o=await r.json();set('lockmsg',o.error||'');if(r.ok&&o.active!==undefined)renderLock(o)}catch(e){set('lockmsg','That did not go through.')}}
+document.querySelectorAll('#lockpick button').forEach(b=>b.onclick=()=>{if(b.dataset.armed){delete b.dataset.armed;lockPost({a:'start',days:+b.dataset.d});return}
+  document.querySelectorAll('#lockpick button').forEach(x=>{delete x.dataset.armed});b.dataset.armed='1';set('lockmsg','Tap '+b.textContent+' again to lock in.');setTimeout(()=>{delete b.dataset.armed},4000)});
+$('lockunlock').onclick=()=>lockPost({a:$('lockunlock').dataset.a});
 async function loadScore(){try{const r=await fetch('api/scoreboard?d='+encodeURIComponent(deskName));if(!r.ok)throw 0;renderScore(await r.json())}catch(e){}}
 async function loadStats(){
   let o;try{const r=await fetch('api/stats?d='+deskName);if(!r.ok)throw 0;o=await r.json()}catch(e){return}
@@ -818,5 +840,5 @@ async function postTeam(body){
 }
 $('capform').onsubmit=e=>{e.preventDefault();const v=e.target.elements.cap.value;if(v!=='')postTeam({cap:Number(v)});e.target.reset()};
 loadTeam(true);setInterval(loadTeam,10000);
-refresh();setInterval(refresh,3000);loadStats();setInterval(loadStats,30000);loadScore();setInterval(loadScore,60000);loadAlerts();setInterval(loadAlerts,15000);loadReplay();setInterval(loadRange,60000);
+refresh();setInterval(refresh,3000);loadStats();setInterval(loadStats,30000);loadScore();setInterval(loadScore,60000);loadLock();setInterval(loadLock,15000);loadAlerts();setInterval(loadAlerts,15000);loadReplay();setInterval(loadRange,60000);
 </script></body></html>
