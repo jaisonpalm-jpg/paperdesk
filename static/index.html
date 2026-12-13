@@ -160,7 +160,8 @@ body:not(.resultsview) .resultsonly{display:none!important}body.resultsview .mai
 <div>The team's estimate uses only the AI model's own knowledge, with no news, so treat it as a second opinion and not an edge. With the team scan on, it estimates the busiest markets by itself every few hours, up to a daily cap.</div>
 <div>Track record: the first estimate of each market is saved with the market's price at that moment, and both are scored when the market resolves. The error score runs from 0 (perfect) to 1, lower is better, and always guessing 50% scores 0.25. This is what decides whether the team should ever place bets on its own.</div></div></details></section>
 <section class="card" id="predbets"><h2>Your bets</h2><div id="predopen" class="col"></div><details id="predhist"><summary>Settled and sold</summary><div id="predhistrows" class="col"></div></details></section>
-<section class="card" id="predmk"><div class="predbar"><div class="group" id="predsort" role="group" aria-label="Sort markets"></div>
+<section class="card" id="predmk"><div class="group" id="predmode" role="group" aria-label="Market list"></div>
+<div class="predbar"><div class="group" id="predsort" role="group" aria-label="Sort markets"></div>
 <label class="small predstake">Stake $<input id="prstake" oninput="updatePay()" type="number" min="1" max="250" step="1" value="50" inputmode="decimal" aria-label="Stake per bet, dollars"></label></div>
 <div class="predbar"><div class="small mute" id="predscan"></div><div class="row" id="predscanrow"></div></div>
 <div class="small" id="prmsg" role="status"></div><div id="predmarkets" class="col"></div></section>
@@ -536,7 +537,8 @@ function oddsPanel(m){
   chips.hidden=!predOpen.has(m.id);if(predOpen.has(m.id)){paint();drawOdds(m.id,host);btn.textContent='Hide chart'}
   box.style.display=predOpen.has(m.id)?'':'none';
   box.append(chips,host);return {btn,box}}
-let predSort='vol';
+let predSort='vol',predMode='pop';
+const leftText=t=>{const s=Math.round(t-Date.now()/1000);return s<=0?'closing now':s<90?s+' sec':s<5400?Math.round(s/60)+' min':s<172800?Math.round(s/3600)+' h':Math.round(s/86400)+' days'};
 const PSORT=[['vol','Most traded'],['move','Biggest move today'],['soon','Ending soon'],['gap','Team disagrees most']];
 function predSorted(list){const a=[...list],e=m=>m.est?Math.abs(m.est.edge):-1;
   if(predSort==='move')a.sort((x,y)=>Math.abs(y.move||0)-Math.abs(x.move||0));
@@ -559,33 +561,38 @@ function renderRecord(d){
   set('predrecwords',r.verdict+(r.pending?' '+r.pending+' estimate'+(r.pending===1?' is':'s are')+' waiting for the market to end.':'')+(r.bets?' "Team bets right" counts only markets where the team disagreed enough to suggest a bet.':''))}
 function renderPredict(){
   const d=predData;if(!d||document.querySelector('#predictpage [data-armed]'))return;renderRecord(d);
+  $('predmode').replaceChildren(...[['pop','Popular'],['quick','Quick crypto']].map(([k,w])=>{const c=el('button',w);c.setAttribute('aria-pressed',String(predMode===k));c.onclick=()=>{predMode=k;renderPredict();if(k==='quick')loadPredict()};return c}));
+  $('predsort').style.display=predMode==='quick'?'none':'';$('predscan').parentElement.style.display=predMode==='quick'?'none':'';
   $('predsort').replaceChildren(...PSORT.map(([k,w])=>{const c=el('button',w);c.setAttribute('aria-pressed',String(predSort===k));c.onclick=()=>{predSort=k;renderPredict()};return c}));renderScan(d);
   const sum=$('predsum');sum.replaceChildren(...[['Account value',usd(d.equity)],['Since start',sgn(d.pnl),d.pnl>=0?'up':'down'],['Cash',usd(d.cash)],['Team record',d.record?d.record.n+' of '+d.record.need:'–']].map(([k,v,c])=>{const x=el('div');x.append(el('span',k,'small mute'),el('b',v,c||''));return x}));
   set('predwarn',d.error||(!d.at?'Loading the odds…':!d.fresh?'The odds are out of date, so new bets are paused.':''));
   $('predopen').replaceChildren(...(d.open.length?d.open.map(b=>{const box=el('div',null,'inset item');
-      box.append(el('div',b.side+' · '+b.question,'predq'),el('div',`Paid ${usd(b.cost)} at ${cents(b.entry)} · worth ${usd(b.value)} now · `+sgn(b.pnl)+' · pays '+usd(b.shares)+' if '+(b.side==='YES'?'yes':'no')+' · ends '+endText(b.end),'small mute'));
+      box.append(el('div',b.side+' · '+b.question,'predq'),el('div',`Paid ${usd(b.cost)} at ${cents(b.entry)} · worth ${usd(b.value)} now · `+sgn(b.pnl)+' · pays '+usd(b.shares)+' if '+(b.side==='YES'?'yes':'no')+' · '+(b.market.startsWith('K:')?'closes in '+leftText(b.end):'ends '+endText(b.end)),'small mute'));
       if(b.waiting)box.append(el('div','The market has closed. It pays out when the final result is posted.','small'));
       else if(!b.known)box.append(el('div','No price right now.','small mute'));
       else{const x=el('button','Sell now','btn');x.style.minHeight='36px';x.id='ps'+b.id;arm(x,async()=>{set('prmsg','Sending…');const o=await predPost({a:'sell',bet:b.id});set('prmsg',predWords(o));loadPredict()});box.append(x)}
       return box}):[el('div','No open bets. Pick a market below.','small mute')]));
   $('predhistrows').replaceChildren(...(d.history.length?d.history.map(b=>{const box=el('div',null,'inset item');
       box.append(el('div',b.side+' · '+b.question,'predq'),el('div',({won:'Won',lost:'Lost',sold:'Sold'}[b.status]||b.status)+' · '+sgn(b.pnl)+' on '+usd(b.cost),'small '+(b.pnl>=0?'up':'down')));return box}):[el('div','Nothing settled yet.','small mute')]));
-  $('predmarkets').replaceChildren(...(d.markets.length?predSorted(d.markets).map(m=>{const box=el('div',null,'inset item'),q=el('div',null,'predq');
+  const qk=predMode==='quick',list=qk?[...d.quick].sort((a,b)=>a.end-b.end):predSorted(d.markets);
+  $('predmarkets').replaceChildren(...(qk&&list.length&&!d.quick_fresh?[el('div','The short-market odds are out of date, so new bets are paused.','small down')]:[]),...(list.length?list.map(m=>{const box=el('div',null,'inset item'),q=el('div',null,'predq');
       if(m.url){const a=el('a',m.question);a.href=m.url;a.target='_blank';a.rel='noopener noreferrer';q.append(a)}else q.append(document.createTextNode(m.question));
-      box.append(q,el('div',`${Math.round(m.yes*100)}% chance of yes · YES ${cents(m.yes)} · NO ${cents(1-m.yes)} · traded ${usd(m.volume24h).replace(/\.\d\d$/,'')} today · ends ${endText(m.end)}`+(Math.abs(m.move||0)>=.005?' · '+(m.move>0?'up ':'down ')+Math.round(Math.abs(m.move)*100)+' pts today':'')+(m.held?' · you hold '+m.held:''),'small mute'));
+      box.append(q,el('div',`${Math.round(m.yes*100)}% chance of yes · YES ${cents(m.yes)} · NO ${cents(1-m.yes)} · `+(qk?`${m.kind} · closes in ${leftText(m.end)}`:`traded ${usd(m.volume24h).replace(/\.\d\d$/,'')} today · ends ${endText(m.end)}`)+(Math.abs(m.move||0)>=.005?' · '+(m.move>0?'up ':'down ')+Math.round(Math.abs(m.move)*100)+' pts today':'')+(m.held?' · you hold '+m.held:''),'small mute'));
       const pay=el('div',null,'small predpay');pay.dataset.y=m.ask;pay.dataset.n=1-m.bid;box.append(pay);
       const act=el('div',null,'predactions'),odds=oddsPanel(m);
       act.append(predBuy(m,'YES','Buy YES '+cents(m.ask)),predBuy(m,'NO','Buy NO '+cents(1-m.bid)));
       if(m.est&&m.est.side)act.append(predBuy(m,m.est.side,'Team: '+m.est.side,'t'));
+      if(qk){box.append(act);return box}
       const ask=el('button',m.est?'Re-ask':'Ask','btn');ask.style.minHeight='36px';ask.disabled=!d.team_ready;if(!d.team_ready)ask.title='Connect an AI model and turn on the Desk Lead in Agents';
       ask.onclick=async()=>{ask.disabled=true;ask.textContent='Asking…';set('prmsg','Asking the team… this takes a few seconds.');const o=await predPost({a:'ask',id:m.id});set('prmsg',o.error||(o.cached?'Showing the estimate from a few minutes ago.':''));loadPredict()};
       act.append(ask,odds.btn);box.append(act);box.append(odds.box);
       if(m.est){const e=m.est,line=el('div',null,'small');line.append(el('b',`Team: ${Math.round(e.p*100)}% yes (${e.conf} confidence)`),document.createTextNode(` vs market ${Math.round(m.yes*100)}%. ${e.reason}`));box.append(line);
         if(!e.side)line.append(document.createTextNode(e.conf==='low'?' Low confidence, so no bet is suggested.':' Within 10 points of the market, so no bet is suggested.'))}
-      return box}):[el('div',d.error||'Loading the markets…','small mute')]));updatePay();
+      return box}):[el('div',qk?(d.quick_error||'No short markets are open right now.'):(d.error||'Loading the markets…'),'small mute')]));updatePay();
 }
 async function loadPredict(){try{const r=await fetch('api/predict');if(!r.ok)throw 0;predData=await r.json();renderPredict()}catch(e){set('predwarn','Could not load predictions.')}}
 setInterval(()=>{if(location.hash==='#predict')loadPredict()},30000);
+setInterval(()=>{if(location.hash==='#predict'&&predMode==='quick'&&!document.hidden)loadPredict()},10000);
 // --- news tab ---
 let newsData=null,newsPick='all',newsTimer=null;
 const agoText=t=>{const m=Math.max(0,Math.round((Date.now()/1000-t)/60));return m<1?'just now':m<60?m+' min ago':m<2880?Math.round(m/60)+' h ago':Math.round(m/1440)+' d ago'};

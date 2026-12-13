@@ -10,6 +10,7 @@ import sqlite3
 import threading
 import time
 import urllib.parse
+import kalshi
 from datetime import datetime, timezone
 
 GAMMA = "https://gamma-api.polymarket.com/markets"
@@ -21,6 +22,9 @@ LIMITS = {"max_stake": 250.0, "max_market": 500.0, "max_open": 3000.0, "min_volu
           "min_price": 0.05, "max_price": 0.95, "min_hours": 1.0}
 FEE = 0.01          # paper cost, as a share of the stake, on top of the spread: thin books cost more than the screen price
 HALF = 0.01         # half the spread to assume when a market shows no bid and ask
+QSTALE = 60          # short Kalshi markets: odds older than this cannot be traded on
+QEVERY = 15         # seconds between refreshes of the short markets
+QMIN_LEFT = 90      # a short market is closed to new bets this many seconds before it ends
 STALE = 600         # odds older than this cannot be traded on
 EVERY = 90          # seconds between refreshes
 SHOW = 30           # markets listed
@@ -148,9 +152,11 @@ class Book:
         lim = LIMITS
         with self.lock:
             if not fresh: return block("the odds are stale.")
+            quick = m.get("src") == "kalshi"
             if m["closed"] or not m["active"] or not m["accepting"]: return block("this market is not open for trading.")
-            if m["volume24h"] < lim["min_volume"] or m["liquidity"] < lim["min_liquidity"]: return block("too little trading in this market.")
-            if m["end"] is not None and m["end"] - now < lim["min_hours"] * 3600: return block("this market closes within the hour.")
+            if not quick and (m["volume24h"] < lim["min_volume"] or m["liquidity"] < lim["min_liquidity"]): return block("too little trading in this market.")
+            if quick and m["end"] is not None and m["end"] - now < QMIN_LEFT: return block("this market is about to close.")
+            if not quick and m["end"] is not None and m["end"] - now < lim["min_hours"] * 3600: return block("this market closes within the hour.")
             price = entry_price(m, side)
             if not lim["min_price"] <= price <= lim["max_price"]: return block("the price is too close to 0 or 1.")
             if stake > lim["max_stake"]: return block("over the max stake.")
@@ -227,6 +233,7 @@ class Predict:
         self.lock = threading.RLock()
         self.feed, self.feed_at, self.marks, self.marks_at, self.error, self.warned = [], 0.0, {}, 0.0, "", False
         self.hist = {}
+        self.qfeed, self.qfeed_at, self.qerror, self.qmarks_at = [], 0.0, "", 0.0
 
     # --- keeping the odds fresh ---
     def tick(self):
@@ -237,15 +244,34 @@ class Predict:
         except Exception as e:
             self.problem("odds", e)
         try:
-            ids = sorted({b["market"] for b in self.book.bets("open")})
+            ids = sorted({b["market"] for b in self.book.bets("open") if not b["market"].startswith(kalshi.PREFIX)})
             if ids:
                 marks = fetch_ids(self.get_json, ids)
                 for m in marks.values(): self.book.settle(m, now)
-                with self.lock: self.marks, self.marks_at = marks, now
+                with self.lock: self.marks = {**{k: v for k, v in self.marks.items() if k.startswith(kalshi.PREFIX)}, **marks}; self.marks_at = now
         except Exception as e:
             self.problem("open bets", e)
         try: self.check_forecasts(now)
         except Exception as e: self.log(f"Predictions problem: track record: {type(e).__name__} {e}", flush=True)
+
+    def quick_tick(self):
+        """Short Kalshi crypto markets and the open bets on them, refreshed every few seconds."""
+        now = self.now()
+        try:
+            q = kalshi.fetch_quick(self.get_json, now)
+            with self.lock: self.qfeed, self.qfeed_at, self.qerror = q, now, ""
+        except Exception as e:
+            with self.lock: self.qerror = "Could not reach Kalshi for the short markets."
+            self.log(f"Predictions problem: short markets: {type(e).__name__} {e}", flush=True)
+        try:
+            ids = sorted({b["market"] for b in self.book.bets("open") if b["market"].startswith(kalshi.PREFIX)})
+            if ids:
+                marks = kalshi.fetch_tickers(self.get_json, ids, now)
+                for m in marks.values(): self.book.settle(m, now)
+                with self.lock:
+                    self.marks = {**{k: v for k, v in self.marks.items() if not k.startswith(kalshi.PREFIX)}, **marks}; self.qmarks_at = now
+        except Exception as e:
+            self.log(f"Predictions problem: short market bets: {type(e).__name__} {e}", flush=True)
 
     def problem(self, what, e):
         with self.lock:
@@ -254,6 +280,13 @@ class Predict:
         if first: self.log(f"Predictions problem: {what}: {type(e).__name__} {e}", flush=True)
 
     def start(self):
+        def quick():
+            while True:
+                try: self.quick_tick()
+                except Exception as e: self.log(f"Predictions problem: short markets: {type(e).__name__} {e}", flush=True)
+                time.sleep(QEVERY)
+        threading.Thread(target=quick, daemon=True).start()
+
         def loop():
             while True:
                 self.tick()
@@ -269,8 +302,9 @@ class Predict:
         """The newest quote we hold for a market, with whether it is fresh enough to trade on."""
         with self.lock:
             m, at = next(((x, self.feed_at) for x in self.feed if x["id"] == mid), (None, 0))
-            if m is None and mid in self.marks: m, at = self.marks[mid], self.marks_at
-            return m, self.fresh(at)
+            if m is None: m, at = next(((x, self.qfeed_at) for x in self.qfeed if x["id"] == mid), (None, 0))
+            if m is None and mid in self.marks: m, at = self.marks[mid], (self.qmarks_at if mid.startswith(kalshi.PREFIX) else self.marks_at)
+            return m, self.now() - at <= (QSTALE if m and m.get("src") == "kalshi" else STALE)
 
     # --- the odds over time, for the chart ---
     def history(self, mid, rng):
@@ -310,6 +344,7 @@ class Predict:
     def estimate(self, mid):
         m, _ = self.market(mid)
         if not m: return {"error": "That market is not in the list. Reload and try again."}
+        if m.get("src") == "kalshi": return {"error": "The team does not estimate the short crypto markets: it has no live prices."}
         now, t = self.now(), self.team
         have = self.estimates().get(mid)
         if have and now - have["t"] < EST_FRESH: return {"error": "", "est": have, "cached": True}
@@ -430,12 +465,12 @@ class Predict:
     def snapshot(self):
         now = self.now()
         with self.lock:
-            feed, marks, error, feed_at = list(self.feed), dict(self.marks), self.error, self.feed_at
+            feed, marks, error, feed_at, quick, quick_at, qerror = list(self.feed), dict(self.marks), self.error, self.feed_at, list(self.qfeed), self.qfeed_at, self.qerror
         opened = self.book.bets("open")
         held = {}
         rows = []
         for b in opened:
-            m = marks.get(b["market"]) or next((x for x in feed if x["id"] == b["market"]), None)
+            m = marks.get(b["market"]) or next((x for x in feed + quick if x["id"] == b["market"]), None)
             price = exit_price(m, b["side"]) if m else b["entry"]
             value = b["shares"] * price
             held[b["market"]] = b["side"]
@@ -447,6 +482,7 @@ class Predict:
         return {"at": feed_at, "fresh": self.fresh(feed_at), "error": error, "cash": cash, "equity": equity, "start": START, "pnl": equity - START,
                 "open": rows, "history": [{**b, "pnl": (b["payout"] or 0) - b["cost"]} for b in self.book.bets("done", 15)],
                 "markets": [{**m, "est": ests.get(m["id"]), "held": held.get(m["id"])} for m in feed],
+                "quick": [{**m, "held": held.get(m["id"])} for m in quick], "quick_fresh": now - quick_at <= QSTALE, "quick_error": qerror, "now": now,
                 "record": self.record(), "limits": LIMITS, "fee": FEE, "scan": {k: v for k, v in self.scan_state().items() if k in ("on", "last", "n", "found")} | {"max": SCAN_DAY}, "team_ready": bool(t and t.configured() and t.is_on("lead"))}
 
     def act(self, body):
