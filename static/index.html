@@ -161,7 +161,7 @@ body:not(.resultsview) .resultsonly{display:none!important}body.resultsview .mai
 <div>Track record: the first estimate of each market is saved with the market's price at that moment, and both are scored when the market resolves. The error score runs from 0 (perfect) to 1, lower is better, and always guessing 50% scores 0.25. This is what decides whether the team should ever place bets on its own.</div></div></details></section>
 <section class="card" id="predbets"><h2>Your bets</h2><div id="predopen" class="col"></div><details id="predhist"><summary>Settled and sold</summary><div id="predhistrows" class="col"></div></details></section>
 <section class="card" id="predmk"><div class="predbar"><div class="group" id="predsort" role="group" aria-label="Sort markets"></div>
-<label class="small predstake">Stake $<input id="prstake" type="number" min="1" max="250" step="1" value="50" inputmode="decimal" aria-label="Stake per bet, dollars"></label></div>
+<label class="small predstake">Stake $<input id="prstake" oninput="updatePay()" type="number" min="1" max="250" step="1" value="50" inputmode="decimal" aria-label="Stake per bet, dollars"></label></div>
 <div class="predbar"><div class="small mute" id="predscan"></div><div class="row" id="predscanrow"></div></div>
 <div class="small" id="prmsg" role="status"></div><div id="predmarkets" class="col"></div></section>
 <section class="card" id="predrecbox"><details id="predrecdet"><summary id="predrecsum">Team track record</summary><div class="col"><div class="predsum" id="predrec"></div><div class="small" id="predrecwords"></div></div></details></section>
@@ -543,6 +543,8 @@ function predSorted(list){const a=[...list],e=m=>m.est?Math.abs(m.est.edge):-1;
   else if(predSort==='soon')a.sort((x,y)=>(x.end??1e15)-(y.end??1e15));
   else if(predSort==='gap')a.sort((x,y)=>e(y)-e(x));
   return a}
+function payText(stake,price,fee){if(!(stake>=1)||!(price>0&&price<1))return '–';const w=stake*(1-fee)/price,p=w-stake;return usd(w)+' (+'+Math.round(p/stake*100)+'%)'}
+function updatePay(){const st=Number($('prstake').value),fee=(predData&&predData.fee)||0;document.querySelectorAll('#predmarkets .predpay').forEach(x=>{x.textContent='A $'+(st>=1?st:'…')+' bet pays '+payText(st,Number(x.dataset.y),fee)+' if YES wins, or '+payText(st,Number(x.dataset.n),fee)+' if NO wins'})}
 function renderScan(d){
   const sc=d.scan;if(!sc)return;
   set('predscan',!d.team_ready?'Team scan needs an AI model and the Desk Lead on in Agents.':'Team scan '+(sc.on?'on':'off')+' · '+sc.n+' of '+sc.max+' estimates today'+(sc.found?' · '+sc.found+' disagree with the price':''));
@@ -570,7 +572,8 @@ function renderPredict(){
       box.append(el('div',b.side+' · '+b.question,'predq'),el('div',({won:'Won',lost:'Lost',sold:'Sold'}[b.status]||b.status)+' · '+sgn(b.pnl)+' on '+usd(b.cost),'small '+(b.pnl>=0?'up':'down')));return box}):[el('div','Nothing settled yet.','small mute')]));
   $('predmarkets').replaceChildren(...(d.markets.length?predSorted(d.markets).map(m=>{const box=el('div',null,'inset item'),q=el('div',null,'predq');
       if(m.url){const a=el('a',m.question);a.href=m.url;a.target='_blank';a.rel='noopener noreferrer';q.append(a)}else q.append(document.createTextNode(m.question));
-      box.append(q,el('div',`YES ${cents(m.yes)} · NO ${cents(1-m.yes)} · traded ${usd(m.volume24h).replace(/\.\d\d$/,'')} today · ends ${endText(m.end)}`+(Math.abs(m.move||0)>=.005?' · '+(m.move>0?'up ':'down ')+Math.round(Math.abs(m.move)*100)+' pts today':'')+(m.held?' · you hold '+m.held:''),'small mute'));
+      box.append(q,el('div',`${Math.round(m.yes*100)}% chance of yes · YES ${cents(m.yes)} · NO ${cents(1-m.yes)} · traded ${usd(m.volume24h).replace(/\.\d\d$/,'')} today · ends ${endText(m.end)}`+(Math.abs(m.move||0)>=.005?' · '+(m.move>0?'up ':'down ')+Math.round(Math.abs(m.move)*100)+' pts today':'')+(m.held?' · you hold '+m.held:''),'small mute'));
+      const pay=el('div',null,'small predpay');pay.dataset.y=m.ask;pay.dataset.n=1-m.bid;box.append(pay);
       const act=el('div',null,'predactions'),odds=oddsPanel(m);
       act.append(predBuy(m,'YES','Buy YES '+cents(m.ask)),predBuy(m,'NO','Buy NO '+cents(1-m.bid)));
       if(m.est&&m.est.side)act.append(predBuy(m,m.est.side,'Team: '+m.est.side,'t'));
@@ -579,7 +582,7 @@ function renderPredict(){
       act.append(ask,odds.btn);box.append(act);box.append(odds.box);
       if(m.est){const e=m.est,line=el('div',null,'small');line.append(el('b',`Team: ${Math.round(e.p*100)}% yes (${e.conf} confidence)`),document.createTextNode(` vs market ${Math.round(m.yes*100)}%. ${e.reason}`));box.append(line);
         if(!e.side)line.append(document.createTextNode(e.conf==='low'?' Low confidence, so no bet is suggested.':' Within 10 points of the market, so no bet is suggested.'))}
-      return box}):[el('div',d.error||'Loading the markets…','small mute')]));
+      return box}):[el('div',d.error||'Loading the markets…','small mute')]));updatePay();
 }
 async function loadPredict(){try{const r=await fetch('api/predict');if(!r.ok)throw 0;predData=await r.json();renderPredict()}catch(e){set('predwarn','Could not load predictions.')}}
 setInterval(()=>{if(location.hash==='#predict')loadPredict()},30000);
