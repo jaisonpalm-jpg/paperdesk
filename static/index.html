@@ -47,7 +47,7 @@ button{font:inherit;cursor:pointer;color:var(--ink)}
 #curve{width:100%;height:110px;margin-top:8px}#curve path{vector-effect:non-scaling-stroke}#curve[hidden]{display:none}
 .pick{border-top:1px solid var(--line);padding:8px 0}.pick:first-child{border-top:0}.pick .ptop{display:flex;gap:8px;align-items:center;justify-content:space-between}.pick .pbtns{display:flex;gap:6px}.pick[hidden],.pickscard[hidden]{display:none}
 .balance{background:var(--popbg);display:flex;flex-direction:column;gap:10px}
-#halt{min-height:48px;width:100%;border-radius:999px;border:0;background:var(--accent);color:var(--onaccent);font-weight:700}
+#halt{min-height:48px;width:100%;border-radius:999px;border:2px solid var(--down);background:transparent;color:var(--down);font-weight:700}#halt.on{border-color:transparent;background:var(--accent);color:var(--onaccent)}
 .col{display:flex;flex-direction:column;gap:12px}
 .inset{background:var(--soft);border-radius:20px;padding:14px 16px}
 .kv{display:flex;justify-content:space-between;gap:10px;padding:4px 0}
@@ -65,6 +65,7 @@ body.watching #watch,body.settingsview #settings,body.newsview #newspage,body.pr
 #symbols button small{font-weight:500;color:var(--mute)}
 body.watching #deskbar,body.settingsview #deskbar,body.newsview #deskbar,body.predictview #deskbar{display:none}
 #settings .card{display:flex;flex-direction:column;gap:12px}#settings label{display:flex;flex-direction:column;gap:4px;font-size:13px}#settings .fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}#settings input{width:100%}#settings a{color:var(--accent)}#settings a.btn{color:var(--ink);text-decoration:none}#capform2{display:flex;gap:8px;align-items:flex-end}#capform2 label{flex:1}
+#chat .msg{margin-top:6px;font-size:14px;line-height:1.4;overflow-wrap:anywhere}.tag.bad{border-color:var(--down);color:var(--down)}
 #newspage .card,#predictpage .card{display:flex;flex-direction:column;gap:12px;grid-column:1/-1}#newspage .headline a{color:var(--ink);font-weight:600;text-decoration:none}#newspage .headline a:hover{text-decoration:underline}.tag{display:inline-block;padding:1px 8px;border-radius:999px;background:var(--soft);border:1px solid var(--line);font-size:11px;font-weight:600}
 #predictpage .predsum{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}#predictpage .predsum div{background:var(--soft);border:1px solid var(--line);border-radius:14px;padding:8px 12px}#predictpage .predsum b{display:block;font-size:18px}.predactions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.predq{font-weight:600}.predq a{color:var(--ink);text-decoration:none}.predq a:hover{text-decoration:underline}
 #watch .card{display:flex;flex-direction:column;gap:12px}#newscard,#copycard{grid-column:1/-1}
@@ -154,7 +155,7 @@ input{font:inherit;color:var(--ink);background:var(--soft);border:1px solid var(
 <div class="card"><div class="small mute">Exposure / limit</div><div class="big" id="exp">–</div></div>
 </div>
 <section class="card chartcard"><div class="row" style="margin-bottom:12px"><h2><span id="ctitle">Bitcoin</span> <span class="mute small" id="price2"></span></h2><div class="group" role="group" aria-label="Time range" id="ranges"><button>1H</button><button>1D</button><button>7D</button><button>1M</button></div></div>
-<div class="group inds" id="inds" role="group" aria-label="Chart indicators" hidden><button data-i="sma20" aria-pressed="false">SMA 20</button><button data-i="sma50" aria-pressed="false">SMA 50</button><button data-i="bands" aria-pressed="false">Bands</button><button data-i="rsi" aria-pressed="false">RSI</button></div>
+<div class="group inds" id="inds" role="group" aria-label="Chart indicators" hidden><button data-i="sma20" aria-pressed="false">SMA 20</button><button data-i="sma50" aria-pressed="false">SMA 50</button><button data-i="bands" aria-pressed="false">Bands</button><button data-i="rsi" aria-pressed="false">RSI</button><button data-i="exits" aria-pressed="true">Exit lines</button></div>
 <div id="lwc" role="img" aria-label="Candlestick chart with trade markers and exit levels" hidden></div>
 <svg id="chart" viewBox="0 0 600 260" preserveAspectRatio="none" role="img" aria-label="Bitcoin candlestick chart"></svg><div class="small mute" id="chartnote"></div><div class="small mute lwcredit" id="lwlegend" hidden>Dashed lines: where the exit rules would sell. Arrows: paper fills. Chart by <a href="https://www.tradingview.com/lightweight-charts/" target="_blank" rel="noopener">TradingView Lightweight Charts™</a> (<a href="LICENSE-lightweight-charts.txt" target="_blank">Apache 2.0</a>).</div></section>
 <section class="team" id="team" aria-label="Agent team">
@@ -189,6 +190,7 @@ input{font:inherit;color:var(--ink);background:var(--soft);border:1px solid var(
 <div id="rresult"></div></section>
 </div>
 <aside class="side">
+<section class="card col chatcard" id="chatcard"><div class="row"><h2>Team chat</h2><span class="small mute" id="chatnote"></span></div><div class="small mute">What each bot said before the latest calls on this market, newest first. The Gate's reply is plain code, not a model.</div><div id="chat" class="col"></div></section>
 <section class="card col review" id="review"><h2>Decision review</h2><div class="mute" id="why">No decision yet.</div><div class="inset"><div class="kv"><span>Order</span><span id="rorder">–</span></div><div class="kv"><span>Fill price</span><span id="rprice">–</span></div><div class="kv"><span>Risk gate</span><strong id="rgate">–</strong></div></div><div class="inset"><strong>Exit rules</strong><div class="small mute" id="exits">–</div><div id="position">–</div></div></section>
 <section class="card col floorcard"><div class="row"><h2>Team floor</h2><strong class="small" style="color:var(--accent)" id="fstate">–</strong></div>
 <div id="floor"><svg id="floorsvg" viewBox="0 0 300 190" role="img" aria-label="Team floor: the agent team and what each bot is doing. Bots that are on are lit; bots that are off are dim; moving bars mean a bot is working.">
@@ -269,8 +271,9 @@ function rsi(v,n=14){const o=Array(v.length).fill(null);if(v.length<=n)return o;
   for(let i=n+1;i<v.length;i++){const d=v[i]-v[i-1];g=(g*(n-1)+Math.max(d,0))/n;l=(l*(n-1)+Math.max(-d,0))/n;o[i]=l===0?100:100-100/(1+g/l)}return o}
 let indOn={},indSeries={};
 try{indOn=JSON.parse(localStorage.getItem('ind')||'{}')}catch(e){}
-function paintInds(){document.querySelectorAll('#inds button').forEach(b=>b.setAttribute('aria-pressed',indOn[b.dataset.i]?'true':'false'))}
-$('inds').onclick=e=>{const b=e.target.closest('button');if(!b)return;indOn[b.dataset.i]=!indOn[b.dataset.i];try{localStorage.setItem('ind',JSON.stringify(indOn))}catch(x){}paintInds();drawChart()};
+const isOn=k=>k==='exits'?indOn.exits!==false:!!indOn[k]; // the exit lines start on
+function paintInds(){document.querySelectorAll('#inds button').forEach(b=>b.setAttribute('aria-pressed',isOn(b.dataset.i)?'true':'false'))}
+$('inds').onclick=e=>{const b=e.target.closest('button');if(!b)return;indOn[b.dataset.i]=!isOn(b.dataset.i);try{localStorage.setItem('ind',JSON.stringify(indOn))}catch(x){}paintInds();drawChart()};
 function drawInds(c){
   const L=LightweightCharts,closes=c.map(x=>x[4]),t=c.map(x=>zoned(x[0]));
   const line=(vals)=>vals.map((v,i)=>v==null?null:{time:t[i],value:v}).filter(Boolean);
@@ -299,7 +302,7 @@ function drawChart(){
   drawInds(c);
   if(key!==fitKey){fitKey=key;lwMoved=false;lw.timeScale().fitContent();setTimeout(()=>lw&&fitKey===key&&lw.timeScale().fitContent(),150)} // again once the box has its final size
   // exit levels: plain numbers from the server, the same ones the exit rules use
-  const lv=state&&state.levels,sig=JSON.stringify([key,lv]);
+  const lv=indOn.exits!==false?state&&state.levels:null,sig=JSON.stringify([key,lv]);
   if(sig!==lwLevels){
     lwLevels=sig;lwLines.forEach(l=>lwSeries.removePriceLine(l));lwLines=[];
     const add=(price,color,style,title)=>price!=null&&lwLines.push(lwSeries.createPriceLine({price,color,lineWidth:1,lineStyle:style,axisLabelVisible:true,title}));
@@ -319,6 +322,24 @@ async function loadRange(){
   catch(e){if(r===range&&q===sym)set('chartnote','Could not load the '+r+' chart.')}
 }
 function signed(id,n,fmt){set(id,n==null?'–':(n>=0?'▲ ':'▼ ')+fmt(Math.abs(n)),'big '+(n==null?'':n>=0?'up':'down'))}
+
+
+// --- team chat ---
+const CHAT_ORDER=['scout','news','chart','skeptic','riskai'];
+function renderChat(list){
+  const box=$('chat');if(!box)return;
+  set('chatnote',list&&list.length?list.length+' latest':'');
+  if(!list||!list.length){box.replaceChildren(el('div','No decisions yet. The team speaks up after each 15-minute candle.','small mute'));return}
+  box.replaceChildren(...list.map(e=>{
+    const g=e.verdict||'',out=g.startsWith('Blocked')?'Blocked':g==='No order'?'No order':g.startsWith('Filled')?'Filled':'Passed';
+    const head=`${time(e.t)} · ${e.action==='HOLD'?'Hold':e.action+(e.usd?' '+usd(e.usd):'')} · ${out}`;
+    const card=el('div',null,'inset item chatentry');card.append(el('div',head,'small mute'));
+    const say=(who,text,cls)=>{const m=el('div',null,'msg');m.append(el('span',who,'tag'+(cls?' '+cls:'')),document.createTextNode(' '+text));card.append(m)};
+    const n=e.notes||{};CHAT_ORDER.forEach(k=>{if(n[k])say(NOTE_NAMES[k],n[k])});
+    say('Lead',e.why||'–');
+    say('Gate',g.startsWith('Blocked')?g:g==='No order'?'Nothing to approve.':'Approved. '+g,g.startsWith('Blocked')?'bad':'');
+    return card}));
+}
 const gate=e=>e.verdict.startsWith('Blocked')?e.verdict:e.verdict==='No order'?'Not needed':'Passed';
 const tone=e=>e.verdict.startsWith('Blocked')?'down':e.verdict.startsWith('Filled')?'up':'mute';
 
@@ -327,12 +348,12 @@ async function refresh(){
   try{const res=await fetch('api/state?d='+deskName+'&s='+encodeURIComponent(sym));if(!res.ok)throw 0;s=await res.json()}
   catch(e){set('err','Cannot reach the desk server.');set('fstate','Offline');set('activity','No connection');$('floor').className='';return}
   if(!s.desks.includes(deskName))deskName=s.desks[0];
-  sym=s.symbol;state=s;halted=s.halted;
+  sym=s.symbol;state=s;halted=s.halted;renderChat(s.chat);
   try{localStorage.setItem('desk',deskName);localStorage.setItem('sym',sym)}catch(e){}
   const me=s.symbols.find(x=>x.symbol===sym)||{},stale=s.ready&&s.open&&s.age>120,running=s.ready&&!halted&&s.open&&!stale&&!s.error;
   set('err',s.error||(!s.ready?(me.note||'Waiting for prices…'):stale?'Price is stale; orders are blocked.':''));
   drawBar(s);
-  set('halt',halted?'Halted · resume team':'Halt all agents');
+  set('halt',halted?'Halted · resume team':'Halt all agents');$('halt').classList.toggle('on',halted);
   set('price',px(s.bid));set('price2',s.bid?px(s.bid):'');set('sname',short(sym));set('hub',short(sym));set('ctitle',NAMES[short(sym)]||short(sym));set('holdlabel','Vs holding '+short(s.hold_symbol));set('equity',money(s.equity));
   signed('today',s.today,money);signed('hold',s.vs_hold,n=>(n*100).toFixed(2)+'%');
   set('exp',Math.round(s.exposure*100)+'% / '+s.max_exposure*100+'%');

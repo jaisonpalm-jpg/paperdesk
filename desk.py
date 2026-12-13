@@ -454,6 +454,15 @@ class Desk:
         with self.lock:
             self.put("halted", bool(value)); self.db.commit()
 
+    def chat(self, sym, n=8):
+        """The latest decisions on one market with what each bot said, for the Team chat card."""
+        out = []
+        for r in self.db.execute("SELECT t, action, usd, price, why, verdict, notes FROM log WHERE symbol=? ORDER BY t DESC LIMIT ?", (sym, n)).fetchall():
+            try: notes = json.loads(r[6]) if r[6] else None
+            except ValueError: notes = None
+            out.append({"t": r[0], "action": r[1], "usd": r[2], "price": r[3], "why": r[4], "verdict": r[5], "notes": notes if isinstance(notes, dict) else None})
+        return out
+
     def snapshot(self, sym=None):
         sym = sym if sym in self.symbols else self.symbols[0]
         with self.lock:
@@ -483,7 +492,8 @@ class Desk:
                     "loss_stop": self.limit("daily_loss"), "bid": m["bid"] if m else None,
                     "age": now - m["time"] if m else None,
                     "bars": m["bars"][-96:] if m else [],
-                    "log": [dict(zip(self.COLUMNS, r)) for r in rows]}
+                    "log": [dict(zip(self.COLUMNS, r)) for r in rows],
+                    "chat": self.chat(sym)}
 
 
 refresh_now = threading.Event()
