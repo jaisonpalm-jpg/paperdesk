@@ -13,8 +13,8 @@ import urllib.parse
 from datetime import datetime, timezone
 
 GAMMA = "https://gamma-api.polymarket.com/markets"
-CLOB = "https://clob.polymarket.com/prices-history"
-RANGES = {"1d": ("1d", 15), "1w": ("1w", 60), "1m": ("1m", 360), "all": ("max", 1440)}   # name -> (interval, minutes per point)
+CLOB = "https://data-api.polymarket.com/v2/prices-history"   # the old clob.polymarket.com/prices-history now answers 410 Gone
+RANGES = {"1d": ("1d", 900), "1w": ("1w", 3600), "1m": ("1m", 21600), "all": ("max", 86400)}   # name -> (interval, seconds per point)
 TOKEN_OK = re.compile(r"^[0-9]{10,100}$")
 START = 10_000.0
 LIMITS = {"max_stake": 250.0, "max_market": 500.0, "max_open": 3000.0, "min_volume": 10_000.0, "min_liquidity": 5_000.0,
@@ -273,9 +273,10 @@ class Predict:
         with self.lock:
             hit = self.hist.get((m["token"], rng))
         if hit and now - hit[0] < 120: return {"error": "", "points": hit[1]}
-        interval, fidelity = RANGES[rng]
+        interval, bucket = RANGES[rng]
         try:
-            raw = (self.get_json(f"{CLOB}?" + urllib.parse.urlencode({"market": m["token"], "interval": interval, "fidelity": fidelity})) or {}).get("history") or []
+            body = self.get_json(f"{CLOB}?" + urllib.parse.urlencode({"token_id": m["token"], "interval": interval, "bucket_seconds": bucket, "limit": 10000})) or {}
+            raw = [{"t": r.get("timestamp"), "p": r.get("price")} for r in (body.get("data") or []) if isinstance(r, dict)]
         except Exception as e:
             self.log(f"Predictions problem: price history: {type(e).__name__} {e}")
             return {"error": "Could not load the price history right now.", "points": []}

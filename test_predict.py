@@ -255,7 +255,7 @@ class HistoryTests(unittest.TestCase):
         def get_json(url):
             urls.append(url)
             if fail: raise OSError("down")
-            return {"history": history if history is not None else [{"t": NOW - 3600 * (50 - i), "p": 0.4 + i * 0.002} for i in range(50)]}
+            return {"data": [{"timestamp": r.get("t"), "price": r.get("p"), "resolution_seconds": 900} if isinstance(r, dict) else r for r in (history if history is not None else [{"t": NOW - 3600 * (50 - i), "p": 0.4 + i * 0.002} for i in range(50)])]}
         p = Predict(Book(os.path.join(tempfile.mkdtemp(), "p.db")), get_json, now=lambda: NOW, log=lambda *a: None)
         p.feed, p.feed_at = [mk(1, 0.5, **{"clobTokenIds": json.dumps([TOKEN, "999"]), **kw})], NOW
         return p, urls
@@ -266,8 +266,8 @@ class HistoryTests(unittest.TestCase):
 
     def test_asks_polymarket_for_the_yes_token_with_the_range_settings_and_returns_clean_points(self):
         p, urls = self.build(); out = p.history("1", "1w")
-        q = parse_qs(urlsplit(urls[0]).query); self.assertTrue(urls[0].startswith("https://clob.polymarket.com/prices-history?"))
-        self.assertEqual((q["market"], q["interval"], q["fidelity"]), ([TOKEN], ["1w"], ["60"]))
+        q = parse_qs(urlsplit(urls[0]).query); self.assertTrue(urls[0].startswith("https://data-api.polymarket.com/v2/prices-history?"))
+        self.assertEqual((q["token_id"], q["interval"], q["bucket_seconds"]), ([TOKEN], ["1w"], ["3600"]))
         self.assertEqual(out["error"], ""); self.assertEqual(len(out["points"]), 50); self.assertEqual(out["points"], sorted(out["points"]))
         p.history("1", "all"); self.assertEqual(parse_qs(urlsplit(urls[-1]).query)["interval"], ["max"])
 
