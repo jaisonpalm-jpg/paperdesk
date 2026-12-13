@@ -10,7 +10,7 @@ import time
 import urllib.request
 
 KINDS = {"fill": "Trades the team makes", "exit": "Stop-loss and take-profit exits", "risk": "Daily loss stop reached",
-         "budget": "Agent budget reached", "pick": "Scout finds a market to add"}
+         "budget": "Agent budget reached", "pick": "Scout finds a market to add", "recap": "Daily recap and the team's own changes"}
 TOPIC_OK = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 PRIORITY = {"exit": "high", "risk": "high", "budget": "high"}
 

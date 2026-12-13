@@ -1,0 +1,247 @@
+"""Autopilot: the team does three things on its own, each with hard limits that live in code, not in a prompt.
+
+1. It approves or turns down the Scout's picks, instead of waiting for a person. Limits: a few adds a day, a few team-added markets at once,
+   fresh picks only, and a team-added market with no position is dropped again after a week so the list cannot grow forever.
+2. When a big headline breaks, it makes a decision between the 15-minute checks. Limits: a keyword filter, one per market per half hour, six a day per desk.
+3. Once a day it writes a recap of what it did, in plain numbers first and a few words of commentary second.
+
+None of it can touch the risk gate, the exit rules, Halt or Lock-in. Every action is written to a short list the person can read.
+"""
+import json
+import os
+import re
+import threading
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+import scoreboard
+
+MAX_ADDS_DAY = 2        # markets the team may add in 24 hours
+MAX_TEAM_MARKETS = 4    # team-added markets watched at once
+PICK_FRESH = 6 * 3600   # a pick older than this is stale; the person's dismiss/add still works
+RETRY = 1800            # after a failed approval, wait this long before trying the same pick again
+KEEP_DAYS = 7           # a team-added market with no position goes after this long
+RECAP_HOUR = 2          # UTC; 9 pm US Eastern in winter
+DEFAULTS = {"add": True, "react": True, "recap": True}
+LABELS = {"add": "Approve Scout picks", "react": "Decide on breaking news", "recap": "Write a daily recap"}
+
+BIG = re.compile(r"\b(hack(ed|s)?|exploit(ed)?|breach|stolen|sec\b|lawsuit|sues?|sued|ban(s|ned)?|approv(e|es|ed|al)|reject(s|ed)?|etf|fed\b|fomc|cpi|inflation|rate (cut|hike)|"
+                 r"crash(es|ed)?|plunge[sd]?|surge[sd]?|soar(s|ed)?|tumble[sd]?|record high|all-time|bankrupt(cy)?|insolven\w+|halt(s|ed)?|delist(s|ed|ing)?|list(s|ed|ing) on|"
+                 r"partnership|acquir(e|es|ed)|acquisition|merger|upgrade|downgrade|earnings|guidance|tariff|sanction(s|ed)?|outage|liquidat\w+|whale|investigation|subpoena|settle(s|d|ment))\b", re.I)
+
+APPROVE = ("You are the Desk Lead of a paper-trading team deciding whether to start watching one more market that the Scout found. "
+           "Approve only if the market looks liquid with real volume and the reason is more than a lone spike or hype. The team already watches the markets listed; "
+           "avoid near-duplicates of them. Turning one down is always fine. Reply with JSON only: {\"approve\": true or false, \"why\": \"one short sentence\"}.")
+RECAP = ("You write the end-of-day note for a paper-trading team, for its owner. Use only the numbers given; invent nothing. In 2 to 4 plain sentences say what happened, "
+         "what worked or did not, and one thing to watch tomorrow. If the sample is tiny, say so. Never promise returns or give advice about real money.")
+
+
+def is_big(title):
+    return bool(BIG.search(str(title or "")))
+
+
+def key_of(title):
+    return re.sub(r"[^a-z0-9]+", " ", str(title).lower()).strip()[:120]
+
+
+def money(v):
+    return ("+" if v >= 0 else "−") + "$" + format(abs(round(v)), ",")
+
+
+class Autopilot:
+    def __init__(self, path, team, desks, news, add_market, remove_market, shadows=None, alert=None, log=print):
+        self.path, self.team, self.desks, self.news = Path(path), team, desks, news
+        self.add_market, self.remove_market, self.shadows, self.alert, self.log = add_market, remove_market, shadows or {}, alert, log
+        self.mutex = threading.RLock()
+        try: d = json.loads(self.path.read_text())
+        except (OSError, ValueError): d = {}
+        self.d = d if isinstance(d, dict) else {}
+
+    # --- saved state ---
+    def save(self):
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(self.d))
+        os.replace(tmp, self.path)
+
+    def get(self, k, default):
+        v = self.d.get(k, default)
+        return v if isinstance(v, type(default)) else default
+
+    def put(self, k, v):
+        with self.mutex:
+            self.d[k] = v
+            self.save()
+
+    def on(self, key):
+        v = self.get("settings", {}).get(key, DEFAULTS[key])
+        return v if isinstance(v, bool) else DEFAULTS[key]
+
+    def set_on(self, key, value):
+        if key not in DEFAULTS or not isinstance(value, bool): return "Unknown setting."
+        with self.mutex:
+            s = dict(self.get("settings", {})); s[key] = value
+            self.put("settings", s)
+        return ""
+
+    def event(self, kind, text, now=None):
+        with self.mutex:
+            ev = self.get("events", [])
+            ev.append({"t": now or time.time(), "kind": kind, "text": str(text)[:300]})
+            self.put("events", ev[-40:])
+
+    def say(self, title, body, now=None):
+        if self.alert:
+            try: self.alert("recap", title, body, now)
+            except Exception: pass
+
+    def snapshot(self, now=None):
+        now = now or time.time()
+        return {"settings": [{"key": k, "label": LABELS[k], "on": self.on(k)} for k in DEFAULTS],
+                "events": list(reversed(self.get("events", [])))[:12], "recaps": list(reversed(self.get("recaps", [])))[:7],
+                "team_markets": [m for m in self.get("team_markets", []) if self.watching(m["symbol"])],
+                "limits": {"adds_day": MAX_ADDS_DAY, "team_markets": MAX_TEAM_MARKETS, "keep_days": KEEP_DAYS,
+                           "react_gap_min": int(self.desks_react_gap() / 60), "react_day": self.desks_react_day()},
+                "ready": bool(self.team.configured() and self.team.is_on("lead"))}
+
+    def desks_react_gap(self):
+        return next(iter(self.desks.values())).REACT_GAP
+
+    def desks_react_day(self):
+        return next(iter(self.desks.values())).REACT_DAY
+
+    def watching(self, sym):
+        return any(sym in d.symbols for d in self.desks.values())
+
+    # --- 1. approve picks ---
+    def review_picks(self, now=None):
+        """Returns the number of markets added."""
+        now = now or time.time()
+        if not self.on("add") or not (self.team.configured() and self.team.is_on("lead")) or self.team.paused(now): return 0
+        added = 0
+        for p in [p for p in self.team.picks() if p.get("status") == "new"]:
+            sym = p["symbol"]
+            if now - p.get("t", 0) > PICK_FRESH: continue
+            if now - self.get("tried", {}).get(sym, 0) < RETRY: continue
+            mine = [m for m in self.get("team_markets", []) if self.watching(m["symbol"])]
+            if len(mine) >= MAX_TEAM_MARKETS or sum(1 for m in self.get("team_markets", []) if now - m["t"] < 86400) >= MAX_ADDS_DAY: break
+            tried = dict(self.get("tried", {})); tried[sym] = now; self.put("tried", {k: v for k, v in tried.items() if now - v < 86400})
+            watched = sorted({s for d in self.desks.values() for s in d.symbols})
+            user = (f"<data>Candidate: {sym} ({p.get('kind', '')}), moved {p.get('pct', 0):+.1f}% today, last price {p.get('price', 0)}. Scout's reason: {p.get('why', '')}. "
+                    f"Already watching: {', '.join(watched)}. Team-added markets now: {len(mine)} of {MAX_TEAM_MARKETS}.</data>")
+            try:
+                text = self.team.ask("lead", user, now, system=APPROVE)
+                if not text or "{" not in text: raise ValueError("not JSON")
+                d = json.loads(text[text.index("{"):text.rindex("}") + 1])
+                yes, why = d.get("approve") is True, str(d.get("why", ""))[:160]
+            except Exception as e:
+                self.log(f"Autopilot problem: approving {sym}: {type(e).__name__} {e}")
+                continue  # the pick stays for the person
+            if not yes:
+                self.team.set_pick(sym, "dismissed", by="Team")
+                self.event("dismiss", f"Turned down {sym}. {why}", now)
+                continue
+            err = self.add_market(self.desks, sym)
+            if err:
+                self.event("skip", f"Could not add {sym}: {err}", now)
+                continue
+            self.team.set_pick(sym, "added", by="Team")
+            tm = self.get("team_markets", []); tm.append({"symbol": sym, "t": now, "why": why}); self.put("team_markets", tm[-20:])
+            self.event("add", f"Added {sym}. {why}", now)
+            self.say("Team added " + sym, why or "The Desk Lead approved the Scout's pick.", now)
+            added += 1
+        return added
+
+    def prune(self, now=None):
+        """Drop team-added markets that have sat flat for a week."""
+        now = now or time.time(); gone = 0
+        keep = []
+        for m in self.get("team_markets", []):
+            if not self.watching(m["symbol"]): continue
+            if now - m["t"] >= KEEP_DAYS * 86400 and not self.remove_market(self.desks, m["symbol"]):
+                self.event("remove", f"Dropped {m['symbol']} after {KEEP_DAYS} days with no position.", now); gone += 1
+                self.say("Team dropped " + m["symbol"], f"No open position after {KEEP_DAYS} days.", now)
+            else:
+                keep.append(m)
+        if gone or len(keep) != len(self.get("team_markets", [])): self.put("team_markets", keep)
+        return gone
+
+    # --- 2. breaking news ---
+    def react(self, now=None):
+        """Returns how many news-triggered decisions were made."""
+        now = now or time.time(); n = 0
+        on = self.on("react") and self.team.configured() and self.team.is_on("lead") and not self.team.paused(now)
+        for name, desk in self.desks.items():
+            for sym in list(desk.symbols):
+                try:
+                    shown = self.news.items(sym, now)
+                except Exception:
+                    continue
+                if shown.get("fallback"): continue
+                seen = desk.get("seen|" + sym, None)
+                titles = [i["title"] for i in shown.get("items", []) if i.get("title")]
+                if seen is None or not isinstance(seen, list):
+                    desk.put("seen|" + sym, [key_of(t) for t in titles][:60]); desk.db.commit()   # first look: remember, never react to old news
+                    continue
+                fresh = [i for i in shown["items"] if i.get("title") and key_of(i["title"]) not in seen and (not i.get("t") or now - i["t"] < 7200)]
+                if titles:
+                    desk.put("seen|" + sym, ([key_of(i["title"]) for i in shown["items"]] + seen)[:60]); desk.db.commit()
+                big = [i for i in fresh if is_big(i["title"])]
+                if on and big and desk.react(sym, big[0]["title"], now):
+                    n += 1
+                    self.event("react", f"{sym}: decided on “{big[0]['title'][:110]}”", now)
+        return n
+
+    # --- 3. daily recap ---
+    def recap_due(self, now=None):
+        now = now or time.time()
+        t = datetime.fromtimestamp(now, timezone.utc)
+        return self.on("recap") and t.hour >= RECAP_HOUR and self.get("recap_day", "") != t.strftime("%Y-%m-%d")
+
+    def build(self, now=None):
+        now = now or time.time()
+        start = max(self.get("recap_t", 0.0), now - 86400 * 1.5) if self.get("recap_t", 0.0) else now - 86400
+        lines, desks = [], {}
+        for name, desk in self.desks.items():
+            w, c = desk.window(start), desk.counts(start, now)
+            eq = [r for r in w["eq"] if r[1]]
+            net = eq[-1][1] - eq[0][1] if len(eq) > 1 else 0.0
+            tr = w["summary"]
+            desks[name] = {"net": net, "trades": tr["trades"], "wins": round(tr["win_rate"] * tr["trades"]) if tr["trades"] else 0, "closed_net": tr["total"] if tr["trades"] else 0.0, **c}
+            lines.append(f"{name.title()} desk: {money(net)} account change · {c['decisions']} decisions · {c['filled']} orders filled · {c['blocked']} blocked"
+                         + (f" · {c['news']} on breaking news" if c["news"] else "") + f" · {tr['trades']} trades closed" + (f" ({desks[name]['wins']} won, {money(tr['total'])})" if tr["trades"] else ""))
+        shadow = []
+        for k, desk in self.desks.items():
+            sh = self.shadows.get(k)
+            if sh is None: continue
+            try: b = scoreboard.board(desk, sh, now)
+            except Exception: continue
+            if b.get("started") and b["rows"][0]["ret"] is not None and b["rows"][1]["ret"] is not None:
+                shadow.append(f"{k.title()}: team {b['rows'][0]['ret'] * 100:+.1f}% vs trend rule {b['rows'][1]['ret'] * 100:+.1f}% since the scoreboard began")
+        if shadow: lines.append("Scoreboard: " + "; ".join(shadow) + ".")
+        ev = [e for e in self.get("events", []) if e["t"] >= start and e["kind"] in ("add", "remove", "dismiss")]
+        if ev: lines.append("Team changes: " + " ".join(e["text"] for e in ev[-4:]))
+        lines.append(f"AI spend this month: ${self.team.spent(now):.2f} of ${self.team.cap():.2f}.")
+        comment = ""
+        if self.team.configured() and self.team.is_on("lead") and not self.team.paused(now):
+            try: comment = (self.team.ask("lead", "<data>" + " | ".join(lines) + "</data>", now, system=RECAP) or "").strip()[:700]
+            except Exception as e: self.log(f"Autopilot problem: recap commentary: {type(e).__name__} {e}")
+        total = sum(d["net"] for d in desks.values())
+        return {"t": now, "start": start, "lines": lines, "comment": comment, "net": total, "desks": desks}
+
+    def recap(self, now=None, force=False):
+        now = now or time.time()
+        if not force and not self.recap_due(now): return None
+        r = self.build(now)
+        with self.mutex:
+            rs = self.get("recaps", []); rs.append(r)
+            self.d["recaps"] = rs[-30:]; self.d["recap_t"] = now; self.d["recap_day"] = datetime.fromtimestamp(now, timezone.utc).strftime("%Y-%m-%d"); self.save()
+        self.event("recap", "Wrote the daily recap.", now)
+        self.say("Daily recap: " + money(r["net"]), (r["comment"] or r["lines"][0])[:300], now)
+        return r
+
+    def step(self, now=None):
+        """One pass of everything; the background loop calls this every minute. A failure in one part never stops the others."""
+        for part in (self.review_picks, self.prune, self.react, self.recap):
+            try: part(now)
+            except Exception as e: self.log(f"Autopilot problem: {part.__name__}: {type(e).__name__} {e}")

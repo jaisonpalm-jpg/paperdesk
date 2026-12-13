@@ -12,6 +12,7 @@ from backtest import Replays
 from leaders import Leaders
 from predict import Book as PredictBook, Predict
 import scoreboard
+from autopilot import Autopilot
 from lockin import Lock
 
 SYMBOL = "BTC/USD"  # Bitcoin is always watched; it also keeps the original saved-state names
@@ -180,6 +181,7 @@ class Desk:
     def __init__(self, db_path, agent=momentum_agent, name="Momentum", symbols=None):
         self.agent, self.name, self.symbols = agent, name, symbols or [SYMBOL]
         self.lock = threading.RLock()
+        self.decide_lock = threading.Lock()  # one decision at a time, whether a new candle or breaking news asked for it
         self.alert = None  # set to Alerts.add by main(); called as alert(kind, title, body)
         self.markets, self.error, self.thinking, self.notes = {}, "", False, {}
         self.db = sqlite3.connect(db_path, check_same_thread=False)
@@ -355,12 +357,13 @@ class Desk:
             self.put(k, v)
         self.log(now, "SELL", usd, m["bid"], why, "Filled on paper", sym)
 
-    def propose(self, closes, held, sym):
+    def propose(self, closes, held, sym, trigger=None):
         try:
-            wants = "symbol" in inspect.signature(self.agent).parameters
+            names = inspect.signature(self.agent).parameters
         except (TypeError, ValueError):
-            wants = False
-        return self.agent(closes, held, symbol=sym) if wants else self.agent(closes, held)
+            names = {}
+        extra = {"trigger": trigger} if trigger and "trigger" in names else {}
+        return self.agent(closes, held, symbol=sym, **extra) if "symbol" in names else self.agent(closes, held, **extra)
 
     def tick(self, market, now=None):
         given, now = now, now or time.time()
@@ -389,16 +392,60 @@ class Desk:
                 held = self.qty(sym) * market["bid"]
             self.db.commit()
         if not due: return
-        self.thinking = True
+        with self.decide_lock:
+            self.thinking = True
+            try:
+                proposal = self.propose(closes, held, sym)  # outside the lock so Halt always works
+            except Exception as e:
+                proposal = {"action": "HOLD", "usd": 0, "why": f"Agent failed: {type(e).__name__}"}
+            finally:
+                self.thinking = False
+            with self.lock:
+                self.execute(proposal, given or time.time(), sym)
+                self.db.commit()
+
+    REACT_GAP = 1800.0   # at most one news-triggered decision per market per half hour
+    REACT_DAY = 6        # and this many a day for the whole desk
+
+    def react(self, sym, headline, now=None):
+        """A decision between candles because a headline just broke. Same team, same risk gate, same exit rules; it only changes when the team looks.
+        Returns True if a decision was made."""
+        now = now or time.time()
+        day = datetime.fromtimestamp(now, timezone.utc).strftime("%Y-%m-%d")
+        if not self.decide_lock.acquire(blocking=False): return False  # a decision is already under way; the next headline can ask again
         try:
-            proposal = self.propose(closes, held, sym)  # outside the lock so Halt always works
-        except Exception as e:
-            proposal = {"action": "HOLD", "usd": 0, "why": f"Agent failed: {type(e).__name__}"}
+            with self.lock:
+                m = self.markets.get(sym)
+                if (m is None or len(m.get("bars", [])) < 32 or self.get("halted", False) or not (is_crypto(sym) or us_market_open(now))
+                        or now - m.get("time", 0) > MAX_QUOTE_AGE): return False
+                if now - self.get(pos("react_t", sym), 0) < self.REACT_GAP: return False
+                used = self.get("react_day", [day, 0])
+                if used[0] != day: used = [day, 0]
+                if used[1] >= self.REACT_DAY: return False
+                self.put("react_day", [day, used[1] + 1]); self.put(pos("react_t", sym), now); self.db.commit()  # counted before the call, so a failing model cannot loop
+                closes, held = [c for _, c in m["bars"]], self.qty(sym) * m["bid"]
+            self.thinking = True
+            try:
+                proposal = self.propose(closes, held, sym, trigger=headline)
+            except Exception as e:
+                proposal = {"action": "HOLD", "usd": 0, "why": f"Agent failed: {type(e).__name__}"}
+            finally:
+                self.thinking = False
+            proposal = dict(proposal, why=("Breaking news: " + str(headline)[:120] + " · " + str(proposal.get("why", "")))[:400])
+            with self.lock:
+                self.execute(proposal, now, sym)
+                self.db.commit()
         finally:
-            self.thinking = False
+            self.decide_lock.release()
+        return True
+
+    def counts(self, t0, t1=None):
+        """Decision numbers since t0 for the daily recap. Manual orders are the person's, not the team's."""
+        t1 = t1 or time.time()
         with self.lock:
-            self.execute(proposal, given or time.time(), sym)
-            self.db.commit()
+            q = lambda extra: self.db.execute("SELECT COUNT(*) FROM log WHERE t >= ? AND t < ? AND why NOT LIKE 'Manual order%'" + extra, (t0, t1)).fetchone()[0]
+            return {"decisions": q(""), "filled": q(" AND verdict = 'Filled on paper' AND action != 'HOLD'"), "blocked": q(" AND verdict LIKE 'Blocked%'"),
+                    "news": q(" AND why LIKE 'Breaking news:%'")}
 
     def stats(self, sym=None):
         """Round trips, the numbers for them, and the equity curve. sym limits the trips to one market."""
@@ -554,7 +601,7 @@ def remove_market(desks, text):
     return ""
 
 
-def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, alerts=None, replays=None, leaders=None, feed=None, predict=None, shadows=None, lock=None):
+def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, alerts=None, replays=None, leaders=None, feed=None, predict=None, shadows=None, lock=None, autopilot=None):
     desks = desks if isinstance(desks, dict) else {"crypto": desks}  # name -> Desk; the first is the default page
     secret = hashlib.sha256(("desk|" + (os.environ.get("SESSION_SECRET") or password or "")).encode()).digest()
     fails = {}  # client address -> times of recent wrong passwords
@@ -637,6 +684,8 @@ def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, a
                 name = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("d", [next(iter(desks))])[0]
                 if name not in desks: return self.send(404, b"{}")
                 self.send(200, json.dumps({"trips": desks[name].calendar()}).encode())
+            elif self.path == "/api/autopilot" and autopilot:
+                self.send(200, json.dumps(autopilot.snapshot()).encode())
             elif self.path == "/api/lock" and lock:
                 self.send(200, json.dumps(lock.status()).encode())
             elif self.path == "/api/predict" and predict:
@@ -692,6 +741,8 @@ def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, a
                 return self.alerts_post()
             if self.path == "/api/lock" and lock:
                 return self.lock_post()
+            if self.path == "/api/autopilot" and autopilot:
+                return self.autopilot_post()
             if self.path == "/api/order":
                 if lock and lock.active(): return self.send(200, json.dumps({"error": "Lock-in is on, so manual orders are off. The team keeps trading."}).encode())
                 return self.order_post()
@@ -741,6 +792,23 @@ def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, a
             except (ValueError, KeyError, TypeError):
                 return self.send(400, b"{}")
             self.send(200, json.dumps(result).encode())
+
+        def autopilot_post(self):
+            try:
+                size = int(self.headers.get("Content-Length", 0))
+                if not 0 < size <= 200: raise ValueError
+                body = json.loads(self.rfile.read(size))
+                if not isinstance(body, dict): raise ValueError
+                error = ""
+                if body.get("recap") is True:
+                    if not autopilot.recap(force=True): error = "The recap did not run."
+                elif "key" in body:
+                    error = autopilot.set_on(str(body["key"]), body.get("on"))
+                else:
+                    raise ValueError
+            except (ValueError, KeyError, TypeError):
+                return self.send(400, b"{}")
+            self.send(200, json.dumps({"error": error, **autopilot.snapshot()}).encode())
 
         def lock_post(self):
             try:
@@ -917,7 +985,16 @@ def main():
     feed = news_mod.Feed(team.news, lambda: [s for d in desks.values() for s in d.symbols])
     predict = Predict(PredictBook(STORE / "predict.db", alerts.add), get_json, team)
     predict.start()
-    serve(desks, port, watch, password, host, team, alerts, replays, Leaders(STORE / "leaders.json"), feed, predict, shadows, Lock(STORE / "lockin.json")).serve_forever()
+    autopilot = Autopilot(STORE / "autopilot.json", team, desks, team.news, add_market, remove_market, shadows, alerts.add)
+
+    def autopilot_loop():
+        time.sleep(90)
+        while True:
+            autopilot.step()
+            time.sleep(60)
+
+    threading.Thread(target=autopilot_loop, daemon=True).start()
+    serve(desks, port, watch, password, host, team, alerts, replays, Leaders(STORE / "leaders.json"), feed, predict, shadows, Lock(STORE / "lockin.json"), autopilot).serve_forever()
 
 
 if __name__ == "__main__":
