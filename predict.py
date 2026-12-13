@@ -12,6 +12,7 @@ import time
 import urllib.parse
 import kalshi
 import quickrule
+import tuning
 import weather
 from datetime import datetime, timezone
 
@@ -469,10 +470,12 @@ class Predict:
     def rule_state(self):
         st = self.book.get("rule", {})
         day = datetime.fromtimestamp(self.now(), timezone.utc).strftime("%Y-%m-%d")
-        return {"on": st.get("on", True), "day": day, "n": st.get("n", 0) if st.get("day") == day else 0, "seen": st.get("seen", [])[-300:]}
+        return {"on": st.get("on", True), "day": day, "n": st.get("n", 0) if st.get("day") == day else 0, "seen": st.get("seen", [])[-300:], "paused": st.get("paused", ""), "since": st.get("since", 0)}
 
     def set_rule(self, on):
-        st = self.rule_state(); st["on"] = bool(on); self.book.put("rule", st)
+        st = self.rule_state(); st["on"] = bool(on)
+        if on: st["paused"], st["since"] = "", self.now()
+        self.book.put("rule", st)
         return {"error": "", "on": st["on"]}
 
     def sample(self, now):
@@ -490,7 +493,9 @@ class Predict:
 
     def rule_step(self, now):
         st = self.rule_state()
+        if st["on"] and self.check_pause("crypto", "rule", "Rule", st, now): return 0
         if not st["on"] or st["n"] >= quickrule.PER_DAY: return 0
+        params = self.params("crypto")
         with self.lock: quick, samples = list(self.qfeed), {k: list(v) for k, v in self.samples.items()}
         if now - self.qfeed_at > QSTALE: return 0
         opened = self.book.bets("open")
@@ -502,12 +507,12 @@ class Predict:
             if m["id"] in held or m["id"] in st["seen"] or m.get("asset") not in samples: continue
             buf = samples[m["asset"]]
             if not buf: continue
-            call = quickrule.decide(m, buf[-1][1], buf, now, QFEE)
+            call = quickrule.decide(m, buf[-1][1], buf, now, QFEE, params)
             if not call: continue
             side, fair, edge = call
             r = self.book.buy(m, side, quickrule.STAKE, now, True, f"Rule: {fair:.0%} chance of yes by price speed vs {m['yes']:.0%} in the market")
             st["seen"].append(m["id"])
-            if r.get("verdict") == "Filled on paper": st["n"] += 1; placed += 1
+            if r.get("verdict") == "Filled on paper": st["n"] += 1; placed += 1; self.detail(r["id"], side, fair, edge, m["end"] - now)
         self.book.put("rule", st)
         return placed
 
@@ -522,21 +527,98 @@ class Predict:
                           ("Ahead on paper so far, after a 3.5% fee. Keep watching: this is a small sample." if pnl > 0 else "Not making money on paper. Not worth trusting yet."))
         return out
 
+    # --- keeping the rules honest: settings, automatic pause, and the team's review ---
+    def params(self, kind):
+        return tuning.merged(kind, self.book.get("params", {}).get(kind))
+
+    def detail(self, bet_id, side, fair, edge, left):
+        log = self.book.get("rulelog", {})
+        log[str(bet_id)] = {"fair": round(fair if side == "YES" else 1 - fair, 4), "edge": round(edge, 4), "left": int(left)}
+        if len(log) > 800:
+            for k in sorted(log, key=int)[:len(log) - 800]: del log[k]
+        self.book.put("rulelog", log)
+
+    def rule_rows(self, prefix):
+        log = self.book.get("rulelog", {})
+        rows = []
+        for b in self.book.bets("done", 500):
+            d = log.get(str(b["id"]))
+            if d and b["market"].startswith(kalshi.PREFIX) and str(b.get("why", "")).startswith(prefix) and b["status"] in ("won", "lost"):
+                rows.append({"won": b["status"] == "won", "pnl": (b["payout"] or 0) - b["cost"], "cost": b["cost"], **d})
+        return rows
+
+    def check_pause(self, kind, key, prefix, st, now):
+        """Pause a rule that keeps losing. Returns True if it just paused."""
+        done = [b for b in self.book.bets("done", 60) if b["market"].startswith(kalshi.PREFIX) and str(b.get("why", "")).startswith(prefix)]
+        day0 = now - now % 86400
+        why = tuning.pause_reason(done, day0, st.get("since", 0))
+        if not why: return False
+        st["on"], st["paused"] = False, why
+        self.book.put(key, st)
+        name = "Crypto rule" if kind == "crypto" else "Temperature rule"
+        if self.book.alert: self.book.alert("exit", name + " paused itself", why + " Turn it back on from the Quick markets view when you want to.")
+        if self.team_ready() and len(self.rule_rows(prefix)) >= tuning.MIN_REVIEW:
+            threading.Thread(target=lambda: self.review(kind), daemon=True).start()
+        return True
+
+    def team_ready(self):
+        t = self.team
+        return bool(t and t.configured() and t.is_on("lead"))
+
+    def review(self, kind):
+        """Ask the Desk Lead why a rule is losing and what, inside the allowed limits, it would change. The answer waits for your approval."""
+        if kind not in tuning.SPEC: return {"error": "Unknown rule."}
+        prefix = "Rule" if kind == "crypto" else "Weather"
+        rows = self.rule_rows(prefix)
+        if len(rows) < tuning.MIN_REVIEW: return {"error": f"Too early to review: {len(rows)} of {tuning.MIN_REVIEW} settled bets."}
+        if not self.team_ready(): return {"error": "Connect an AI model and turn the Desk Lead on in Agents first."}
+        t, now = self.team, self.now()
+        if t.paused(now): return {"error": "This month's AI budget is used up."}
+        cur = self.params(kind)
+        user = (f"Rule: {'crypto up-or-down above a strike price' if kind == 'crypto' else 'New York daily high temperature ranges'}.\n"
+                + "Settings you may suggest changes to (current value, allowed range, meaning):\n"
+                + "\n".join(f"- {k}: now {cur[k]}, range {v[1]} to {v[2]}: {v[3]}" for k, v in tuning.SPEC[kind].items())
+                + "\n\n" + tuning.stats(rows))
+        try:
+            text = t.ask("lead", user, now, system=tuning.REVIEW)
+        except Exception as e:
+            from agents import explain
+            return {"error": "The model call failed: " + explain(e)}
+        out = tuning.parse_review(text or "", kind)
+        if not out: return {"error": "The model's answer could not be read. Try again."}
+        out.update({"t": now, "n": len(rows), "from": {k: cur[k] for k in out["changes"]}})
+        rv = self.book.get("reviews", {}); rv[kind] = out; self.book.put("reviews", rv)
+        return {"error": "", "review": out}
+
+    def review_apply(self, kind, yes):
+        rv = self.book.get("reviews", {}); r = rv.pop(kind, None)
+        self.book.put("reviews", rv)
+        if not r or not yes: return {"error": "", "applied": {}}
+        changes = tuning.valid_changes(kind, r.get("changes"))
+        saved = self.book.get("params", {}); saved[kind] = {**saved.get(kind, {}), **changes}; self.book.put("params", saved)
+        hist = self.book.get("params_log", [])
+        hist.append({"t": self.now(), "kind": kind, "changes": changes, "from": r.get("from", {})}); self.book.put("params_log", hist[-40:])
+        return {"error": "", "applied": changes}
+
     # --- the temperature bettor ---
     def weather_state(self):
         st = self.book.get("wx", {})
         day = datetime.fromtimestamp(self.now(), timezone.utc).strftime("%Y-%m-%d")
-        return {"on": st.get("on", True), "day": day, "n": st.get("n", 0) if st.get("day") == day else 0, "seen": st.get("seen", [])[-300:]}
+        return {"on": st.get("on", True), "day": day, "n": st.get("n", 0) if st.get("day") == day else 0, "seen": st.get("seen", [])[-300:], "paused": st.get("paused", ""), "since": st.get("since", 0)}
 
     def set_weather(self, on):
-        st = self.weather_state(); st["on"] = bool(on); self.book.put("wx", st)
+        st = self.weather_state(); st["on"] = bool(on)
+        if on: st["paused"], st["since"] = "", self.now()
+        self.book.put("wx", st)
         return {"error": "", "on": st["on"]}
 
     def weather_step(self, now):
         st = self.weather_state()
         with self.lock: temps = [m for m in self.qfeed if m.get("range")]
         if not temps or now - self.qfeed_at > QSTALE: return 0
-        exp = self.wx.expected(now)
+        if st["on"] and self.check_pause("weather", "wx", "Weather", st, now): return 0
+        params = self.params("weather")
+        exp = self.wx.expected(now, params["sigma_scale"])
         self.wx_last = exp
         if not st["on"] or not exp or st["n"] >= weather.PER_DAY: return 0
         opened = self.book.bets("open")
@@ -546,24 +628,29 @@ class Predict:
         for m in temps:
             if len(mine) + placed >= weather.MAX_OPEN or st["n"] >= weather.PER_DAY: break
             if m["id"] in held or m["id"] in st["seen"]: continue
-            call = weather.decide(m, exp, QFEE)
+            call = weather.decide(m, exp, QFEE, params)
             if not call: continue
             side, fair, edge = call
             r = self.book.buy(m, side, weather.STAKE, now, True, f"Weather: forecast high {exp['mu']:.0f}°F gives {fair:.0%} for this range vs {m['yes']:.0%} in the market")
             st["seen"].append(m["id"])
-            if r.get("verdict") == "Filled on paper": st["n"] += 1; placed += 1
+            if r.get("verdict") == "Filled on paper": st["n"] += 1; placed += 1; self.detail(r["id"], side, fair, edge, m["end"] - now)
         self.book.put("wx", st)
         return placed
 
     def weather_status(self):
         st, e = self.weather_state(), getattr(self, "wx_last", None)
         text = (f"Forecast high {e['mu']:.0f}°F" + (f", {e['seen']:.0f}°F recorded so far" if e["seen"] is not None else "") + " in Central Park.") if e else (self.wx.error and "The weather data could not be loaded right now.") or ""
-        return {"on": st["on"], "n": st["n"], "max": weather.PER_DAY, "stake": weather.STAKE, "now": text, "record": self.rule_record("Weather")}
+        return {"on": st["on"], "n": st["n"], "max": weather.PER_DAY, "stake": weather.STAKE, "now": text, "record": self.rule_record("Weather"), **self.tuning_view("weather", st)}
+
+    def tuning_view(self, kind, st):
+        cur, dflt = self.params(kind), tuning.defaults(kind)
+        return {"paused": st.get("paused", ""), "params": [{"name": k, "value": cur[k], "default": dflt[k], "meaning": v[3]} for k, v in tuning.SPEC[kind].items()],
+                "review": self.book.get("reviews", {}).get(kind), "ai_ready": self.team_ready(), "reviewable": len(self.rule_rows("Rule" if kind == "crypto" else "Weather")) >= tuning.MIN_REVIEW}
 
     def rule_status(self):
         st = self.rule_state()
         with self.lock: ready = {a: len(v) >= quickrule.MIN_SAMPLES for a, v in self.samples.items()}
-        return {"on": st["on"], "n": st["n"], "max": quickrule.PER_DAY, "stake": quickrule.STAKE, "ready": bool(self.prices) and any(ready.values()), "record": self.rule_record()}
+        return {"on": st["on"], "n": st["n"], "max": quickrule.PER_DAY, "stake": quickrule.STAKE, "ready": bool(self.prices) and any(ready.values()), "record": self.rule_record(), **self.tuning_view("crypto", st)}
 
     # --- the team looks at the busiest markets by itself ---
     def scan_state(self):
@@ -623,6 +710,8 @@ class Predict:
         now, a = self.now(), body.get("a")
         if a == "ask": return self.estimate(str(body.get("id")))
         if a == "scan_on": return self.set_scan(body.get("on"))
+        if a == "review": return self.review(str(body.get("kind")))
+        if a == "review_apply": return self.review_apply(str(body.get("kind")), bool(body.get("yes")))
         if a == "rule_on": return self.set_rule(body.get("on"))
         if a == "weather_on": return self.set_weather(body.get("on"))
         if a == "scan_now": return self.scan(force=True)

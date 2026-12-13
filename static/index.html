@@ -161,7 +161,7 @@ body:not(.resultsview) .resultsonly{display:none!important}body.resultsview .mai
 <div>Track record: the first estimate of each market is saved with the market's price at that moment, and both are scored when the market resolves. The error score runs from 0 (perfect) to 1, lower is better, and always guessing 50% scores 0.25. This is what decides whether the team should ever place bets on its own.</div></div></details></section>
 <section class="card" id="predbets"><h2>Your bets</h2><div id="predopen" class="col"></div><details id="predhist"><summary>Settled and sold</summary><div id="predhistrows" class="col"></div></details></section>
 <section class="card" id="predmk"><div class="group" id="predmode" role="group" aria-label="Market list"></div>
-<div id="predrule" class="col" style="display:none"><div class="small" id="predruletext"></div><div class="row" id="predrulerow"></div><div class="small" id="predwxtext"></div><div class="row" id="predwxrow"></div></div>
+<div id="predrule" class="col" style="display:none"><div class="small" id="predruletext"></div><div class="row" id="predrulerow"></div><div id="predruletune" class="col"></div><div class="small" id="predwxtext"></div><div class="row" id="predwxrow"></div><div id="predwxtune" class="col"></div></div>
 <div class="predbar"><div class="group" id="predsort" role="group" aria-label="Sort markets"></div>
 <label class="small predstake">Stake $<input id="prstake" oninput="updatePay()" type="number" min="1" max="250" step="1" value="50" inputmode="decimal" aria-label="Stake per bet, dollars"></label></div>
 <div class="predbar"><div class="small mute" id="predscan"></div><div class="row" id="predscanrow"></div></div>
@@ -570,14 +570,28 @@ function predSorted(list){const a=[...list],e=m=>m.est?Math.abs(m.est.edge):-1;
   return a}
 function payText(stake,price,fee){if(!(stake>=1)||!(price>0&&price<1))return '–';const w=stake*(1-fee)/price,p=w-stake;return usd(w)+' (+'+Math.round(p/stake*100)+'%)'}
 function updatePay(){const st=Number($('prstake').value);document.querySelectorAll('#predmarkets .predpay').forEach(x=>{const fee=predData?(x.dataset.q?predData.qfee:predData.fee)||0:0;x.textContent='A $'+(st>=1?st:'…')+' bet pays '+payText(st,Number(x.dataset.y),fee)+' if YES wins, or '+payText(st,Number(x.dataset.n),fee)+' if NO wins'})}
+function tuneBlock(kind,r){
+  const box=el('div',null,'col');
+  if(r.paused)box.append(el('div','Paused: '+r.paused+' Turn it back on when you are ready.','small down'));
+  const ch=(r.params||[]).filter(p=>p.value!==p.default);
+  if(ch.length)box.append(el('div','Changed from the defaults: '+ch.map(p=>p.name.replace(/_/g,' ')+' '+p.value+' (was '+p.default+')').join(', ')+'.','small mute'));
+  if(r.review){const v=r.review,c=Object.entries(v.changes||{}).map(([k,x])=>k.replace(/_/g,' ')+' '+((v.from||{})[k]??'')+' → '+x).join(', '),card=el('div',null,'inset item');
+    card.append(el('div','Team review of '+v.n+' settled bets','predq'),el('div',v.diagnosis,'small'),el('div',(c?'Suggested change: '+c+'. ':'No change suggested. ')+v.why,'small mute'));
+    const row=el('div',null,'predactions');
+    if(c){const a=el('button','Apply','btn');a.style.minHeight='36px';a.onclick=async()=>{await predPost({a:'review_apply',kind,yes:true});loadPredict()};row.append(a)}
+    const x=el('button',c?'Dismiss':'OK','btn');x.style.minHeight='36px';x.onclick=async()=>{await predPost({a:'review_apply',kind,yes:false});loadPredict()};row.append(x);card.append(row);box.append(card)}
+  const rb=el('button','Ask the team to review','btn');rb.style.minHeight='36px';rb.disabled=!r.ai_ready||!r.reviewable;
+  rb.onclick=async()=>{rb.disabled=true;rb.textContent='Reviewing…';set('prmsg','The team is reading the results… this takes a few seconds.');const o=await predPost({a:'review',kind});set('prmsg',o.error||'');loadPredict()};
+  box.append(rb);if(!r.reviewable)box.append(el('div','The review unlocks after 8 settled bets. The team can only suggest changes to a few settings, inside fixed limits, and nothing changes until you tap Apply.','small mute'));
+  return box}
 function renderRule(d){
   const box=$('predrule'),r=d.rule;box.style.display=predMode==='quick'&&r?'':'none';if(!r||predMode!=='quick')return;
   const rc=r.record,money=v=>(v>=0?'+':'−')+usd(Math.abs(v));
   set('predruletext','Crypto rule '+(r.on?'on':'off')+' · $'+r.stake+' a bet, '+r.n+' of '+r.max+' today. It compares each price with how far the live price is from the strike and how fast it moves. No AI, paper money only. '+(r.ready?'':'Warming up: it needs about 10 minutes of live prices before it bets. ')+(rc.n?'Settled '+rc.n+', won '+rc.won+', '+money(rc.pnl)+' on '+usd(rc.staked)+' staked. ':'')+rc.verdict);
-  const b=el('button',r.on?'Crypto rule off':'Crypto rule on','btn');b.style.minHeight='36px';b.onclick=async()=>{await predPost({a:'rule_on',on:!r.on});loadPredict()};$('predrulerow').replaceChildren(b);
+  const b=el('button',r.on?'Crypto rule off':'Crypto rule on','btn');b.style.minHeight='36px';b.onclick=async()=>{await predPost({a:'rule_on',on:!r.on});loadPredict()};$('predrulerow').replaceChildren(b);$('predruletune').replaceChildren(tuneBlock('crypto',r));
   const w=d.weather;if(!w)return;const wc=w.record;
   set('predwxtext','Temperature rule '+(w.on?'on':'off')+' · $'+w.stake+' a bet, '+w.n+' of '+w.max+' today. It turns the National Weather Service hourly forecast and the high recorded so far in Central Park into a chance for each range, and only bets on today. No AI, paper money only. '+(w.now?w.now+' ':'')+(wc.n?'Settled '+wc.n+', won '+wc.won+', '+money(wc.pnl)+' on '+usd(wc.staked)+' staked. ':'')+wc.verdict);
-  const wb=el('button',w.on?'Temperature rule off':'Temperature rule on','btn');wb.style.minHeight='36px';wb.onclick=async()=>{await predPost({a:'weather_on',on:!w.on});loadPredict()};$('predwxrow').replaceChildren(wb)}
+  const wb=el('button',w.on?'Temperature rule off':'Temperature rule on','btn');wb.style.minHeight='36px';wb.onclick=async()=>{await predPost({a:'weather_on',on:!w.on});loadPredict()};$('predwxrow').replaceChildren(wb);$('predwxtune').replaceChildren(tuneBlock('weather',w))}
 function renderScan(d){
   const sc=d.scan;if(!sc)return;
   set('predscan',!d.team_ready?'Team scan needs an AI model and the Desk Lead on in Agents.':'Team scan '+(sc.on?'on':'off')+' · '+sc.n+' of '+sc.max+' estimates today'+(sc.found?' · '+sc.found+' disagree with the price':''));

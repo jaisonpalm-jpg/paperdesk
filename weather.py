@@ -91,7 +91,7 @@ class NYTemp:
         self.ob, self.ob_at = sorted(out), now
         return self.ob
 
-    def expected(self, now=None):
+    def expected(self, now=None, sigma_scale=1.0):
         """{date, mu, sigma, seen, dist} for today's final high, or None when the data cannot be had."""
         now = now or self.now()
         try:
@@ -105,7 +105,7 @@ class NYTemp:
         rest = [v for t, v in fc if local(t).date() == today and t >= now - 3600]
         if not rest and seen is None: return None
         mu = max(rest) if rest else seen
-        sigma = sigma_for(lt.hour, bool(rest))
+        sigma = sigma_for(lt.hour, bool(rest)) * sigma_scale
         d = distribution(mu, sigma, round(seen) if seen is not None else None)
         return {"date": today.isoformat(), "mu": mu, "sigma": sigma, "seen": seen, "dist": d} if d else None
 
@@ -113,13 +113,14 @@ class NYTemp:
 STAKE, MIN_EDGE, MAX_GAP, PER_DAY, MAX_OPEN = 25.0, 0.08, 0.35, 6, 6
 
 
-def decide(m, exp, fee):
+def decide(m, exp, fee, p=None):
     """(side, fair chance of yes, edge) for one temperature market, or None. exp comes from NYTemp.expected()."""
     if not exp or not m.get("range"): return None
     lo, hi, day = m["range"]
     if day != exp["date"]: return None                       # only today's high: tomorrow's forecast is too loose to trade
     fair = bucket_prob(exp["dist"], lo, hi)
-    if abs(fair - m["yes"]) > MAX_GAP: return None           # this far apart is more likely a mistake than a bargain
+    p = p or {}
+    if abs(fair - m["yes"]) > p.get("max_gap", MAX_GAP): return None           # this far apart is more likely a mistake than a bargain
     ey, en = fair - m["ask"] / (1 - fee), (1 - fair) - (1 - m["bid"]) / (1 - fee)
     side, edge = ("YES", ey) if ey >= en else ("NO", en)
-    return (side, fair, edge) if edge >= MIN_EDGE else None
+    return (side, fair, edge) if edge >= p.get("min_edge", MIN_EDGE) else None

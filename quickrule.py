@@ -36,13 +36,15 @@ def fair_yes(price, strike, left, vol):
     return cdf(math.log(price / strike) / (vol * math.sqrt(left)))
 
 
-def decide(m, price, samples, now, fee):
+def decide(m, price, samples, now, fee, p=None):
     """Returns (side, fair chance of yes, edge) or None. m is one quick market; price is the live price of its coin."""
+    p = p or {}
     left = m["end"] - now
-    if not MIN_LEFT <= left <= MAX_LEFT or not m.get("strike"): return None
-    fair = fair_yes(price, m["strike"], left, per_second_vol(samples))
-    if fair is None or abs(fair - m["yes"]) > MAX_GAP: return None
+    if not p.get("min_left", MIN_LEFT) <= left <= p.get("max_left", MAX_LEFT) or not m.get("strike"): return None
+    vol = per_second_vol(samples)
+    fair = fair_yes(price, m["strike"], left, vol * p.get("vol_scale", 1.0) if vol else vol)
+    if fair is None or abs(fair - m["yes"]) > p.get("max_gap", MAX_GAP): return None
     yes_cost, no_cost = m["ask"] / (1 - fee), (1 - m["bid"]) / (1 - fee)    # what a dollar of payout really costs after the fee
     ey, en = fair - yes_cost, (1 - fair) - no_cost
     side, edge = ("YES", ey) if ey >= en else ("NO", en)
-    return (side, fair, edge) if edge >= MIN_EDGE else None
+    return (side, fair, edge) if edge >= p.get("min_edge", MIN_EDGE) else None
