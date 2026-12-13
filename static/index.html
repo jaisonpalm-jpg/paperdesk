@@ -90,8 +90,8 @@ input{font:inherit;color:var(--ink);background:var(--soft);border:1px solid var(
 .run .eye{transform-box:fill-box;transform-origin:center;animation:blink 4s infinite}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;scroll-behavior:auto!important}}
 @media (max-width:900px){.scorecard{order:6}.replaycard{order:7}.replayrow{grid-template-columns:1fr}.ordercard,.riskcard{order:2}.orderrow{grid-template-columns:1fr 1fr 1fr}.orderrow label{grid-column:1/-1}.alertscard{order:3}.perfcard{order:7}.ptiles{grid-template-columns:repeat(2,minmax(0,1fr))}.pickscard{order:3}.crewcard{order:4}.team{grid-template-columns:1fr;display:contents}#team .agent{order:5}.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.layout{grid-template-columns:1fr}.main,.side{display:contents}.balance{order:1}.chartcard{order:2}.floorcard{order:3}.team{order:5}.review{order:6}.journal{order:7}.stats{order:8}}
-body:not(.teamview) .teamonly{display:none!important}body.teamview .main>:not(.teamonly),body.teamview .side>:not(.teamonly){display:none!important}
-@media (max-width:900px){.chatcard,.crewcard,.pickscard{order:2}}
+body:not(.teamview) .teamonly{display:none!important}body.teamview .main>:not(.teamonly):not(.both),body.teamview .side>:not(.teamonly):not(.both){display:none!important}
+@media (max-width:900px){.chatcard,.crewcard,.pickscard{order:2}body.teamview .alertscard{order:1}body.teamview .crewcard,body.teamview .pickscard{order:3}}
 .strip{padding:12px 16px}#stripline{font-weight:600;font-size:15px;margin-top:2px}#orderdet summary{cursor:pointer;font-weight:600;padding:4px 0}
 @media (max-width:900px){.strip{order:0}.balance{order:1}.floorcard{order:2}.chatcard{order:3}.chartcard{order:4}.ordercard,.riskcard{order:5}.stats{order:8}.review{order:6}}
 @media (max-width:900px){#watch,#settings{grid-template-columns:1fr}}
@@ -159,7 +159,7 @@ body:not(.teamview) .teamonly{display:none!important}body.teamview .main>:not(.t
 <div class="card"><div class="small mute" id="holdlabel">Vs holding BTC</div><div class="big" id="hold">–</div></div>
 <div class="card"><div class="small mute">Exposure / limit</div><div class="big" id="exp">–</div></div>
 </div>
-<section class="card col teamonly chatcard" id="chatcard"><div class="row"><h2>Team chat</h2><span class="small mute" id="chatnote"></span></div><div class="small mute">What each bot said before the latest calls on this market, newest first. The Gate's reply is plain code, not a model.</div><div id="chat" class="col"></div></section>
+<section class="card col teamonly chatcard" id="chatcard"><div class="row"><h2>Team chat</h2><span class="small mute" id="chatnote"></span></div><div class="small mute">What each bot said before the latest calls on this market, newest first. The Gate's reply is plain code, not a model.</div><div class="small mute" id="resnote" style="margin-top:6px">Latest results</div><div id="results" class="col"></div><div class="small mute" style="margin-top:8px">Latest calls</div><div id="chat" class="col"></div></section>
 <section class="card chartcard"><div class="row" style="margin-bottom:12px"><h2><span id="ctitle">Bitcoin</span> <span class="mute small" id="price2"></span></h2><div class="group" role="group" aria-label="Time range" id="ranges"><button>1H</button><button>1D</button><button>7D</button><button>1M</button></div></div>
 <div class="group inds" id="inds" role="group" aria-label="Chart indicators" hidden><button data-i="sma20" aria-pressed="false">SMA 20</button><button data-i="sma50" aria-pressed="false">SMA 50</button><button data-i="bands" aria-pressed="false">Bands</button><button data-i="rsi" aria-pressed="false">RSI</button><button data-i="exits" aria-pressed="true">Exit lines</button></div>
 <div id="lwc" role="img" aria-label="Candlestick chart with trade markers and exit levels" hidden></div>
@@ -209,7 +209,7 @@ body:not(.teamview) .teamonly{display:none!important}body.teamview .main>:not(.t
 <g id="nodes"></g><g id="botrows"></g>
 </svg></div><div class="inset" id="activity">Connecting…</div></section>
 <section class="card col teamonly pickscard" id="pickscard" aria-label="Scout picks" hidden><div class="row"><h2>Scout's picks</h2><span class="small mute" id="scanned"></span></div><div id="picks"></div><div class="small" id="pickmsg" role="status"></div></section>
-<section class="card col alertscard" id="alertscard" aria-label="Alerts"><div class="row"><h2>Alerts</h2><span class="small mute" id="alertpush"></span></div><div id="alertlist"></div></section>
+<section class="card col alertscard both" id="alertscard" aria-label="Alerts"><div class="row"><h2>Alerts</h2><span class="small mute" id="alertpush"></span></div><div id="alertlist"></div></section>
 <section class="card col teamonly crewcard" aria-label="Agent roles"><h2>Agents</h2><div id="crew"></div></section>
 </aside>
 </div></div>
@@ -648,6 +648,12 @@ async function loadStats(){
     $('curve').innerHTML=(o.hold.length>1?`<path d="${path(o.hold)}" fill="none" stroke-width="1.5" stroke-dasharray="4 4" stroke-linejoin="round" style="stroke:var(--mute)"/>`:'')+`<path d="${path(c)}" fill="none" stroke-width="2" style="stroke:var(--accent)"/>`}
   const ex=Object.entries(m.by_exit);
   $('pexits').replaceChildren(...(ex.length?ex.map(([k,v])=>{const r=el('div',null,'prow');r.append(el('span',k+' · '+v.n),el('span',usd(v.pnl),v.pnl>=0?'up':'down'));return r}):[el('div','Stop-loss, take-profit and team-call results show here after the first trades.','small mute')]));
+  const tripRow=t=>{const d=el('details',null,'trip'),sm=el('summary'),mins=Math.max(1,Math.round((t.t1-t.t0)/60));
+    sm.append(el('span',short(t.symbol)+' · '+t.exit+' · '+(mins>=120?Math.round(mins/60)+' h':mins+' min')),el('span',(t.pnl>=0?'+':'')+usd(t.pnl)+' ('+(t.ret>=0?'+':'−')+Math.abs(t.ret*100).toFixed(1)+'%)',t.pnl>=0?'up':'down'));
+    d.append(sm,el('div','Opened: '+(t.why||'–'),'tn small'));
+    if(t.notes)Object.entries(t.notes).forEach(([k,v])=>d.append(el('div',(NOTE_NAMES[k]||k)+': '+v,'tn small mute')));
+    return d};
+  $('results').replaceChildren(...(o.trips.length?o.trips.slice(0,5).map(tripRow):[el('div','No closed trades yet. Wins and losses show up here the moment a trade closes.','small mute')]));
   $('ptrips').replaceChildren(...(o.trips.length?o.trips.map(t=>{
     const d=el('details',null,'trip'),sm=el('summary'),mins=Math.max(1,Math.round((t.t1-t.t0)/60));
     sm.append(el('span',short(t.symbol)+' · '+t.exit+' · '+(mins>=120?Math.round(mins/60)+' h':mins+' min')),el('span',(t.pnl>=0?'+':'')+usd(t.pnl)+' ('+(t.ret>=0?'+':'−')+Math.abs(t.ret*100).toFixed(1)+'%)',t.pnl>=0?'up':'down'));
