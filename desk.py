@@ -11,6 +11,7 @@ from alerts import Alerts
 from backtest import Replays
 from leaders import Leaders
 from predict import Book as PredictBook, Predict
+import scoreboard
 
 SYMBOL = "BTC/USD"  # Bitcoin is always watched; it also keeps the original saved-state names
 SYMBOLS = "BTC/USD,ETH/USD,SPY,QQQ"  # override with the SYMBOLS variable. Crypto and stocks get separate desks.
@@ -413,6 +414,14 @@ class Desk:
                 "curve": stats.thin([(t, v) for t, v, _ in curve]), "hold": stats.thin([(t, h) for t, _, h in curve if h]),
                 "drawdown": stats.drawdown([(t, v) for t, v, _ in curve]), "since": curve[0][0] if curve else None}
 
+    def window(self, t0):
+        """Equity points and closed-trade numbers since t0, for the scoreboard."""
+        with self.lock:
+            eq = self.db.execute("SELECT t, v, hold FROM equity WHERE t >= ? ORDER BY t", (t0,)).fetchall()
+            rows = [dict(zip(("t", "action", "usd", "price", "why", "verdict", "symbol"), r)) for r in
+                    self.db.execute("SELECT t, action, usd, price, why, verdict, symbol FROM log WHERE t >= ? ORDER BY t", (t0,)).fetchall()]
+        return {"eq": eq, "summary": stats.summary(stats.round_trips(rows, fee_of))}
+
     COLUMNS = ("t", "action", "usd", "price", "why", "verdict", "symbol")
 
     def recent(self, n=20):
@@ -529,7 +538,7 @@ def remove_market(desks, text):
     return ""
 
 
-def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, alerts=None, replays=None, leaders=None, feed=None, predict=None):
+def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, alerts=None, replays=None, leaders=None, feed=None, predict=None, shadows=None):
     desks = desks if isinstance(desks, dict) else {"crypto": desks}  # name -> Desk; the first is the default page
     secret = hashlib.sha256(("desk|" + (os.environ.get("SESSION_SECRET") or password or "")).encode()).digest()
     fails = {}  # client address -> times of recent wrong passwords
@@ -604,6 +613,10 @@ def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, a
                 self.send(200, json.dumps(team.snapshot()).encode())
             elif self.path == "/api/alerts" and alerts:
                 self.send(200, json.dumps(alerts.snapshot()).encode())
+            elif self.path.startswith("/api/scoreboard") and shadows:
+                name = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("d", ["crypto"])[0]
+                if name not in desks or name not in shadows: return self.send(404, b"{}")
+                self.send(200, json.dumps(scoreboard.board(desks[name], shadows[name], time.time())).encode())
             elif self.path == "/api/predict" and predict:
                 self.send(200, json.dumps(predict.snapshot()).encode())
             elif self.path == "/api/news" and feed:
@@ -800,6 +813,7 @@ def main():
     crypto, stocks = parse_symbols(os.environ.get("SYMBOLS") or SYMBOLS)
     desks = {"crypto": Desk(STORE / "desk.db", team.decide, "Agent team", crypto)}
     desks["stocks"] = Desk(STORE / "stocks.db", team.decide, "Agent team", stocks or ["SPY", "QQQ"])
+    shadows = {k: Desk(STORE / f"shadow_{k}.db", momentum_agent, "Trend rule", list(d.symbols)) for k, d in desks.items()}
     alerts = Alerts(STORE / "alerts.db", os.environ)
     replays = Replays(STORE / "replays.json", desks, team, fetch_bars,
                       lambda agent, sym, limits: new_replay_desk(agent, sym, limits), fee_of)
@@ -815,7 +829,12 @@ def main():
                         desk.notes[sym] = "Needs your Alpaca paper keys"
                         continue
                     try:
-                        desk.tick(fetch_market(sym)); desk.notes.pop(sym, None)
+                        m = fetch_market(sym)
+                        desk.tick(m); desk.notes.pop(sym, None)
+                        try:
+                            scoreboard.follow(desk, shadows[next(k for k, v in desks.items() if v is desk)], m)  # the trend-rule twin sees the same tick
+                        except Exception as e:
+                            print("Shadow desk problem:", sym, type(e).__name__, e)
                     except Exception as e:
                         bad.append(sym)
                         why = e.read()[:200].decode("utf-8", "replace") if isinstance(e, urllib.error.HTTPError) else ""
@@ -861,7 +880,7 @@ def main():
     feed = news_mod.Feed(team.news, lambda: [s for d in desks.values() for s in d.symbols])
     predict = Predict(PredictBook(STORE / "predict.db", alerts.add), get_json, team)
     predict.start()
-    serve(desks, port, watch, password, host, team, alerts, replays, Leaders(STORE / "leaders.json"), feed, predict).serve_forever()
+    serve(desks, port, watch, password, host, team, alerts, replays, Leaders(STORE / "leaders.json"), feed, predict, shadows).serve_forever()
 
 
 if __name__ == "__main__":

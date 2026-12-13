@@ -89,7 +89,7 @@ input{font:inherit;color:var(--ink);background:var(--soft);border:1px solid var(
 .run .ping{transform-box:fill-box;transform-origin:center;animation:ping 2s ease-out infinite}
 .run .eye{transform-box:fill-box;transform-origin:center;animation:blink 4s infinite}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;scroll-behavior:auto!important}}
-@media (max-width:900px){.replaycard{order:7}.replayrow{grid-template-columns:1fr}.ordercard,.riskcard{order:2}.orderrow{grid-template-columns:1fr 1fr 1fr}.orderrow label{grid-column:1/-1}.alertscard{order:3}.perfcard{order:7}.ptiles{grid-template-columns:repeat(2,minmax(0,1fr))}.pickscard{order:3}.crewcard{order:4}.team{grid-template-columns:1fr;display:contents}#team .agent{order:5}.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.layout{grid-template-columns:1fr}.main,.side{display:contents}.balance{order:1}.chartcard{order:2}.floorcard{order:3}.team{order:5}.review{order:6}.journal{order:7}.stats{order:8}}
+@media (max-width:900px){.scorecard{order:6}.replaycard{order:7}.replayrow{grid-template-columns:1fr}.ordercard,.riskcard{order:2}.orderrow{grid-template-columns:1fr 1fr 1fr}.orderrow label{grid-column:1/-1}.alertscard{order:3}.perfcard{order:7}.ptiles{grid-template-columns:repeat(2,minmax(0,1fr))}.pickscard{order:3}.crewcard{order:4}.team{grid-template-columns:1fr;display:contents}#team .agent{order:5}.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.layout{grid-template-columns:1fr}.main,.side{display:contents}.balance{order:1}.chartcard{order:2}.floorcard{order:3}.team{order:5}.review{order:6}.journal{order:7}.stats{order:8}}
 @media (max-width:900px){#watch,#settings{grid-template-columns:1fr}}
 @media (max-width:600px){.wrap{padding:16px 16px 100px}.stats,header nav{display:none}
 .tabbar{display:flex;position:fixed;left:12px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom));background:var(--card);border:1px solid var(--line);border-radius:999px;box-shadow:var(--shadow);z-index:2}
@@ -174,6 +174,9 @@ input{font:inherit;color:var(--ink);background:var(--soft);border:1px solid var(
 <section class="card col riskcard" id="riskcard" aria-label="Risk meter"><div class="row"><h2>Risk meter</h2><span class="small mute" id="risknote"></span></div><div id="meters" class="col"></div>
 <div class="small mute">Each bar fills as you get closer to a limit. At full, new buys are blocked; the stop-loss sells on its own.</div></section>
 <section class="card scroll journal" id="journal"><h2>Trade journal</h2><table><thead><tr><th>Time</th><th>Market</th><th>Side</th><th>Qty</th><th>Price</th><th>Result</th><th>Why</th></tr></thead><tbody id="rows"></tbody></table></section>
+<section class="card col scorecard" id="scorecard" aria-label="Scoreboard"><div class="row"><h2>Scoreboard</h2><span class="small mute" id="scorenote"></span></div>
+<div class="small mute">Is the team any better than something simple? A second account trades the same live prices with the simple trend rule, under the same fees and limits. All three are measured from the same start.</div>
+<div class="rscroll"><table class="rtable" id="scoretable"></table></div><div class="small" id="scoreverdict" role="status"></div></section>
 <section class="card col perfcard" id="perfcard" aria-label="Performance"><div class="row"><h2>Performance</h2><span class="small mute" id="perfnote"></span></div>
 <div class="ptiles" id="ptiles"></div>
 <svg id="curve" viewBox="0 0 300 90" preserveAspectRatio="none" role="img" aria-label="Account value over time, with what holding would have been worth" hidden></svg>
@@ -388,7 +391,7 @@ $('halt').onclick=async()=>{
 };
 function drawBar(s){
   $('desks').replaceChildren(...s.desks.map(d=>{const b=el('button',d==='crypto'?'Crypto':d==='stocks'?'Stocks':d);b.setAttribute('aria-pressed',d===deskName);
-    b.onclick=()=>{if(d===deskName)return;deskName=d;sym='';state=null;refresh();loadStats()};return b}));
+    b.onclick=()=>{if(d===deskName)return;deskName=d;sym='';state=null;refresh();loadStats();loadScore()};return b}));
   $('symbols').replaceChildren(...s.symbols.map(x=>{const b=el('button',short(x.symbol));b.append(el('small',x.bid?px(x.bid)+(x.open?'':' · closed'):x.note?'needs keys':'…'));
     b.setAttribute('aria-pressed',x.symbol===sym);b.onclick=()=>{sym=x.symbol;state=null;refresh();loadRange()};return b}));
 }
@@ -605,6 +608,22 @@ function drawFloor(){
 }
 const pct=(v,d=0)=>v==null?'–':(v*100).toFixed(d)+'%',usd=v=>v==null?'–':(v<0?'−':'')+'$'+Math.abs(v).toLocaleString(undefined,{maximumFractionDigits:2});
 const NOTE_NAMES={scout:'Scout',news:'News',chart:'Chart',skeptic:'Skeptic',riskai:'Risk AI'};
+
+// --- scoreboard ---
+const scoreMoney=v=>v==null?'–':(v>=0?'+':'−')+'$'+Math.abs(Math.round(v)).toLocaleString(),scorePct=v=>v==null?'–':(v>=0?'+':'−')+Math.abs(v*100).toFixed(1)+'%';
+function renderScore(b){
+  if(!b.started){set('scorenote','');$('scoretable').replaceChildren();set('scoreverdict','The trend-rule account starts with the next price check, so the numbers appear in a minute or two.');return}
+  const d=Math.floor(b.days),since=new Date(b.since*1000).toLocaleDateString([],{month:'short',day:'numeric'});
+  set('scorenote','Since '+since+' · '+(d<1?'under a day':d+(d===1?' day':' days')));
+  const t=$('scoretable');t.replaceChildren();
+  const head=document.createElement('thead'),hr=document.createElement('tr');['','Return','Net','Trades','Win','Dip'].forEach(h=>{const th=document.createElement('th');th.textContent=h;hr.append(th)});head.append(hr);t.append(head);
+  const body=document.createElement('tbody');
+  b.rows.forEach(r=>{const tr=document.createElement('tr');
+    [r.name,scorePct(r.ret),scoreMoney(r.pnl),r.trades==null?'–':r.trades,r.win_rate==null?'–':Math.round(r.win_rate*100)+'%',r.dd==null?'–':(r.dd*100).toFixed(1)+'%'].forEach((v,i)=>{const td=document.createElement('td');td.textContent=v;if(i===1||i===2)td.className=(r.ret||0)>=0?'up':'down';if(i===2)td.style.whiteSpace='nowrap';tr.append(td)});body.append(tr)});
+  t.append(body);
+  set('scoreverdict',b.verdict);
+}
+async function loadScore(){try{const r=await fetch('api/scoreboard?d='+encodeURIComponent(deskName));if(!r.ok)throw 0;renderScore(await r.json())}catch(e){}}
 async function loadStats(){
   let o;try{const r=await fetch('api/stats?d='+deskName);if(!r.ok)throw 0;o=await r.json()}catch(e){return}
   const m=o.summary,tiles=[['Closed trades',m.trades],['Win rate',pct(m.win_rate)],['Profit factor',m.profit_factor==null?'–':m.profit_factor.toFixed(2)],
@@ -781,5 +800,5 @@ async function postTeam(body){
 }
 $('capform').onsubmit=e=>{e.preventDefault();const v=e.target.elements.cap.value;if(v!=='')postTeam({cap:Number(v)});e.target.reset()};
 loadTeam(true);setInterval(loadTeam,10000);
-refresh();setInterval(refresh,3000);loadStats();setInterval(loadStats,30000);loadAlerts();setInterval(loadAlerts,15000);loadReplay();setInterval(loadRange,60000);
+refresh();setInterval(refresh,3000);loadStats();setInterval(loadStats,30000);loadScore();setInterval(loadScore,60000);loadAlerts();setInterval(loadAlerts,15000);loadReplay();setInterval(loadRange,60000);
 </script></body></html>
