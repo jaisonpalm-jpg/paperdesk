@@ -51,7 +51,7 @@ def parse(m, series, now):
     else: return None
     if bid is None or ask is None or not 0 <= bid <= ask <= 1: bid, ask = max(0.0, yes - 0.01), min(1.0, yes + 0.01)
     vol = num(m.get("volume_24h_fp")) or num(m.get("volume_24h")) or num(m.get("volume_fp")) or num(m.get("volume")) or 0.0
-    return {"id": PREFIX + str(m["ticker"]), "token": "", "src": "kalshi", "kind": label, "question": f"{asset} above ${strike:,.2f} when this {label} market closes?",
+    return {"id": PREFIX + str(m["ticker"]), "token": "", "src": "kalshi", "kind": label, "asset": asset, "strike": strike, "question": f"{asset} above ${strike:,.2f} when this {label} market closes?",
             "yes": yes, "bid": bid, "ask": ask, "volume24h": vol, "move": 0.0, "liquidity": num(m.get("open_interest_fp")) or num(m.get("open_interest")) or 0.0,
             "end": end, "closed": closed, "active": status in ("active", "open", ""), "accepting": not closed,
             "url": "https://kalshi.com/markets/" + urllib.parse.quote(series.lower())}

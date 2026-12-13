@@ -11,6 +11,7 @@ import threading
 import time
 import urllib.parse
 import kalshi
+import quickrule
 from datetime import datetime, timezone
 
 GAMMA = "https://gamma-api.polymarket.com/markets"
@@ -20,6 +21,7 @@ TOKEN_OK = re.compile(r"^[0-9]{10,100}$")
 START = 10_000.0
 LIMITS = {"max_stake": 250.0, "max_market": 500.0, "max_open": 3000.0, "min_volume": 10_000.0, "min_liquidity": 5_000.0,
           "min_price": 0.05, "max_price": 0.95, "min_hours": 1.0}
+QFEE = 0.035        # short Kalshi markets: Kalshi's real fee is a few percent of the stake near 50%, so the paper cost is higher
 FEE = 0.01          # paper cost, as a share of the stake, on top of the spread: thin books cost more than the screen price
 HALF = 0.01         # half the spread to assume when a market shows no bid and ask
 QSTALE = 60          # short Kalshi markets: odds older than this cannot be traded on
@@ -163,7 +165,7 @@ class Book:
             if stake > self.get("cash", 0): return block("not enough cash.")
             if self.open_cost(m["id"]) + stake > lim["max_market"]: return block("over the max for one market.")
             if self.open_cost() + stake > lim["max_open"]: return block("over the max open total.")
-            shares = stake * (1 - FEE) / price
+            shares = stake * (1 - (QFEE if quick else FEE)) / price
             cur = self.db.execute("INSERT INTO bets (market, question, side, shares, cost, entry, opened, end, status, why, url) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                                   (m["id"], m["question"], side, shares, stake, price, now, m["end"], "open", why, m["url"]))
             self.put("cash", self.get("cash", 0) - stake)
@@ -176,7 +178,7 @@ class Book:
             if not fresh or m is None: return {"error": "", "verdict": "Blocked: the odds are stale.", "price": 0, "payout": 0}
             if m["closed"]: return {"error": "", "verdict": "Blocked: this market has closed, it settles on its own.", "price": 0, "payout": 0}
             price = exit_price(m, b["side"])
-            payout = b["shares"] * price * (1 - FEE)
+            payout = b["shares"] * price * (1 - (QFEE if b["market"].startswith(kalshi.PREFIX) else FEE))
             self.db.execute("UPDATE bets SET status='sold', closed=?, payout=? WHERE id=?", (now, payout, bet_id))
             self.db.commit()
             self.put("cash", self.get("cash", 0) + payout)
@@ -228,8 +230,9 @@ def fetch_ids(get_json, ids):
 
 
 class Predict:
-    def __init__(self, book, get_json, team=None, now=time.time, log=print):
-        self.book, self.get_json, self.team, self.now, self.log = book, get_json, team, now, log
+    def __init__(self, book, get_json, team=None, now=time.time, log=print, prices=None):
+        self.book, self.get_json, self.team, self.now, self.log, self.prices = book, get_json, team, now, log, prices
+        self.samples = {}
         self.lock = threading.RLock()
         self.feed, self.feed_at, self.marks, self.marks_at, self.error, self.warned = [], 0.0, {}, 0.0, "", False
         self.hist = {}
@@ -263,6 +266,11 @@ class Predict:
         except Exception as e:
             with self.lock: self.qerror = "Could not reach Kalshi for the short markets."
             self.log(f"Predictions problem: short markets: {type(e).__name__} {e}", flush=True)
+        try:
+            self.sample(now)
+            self.rule_step(now)
+        except Exception as e:
+            self.log(f"Predictions problem: rule bettor: {type(e).__name__} {e}", flush=True)
         try:
             ids = sorted({b["market"] for b in self.book.bets("open") if b["market"].startswith(kalshi.PREFIX)})
             if ids:
@@ -431,6 +439,68 @@ class Predict:
         else: out["verdict"] = "Not better than the market price yet. Automatic bets would not be justified."
         return out
 
+    # --- the rule bettor for the short markets ---
+    def rule_state(self):
+        st = self.book.get("rule", {})
+        day = datetime.fromtimestamp(self.now(), timezone.utc).strftime("%Y-%m-%d")
+        return {"on": st.get("on", True), "day": day, "n": st.get("n", 0) if st.get("day") == day else 0, "seen": st.get("seen", [])[-300:]}
+
+    def set_rule(self, on):
+        st = self.rule_state(); st["on"] = bool(on); self.book.put("rule", st)
+        return {"error": "", "on": st["on"]}
+
+    def sample(self, now):
+        """Remember the live price of each coin, to measure how fast it is moving."""
+        if not self.prices: return
+        for asset, sym in quickrule.ASSETS.items():
+            try: got = self.prices(sym)
+            except Exception: got = None
+            if not got or not got[0] or now - got[1] > quickrule.MAX_AGE: continue
+            with self.lock:
+                buf = self.samples.setdefault(asset, [])
+                if not buf or now - buf[-1][0] >= 5: buf.append((now, got[0]))
+                del buf[:max(0, len(buf) - 400)]
+                while buf and now - buf[0][0] > quickrule.SAMPLE_SPAN: buf.pop(0)
+
+    def rule_step(self, now):
+        st = self.rule_state()
+        if not st["on"] or st["n"] >= quickrule.PER_DAY: return 0
+        with self.lock: quick, samples = list(self.qfeed), {k: list(v) for k, v in self.samples.items()}
+        if now - self.qfeed_at > QSTALE: return 0
+        opened = self.book.bets("open")
+        rule_open = [b for b in opened if str(b.get("why", "")).startswith("Rule")]
+        held = {b["market"] for b in opened}
+        placed = 0
+        for m in sorted(quick, key=lambda m: m["end"]):
+            if len(rule_open) + placed >= quickrule.MAX_OPEN or st["n"] >= quickrule.PER_DAY: break
+            if m["id"] in held or m["id"] in st["seen"] or m.get("asset") not in samples: continue
+            buf = samples[m["asset"]]
+            if not buf: continue
+            call = quickrule.decide(m, buf[-1][1], buf, now, QFEE)
+            if not call: continue
+            side, fair, edge = call
+            r = self.book.buy(m, side, quickrule.STAKE, now, True, f"Rule: {fair:.0%} chance of yes by price speed vs {m['yes']:.0%} in the market")
+            st["seen"].append(m["id"])
+            if r.get("verdict") == "Filled on paper": st["n"] += 1; placed += 1
+        self.book.put("rule", st)
+        return placed
+
+    def rule_record(self):
+        done = [b for b in self.book.bets("done", 500) if b["market"].startswith(kalshi.PREFIX) and str(b.get("why", "")).startswith("Rule")]
+        won = [b for b in done if b["status"] == "won"]
+        pnl = sum((b["payout"] or 0) - b["cost"] for b in done)
+        staked = sum(b["cost"] for b in done)
+        out = {"n": len(done), "won": len(won), "pnl": round(pnl, 2), "staked": round(staked, 2)}
+        n = len(done)
+        out["verdict"] = (f"Too early: {n} of {MIN_RECORD} bets have settled." if n < MIN_RECORD else
+                          ("Ahead on paper so far, after a 3.5% fee. Keep watching: this is a small sample." if pnl > 0 else "Not making money on paper. Not worth trusting yet."))
+        return out
+
+    def rule_status(self):
+        st = self.rule_state()
+        with self.lock: ready = {a: len(v) >= quickrule.MIN_SAMPLES for a, v in self.samples.items()}
+        return {"on": st["on"], "n": st["n"], "max": quickrule.PER_DAY, "stake": quickrule.STAKE, "ready": bool(self.prices) and any(ready.values()), "record": self.rule_record()}
+
     # --- the team looks at the busiest markets by itself ---
     def scan_state(self):
         st = self.book.get("scan", {})
@@ -483,12 +553,13 @@ class Predict:
                 "open": rows, "history": [{**b, "pnl": (b["payout"] or 0) - b["cost"]} for b in self.book.bets("done", 15)],
                 "markets": [{**m, "est": ests.get(m["id"]), "held": held.get(m["id"])} for m in feed],
                 "quick": [{**m, "held": held.get(m["id"])} for m in quick], "quick_fresh": now - quick_at <= QSTALE, "quick_error": qerror, "now": now,
-                "record": self.record(), "limits": LIMITS, "fee": FEE, "scan": {k: v for k, v in self.scan_state().items() if k in ("on", "last", "n", "found")} | {"max": SCAN_DAY}, "team_ready": bool(t and t.configured() and t.is_on("lead"))}
+                "record": self.record(), "limits": LIMITS, "fee": FEE, "qfee": QFEE, "rule": self.rule_status(), "scan": {k: v for k, v in self.scan_state().items() if k in ("on", "last", "n", "found")} | {"max": SCAN_DAY}, "team_ready": bool(t and t.configured() and t.is_on("lead"))}
 
     def act(self, body):
         now, a = self.now(), body.get("a")
         if a == "ask": return self.estimate(str(body.get("id")))
         if a == "scan_on": return self.set_scan(body.get("on"))
+        if a == "rule_on": return self.set_rule(body.get("on"))
         if a == "scan_now": return self.scan(force=True)
         if a == "buy":
             m, fresh = self.market(str(body.get("id")))

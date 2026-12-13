@@ -52,7 +52,7 @@ class ParseTests(unittest.TestCase):
         self.assertEqual(list(out), ["K:KXBTC15M-W-1"]); self.assertEqual(len(urls), 1); self.assertIn("tickers=KXBTC15M-W-1", urls[0]); self.assertEqual(kalshi.fetch_tickers(get, ["123"], NOW), {})
 
 
-class BookTests(unittest.TestCase):
+class BookBase:
     def setUp(self):
         self.t = [NOW]; self.markets = [km("KXBTC15M-W-1", NOW + 600)]
         def get(url):
@@ -60,6 +60,7 @@ class BookTests(unittest.TestCase):
             return []
         self.p = Predict(Book(os.path.join(tempfile.mkdtemp(), "p.db")), get, None, now=lambda: self.t[0], log=lambda *a, **k: None); self.p.tick(); self.p.quick_tick()
 
+class BookTests(BookBase, unittest.TestCase):
     def test_quick_market_is_listed_and_can_be_bought_with_a_short_clock(self):
         s = self.p.snapshot(); self.assertEqual([m["id"] for m in s["quick"]], ["K:KXBTC15M-W-1"]); self.assertTrue(s["quick_fresh"])
         r = self.p.act({"a": "buy", "id": "K:KXBTC15M-W-1", "side": "YES", "stake": 50}); self.assertEqual((r["error"], r["verdict"]), ("", "Filled on paper"))
@@ -79,3 +80,61 @@ class BookTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+import quickrule
+
+
+class RuleMathTests(unittest.TestCase):
+    def walk(self, step, n=60, start=100000.0):
+        return [(NOW - 15 * (n - i), start * (1 + step * (1 if i % 2 else -1))) for i in range(n)]
+
+    def test_volatility_needs_enough_clean_samples(self):
+        self.assertIsNone(quickrule.per_second_vol(self.walk(0.0005, 10)))
+        v = quickrule.per_second_vol(self.walk(0.0005)); self.assertTrue(0 < v < 0.001)
+        gappy = [(NOW + i * 600, 100.0 + i) for i in range(60)]; self.assertIsNone(quickrule.per_second_vol(gappy))   # every gap too long to use
+
+    def test_fair_chance_moves_with_distance_and_time(self):
+        v = 0.0002
+        self.assertAlmostEqual(quickrule.fair_yes(100000, 100000, 600, v), 0.5, 2)
+        self.assertGreater(quickrule.fair_yes(100500, 100000, 600, v), 0.8); self.assertLess(quickrule.fair_yes(99500, 100000, 600, v), 0.2)
+        self.assertGreater(quickrule.fair_yes(100200, 100000, 60, v), quickrule.fair_yes(100200, 100000, 600, v))     # less time left, more certain
+        self.assertIsNone(quickrule.fair_yes(100, 100, 0, v)); self.assertIsNone(quickrule.fair_yes(100, 100, 60, None))
+
+    def mkt(self, **kw):
+        m = {"end": NOW + 600, "strike": 100000.0, "yes": 0.50, "bid": 0.49, "ask": 0.51}; m.update(kw); return m
+
+    def test_decide_bets_only_a_clear_gap_after_the_fee_and_ignores_wild_ones(self):
+        s = self.walk(0.0002)
+        call = quickrule.decide(self.mkt(), 100150, s, NOW, 0.035); self.assertEqual(call[0], "YES"); self.assertGreaterEqual(call[2], quickrule.MIN_EDGE)
+        self.assertEqual(quickrule.decide(self.mkt(), 99850, s, NOW, 0.035)[0], "NO")
+        self.assertIsNone(quickrule.decide(self.mkt(), 100000, s, NOW, 0.035))                         # a coin flip priced as one
+        self.assertIsNone(quickrule.decide(self.mkt(yes=0.10, bid=0.09, ask=0.11), 100150, s, NOW, 0.035))   # too far from the market: skip
+        self.assertIsNone(quickrule.decide(self.mkt(end=NOW + 60), 100150, s, NOW, 0.035))            # too close to the end
+        self.assertIsNone(quickrule.decide(self.mkt(strike=None), 100150, s, NOW, 0.035))
+
+
+class RuleBettorTests(BookBase, unittest.TestCase):
+    def setUp(self):
+        super().setUp()
+        self.price = [100000.0]
+        self.markets = [km("KXBTC15M-W-1", NOW + 600, floor_strike=100000.0, bid=0.49, ask=0.51), km("KXBTC15M-W-2", NOW + 1500, floor_strike=100000.0, bid=0.49, ask=0.51)]
+        self.p.prices = lambda sym: (self.price[0], self.t[0]) if sym == "BTC/USD" else None
+        for i in range(60):                                            # a warm-up of 15 second samples
+            self.t[0] = NOW - 900 + 15 * i; self.price[0] = 100000 * (1 + 0.0002 * (1 if i % 2 else -1)); self.p.sample(self.t[0])
+        self.t[0] = NOW; self.price[0] = 100150.0; self.p.quick_tick()
+
+    def test_it_bets_the_clear_gap_once_with_a_labelled_reason_and_the_higher_fee(self):
+        s = self.p.snapshot(); bets = s["open"]
+        self.assertTrue(len(bets) >= 1 and all(b["why"].startswith("Rule") for b in bets)); self.assertEqual(bets[0]["side"], "YES"); self.assertEqual(bets[0]["cost"], quickrule.STAKE)
+        self.assertAlmostEqual(bets[0]["shares"], 25 * (1 - 0.035) / 0.51, 3)
+        n = len(bets); self.p.quick_tick(); self.assertEqual(len(self.p.snapshot()["open"]), n)       # never the same market twice
+
+    def test_off_switch_cap_and_no_samples(self):
+        self.p.book.db.execute("DELETE FROM bets"); self.p.book.put("rule", {"on": False}); self.p.quick_tick(); self.assertEqual(self.p.snapshot()["open"], [])
+        self.p.act({"a": "rule_on", "on": True}); self.p.samples.clear(); self.p.quick_tick(); self.assertEqual(self.p.snapshot()["open"], [])      # no live price history: no bets
+        self.assertEqual(self.p.act({"a": "rule_on", "on": False})["on"], False)
+
+    def test_record_counts_only_settled_rule_bets(self):
+        self.t[0] = NOW + 1000; self.markets = [km("KXBTC15M-W-1", NOW + 600, result="yes", status="finalized", floor_strike=100000.0), km("KXBTC15M-W-2", NOW + 1500, result="yes", status="finalized", floor_strike=100000.0)]
+        self.p.quick_tick(); r = self.p.snapshot()["rule"]; self.assertEqual((r["on"], r["record"]["n"], r["record"]["won"]), (True, 2, 2)); self.assertGreater(r["record"]["pnl"], 0); self.assertIn("Too early", r["record"]["verdict"])

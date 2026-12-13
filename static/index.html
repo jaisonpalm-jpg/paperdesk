@@ -161,6 +161,7 @@ body:not(.resultsview) .resultsonly{display:none!important}body.resultsview .mai
 <div>Track record: the first estimate of each market is saved with the market's price at that moment, and both are scored when the market resolves. The error score runs from 0 (perfect) to 1, lower is better, and always guessing 50% scores 0.25. This is what decides whether the team should ever place bets on its own.</div></div></details></section>
 <section class="card" id="predbets"><h2>Your bets</h2><div id="predopen" class="col"></div><details id="predhist"><summary>Settled and sold</summary><div id="predhistrows" class="col"></div></details></section>
 <section class="card" id="predmk"><div class="group" id="predmode" role="group" aria-label="Market list"></div>
+<div id="predrule" class="col" style="display:none"><div class="small" id="predruletext"></div><div class="row" id="predrulerow"></div></div>
 <div class="predbar"><div class="group" id="predsort" role="group" aria-label="Sort markets"></div>
 <label class="small predstake">Stake $<input id="prstake" oninput="updatePay()" type="number" min="1" max="250" step="1" value="50" inputmode="decimal" aria-label="Stake per bet, dollars"></label></div>
 <div class="predbar"><div class="small mute" id="predscan"></div><div class="row" id="predscanrow"></div></div>
@@ -546,7 +547,12 @@ function predSorted(list){const a=[...list],e=m=>m.est?Math.abs(m.est.edge):-1;
   else if(predSort==='gap')a.sort((x,y)=>e(y)-e(x));
   return a}
 function payText(stake,price,fee){if(!(stake>=1)||!(price>0&&price<1))return '–';const w=stake*(1-fee)/price,p=w-stake;return usd(w)+' (+'+Math.round(p/stake*100)+'%)'}
-function updatePay(){const st=Number($('prstake').value),fee=(predData&&predData.fee)||0;document.querySelectorAll('#predmarkets .predpay').forEach(x=>{x.textContent='A $'+(st>=1?st:'…')+' bet pays '+payText(st,Number(x.dataset.y),fee)+' if YES wins, or '+payText(st,Number(x.dataset.n),fee)+' if NO wins'})}
+function updatePay(){const st=Number($('prstake').value);document.querySelectorAll('#predmarkets .predpay').forEach(x=>{const fee=predData?(x.dataset.q?predData.qfee:predData.fee)||0:0;x.textContent='A $'+(st>=1?st:'…')+' bet pays '+payText(st,Number(x.dataset.y),fee)+' if YES wins, or '+payText(st,Number(x.dataset.n),fee)+' if NO wins'})}
+function renderRule(d){
+  const box=$('predrule'),r=d.rule;box.style.display=predMode==='quick'&&r?'':'none';if(!r||predMode!=='quick')return;
+  const rc=r.record,money=v=>(v>=0?'+':'−')+usd(Math.abs(v));
+  set('predruletext','Rule bettor '+(r.on?'on':'off')+' · $'+r.stake+' a bet, '+r.n+' of '+r.max+' today. It compares each price with how far the live price is from the strike and how fast it moves. No AI, paper money only. '+(r.ready?'':'Warming up: it needs about 10 minutes of live prices before it bets. ')+(rc.n?'Settled '+rc.n+', won '+rc.won+', '+money(rc.pnl)+' on '+usd(rc.staked)+' staked. ':'')+rc.verdict);
+  const b=el('button',r.on?'Rule off':'Rule on','btn');b.style.minHeight='36px';b.onclick=async()=>{await predPost({a:'rule_on',on:!r.on});loadPredict()};$('predrulerow').replaceChildren(b)}
 function renderScan(d){
   const sc=d.scan;if(!sc)return;
   set('predscan',!d.team_ready?'Team scan needs an AI model and the Desk Lead on in Agents.':'Team scan '+(sc.on?'on':'off')+' · '+sc.n+' of '+sc.max+' estimates today'+(sc.found?' · '+sc.found+' disagree with the price':''));
@@ -563,7 +569,7 @@ function renderPredict(){
   const d=predData;if(!d||document.querySelector('#predictpage [data-armed]'))return;renderRecord(d);
   $('predmode').replaceChildren(...[['pop','Popular'],['quick','Quick crypto']].map(([k,w])=>{const c=el('button',w);c.setAttribute('aria-pressed',String(predMode===k));c.onclick=()=>{predMode=k;renderPredict();if(k==='quick')loadPredict()};return c}));
   $('predsort').style.display=predMode==='quick'?'none':'';$('predscan').parentElement.style.display=predMode==='quick'?'none':'';
-  $('predsort').replaceChildren(...PSORT.map(([k,w])=>{const c=el('button',w);c.setAttribute('aria-pressed',String(predSort===k));c.onclick=()=>{predSort=k;renderPredict()};return c}));renderScan(d);
+  $('predsort').replaceChildren(...PSORT.map(([k,w])=>{const c=el('button',w);c.setAttribute('aria-pressed',String(predSort===k));c.onclick=()=>{predSort=k;renderPredict()};return c}));renderScan(d);renderRule(d);
   const sum=$('predsum');sum.replaceChildren(...[['Account value',usd(d.equity)],['Since start',sgn(d.pnl),d.pnl>=0?'up':'down'],['Cash',usd(d.cash)],['Team record',d.record?d.record.n+' of '+d.record.need:'–']].map(([k,v,c])=>{const x=el('div');x.append(el('span',k,'small mute'),el('b',v,c||''));return x}));
   set('predwarn',d.error||(!d.at?'Loading the odds…':!d.fresh?'The odds are out of date, so new bets are paused.':''));
   $('predopen').replaceChildren(...(d.open.length?d.open.map(b=>{const box=el('div',null,'inset item');
@@ -578,7 +584,7 @@ function renderPredict(){
   $('predmarkets').replaceChildren(...(qk&&list.length&&!d.quick_fresh?[el('div','The short-market odds are out of date, so new bets are paused.','small down')]:[]),...(list.length?list.map(m=>{const box=el('div',null,'inset item'),q=el('div',null,'predq');
       if(m.url){const a=el('a',m.question);a.href=m.url;a.target='_blank';a.rel='noopener noreferrer';q.append(a)}else q.append(document.createTextNode(m.question));
       box.append(q,el('div',`${Math.round(m.yes*100)}% chance of yes · YES ${cents(m.yes)} · NO ${cents(1-m.yes)} · `+(qk?`${m.kind} · closes in ${leftText(m.end)}`:`traded ${usd(m.volume24h).replace(/\.\d\d$/,'')} today · ends ${endText(m.end)}`)+(Math.abs(m.move||0)>=.005?' · '+(m.move>0?'up ':'down ')+Math.round(Math.abs(m.move)*100)+' pts today':'')+(m.held?' · you hold '+m.held:''),'small mute'));
-      const pay=el('div',null,'small predpay');pay.dataset.y=m.ask;pay.dataset.n=1-m.bid;box.append(pay);
+      const pay=el('div',null,'small predpay');pay.dataset.y=m.ask;pay.dataset.n=1-m.bid;if(qk)pay.dataset.q='1';box.append(pay);
       const act=el('div',null,'predactions'),odds=oddsPanel(m);
       act.append(predBuy(m,'YES','Buy YES '+cents(m.ask)),predBuy(m,'NO','Buy NO '+cents(1-m.bid)));
       if(m.est&&m.est.side)act.append(predBuy(m,m.est.side,'Team: '+m.est.side,'t'));

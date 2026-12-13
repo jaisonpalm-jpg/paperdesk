@@ -1,0 +1,48 @@
+"""A plain rule for the short Kalshi crypto markets. No AI: it compares the market's price with the chance that a random walk, at the
+recent speed of the live price, ends above the strike. It only ever makes paper bets, and its record is kept apart so it can be judged."""
+import math
+
+STAKE = 25.0          # dollars per bet
+MIN_EDGE = 0.07       # the rule's chance must beat what you pay by this much, after the paper fee
+MAX_GAP = 0.30        # a rule chance more than this far from the market is more likely a data problem than a bargain: skip
+MAX_OPEN = 4
+PER_DAY = 40
+MIN_LEFT, MAX_LEFT = 180, 3600       # seconds to close
+MIN_SAMPLES, SAMPLE_SPAN = 40, 3600  # samples needed, and how far back they count
+MAX_AGE = 45                         # the live price must be at least this fresh
+ASSETS = {"Bitcoin": "BTC/USD", "Ethereum": "ETH/USD"}
+
+
+def cdf(x):
+    return 0.5 * (1 + math.erf(x / math.sqrt(2)))
+
+
+def per_second_vol(samples):
+    """Standard deviation of the log price per square-root second, from [(time, price), ...] oldest first. None if there is too little to go on."""
+    if len(samples) < MIN_SAMPLES: return None
+    var = span = 0.0
+    for (t0, p0), (t1, p1) in zip(samples, samples[1:]):
+        dt = t1 - t0
+        if dt <= 0 or p0 <= 0 or p1 <= 0 or dt > 120: continue      # a gap this long would smear one big move over a lot of time
+        var += math.log(p1 / p0) ** 2; span += dt
+    if span < 300: return None
+    return math.sqrt(var / span)
+
+
+def fair_yes(price, strike, left, vol):
+    """Chance the price is above the strike when the market closes, if it moves like a random walk with no drift."""
+    if price <= 0 or strike <= 0 or left <= 0 or not vol: return None
+    if vol * math.sqrt(left) < 1e-9: return 1.0 if price >= strike else 0.0
+    return cdf(math.log(price / strike) / (vol * math.sqrt(left)))
+
+
+def decide(m, price, samples, now, fee):
+    """Returns (side, fair chance of yes, edge) or None. m is one quick market; price is the live price of its coin."""
+    left = m["end"] - now
+    if not MIN_LEFT <= left <= MAX_LEFT or not m.get("strike"): return None
+    fair = fair_yes(price, m["strike"], left, per_second_vol(samples))
+    if fair is None or abs(fair - m["yes"]) > MAX_GAP: return None
+    yes_cost, no_cost = m["ask"] / (1 - fee), (1 - m["bid"]) / (1 - fee)    # what a dollar of payout really costs after the fee
+    ey, en = fair - yes_cost, (1 - fair) - no_cost
+    side, edge = ("YES", ey) if ey >= en else ("NO", en)
+    return (side, fair, edge) if edge >= MIN_EDGE else None
