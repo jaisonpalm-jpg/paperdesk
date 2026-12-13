@@ -5,7 +5,7 @@ import re
 
 DAY_LOSS = 150.0       # paper dollars a rule may lose in one UTC day before it pauses itself
 LOSS_STREAK = 6        # settled bets lost in a row before it pauses itself
-MIN_REVIEW = 8         # settled bets needed before the team is asked to review
+MIN_REVIEW = 8; LONG_RECORD = 30         # settled bets needed before the team is asked to review
 
 # kind -> name -> (default, lowest, highest, plain-words meaning)
 SPEC = {
@@ -48,11 +48,16 @@ def valid_changes(kind, changes):
 
 
 def pause_reason(done, now_day_start, since=0):
-    """done: settled bets, newest first, each with status/cost/payout/closed. Returns why the rule should pause, or ''."""
+    """done: settled bets, newest first, each with status/cost/payout/closed. Returns why the rule should pause, or ''.
+    Pauses on: 6 lost in a row; or 6+ losses today with $150 down today; or, while the record is still short (under 30 settled),
+    6+ losses with no profit overall. A long record (30+) is never paused by its total number of losses."""
     done = [b for b in done if (b.get("closed") or 0) > since]
-    today = sum((b["payout"] or 0) - b["cost"] for b in done if (b.get("closed") or 0) >= now_day_start)
-    if today <= -DAY_LOSS: return f"It lost ${-today:,.0f} of paper money today."
+    pnl = lambda bs: sum((b["payout"] or 0) - b["cost"] for b in bs)
+    today = [b for b in done if (b.get("closed") or 0) >= now_day_start]
+    if sum(1 for b in today if b["status"] == "lost") >= LOSS_STREAK and pnl(today) <= -DAY_LOSS: return f"It lost ${-pnl(today):,.0f} of paper money today, with {LOSS_STREAK}+ losing bets."
     if len(done) >= LOSS_STREAK and all(b["status"] == "lost" for b in done[:LOSS_STREAK]): return f"It lost its last {LOSS_STREAK} settled bets in a row."
+    if len(done) < LONG_RECORD and sum(1 for b in done if b["status"] == "lost") >= LOSS_STREAK and pnl(done) <= 0:
+        return f"It has lost {sum(1 for b in done if b['status'] == 'lost')} of its first {len(done)} bets and is not in profit."
     return ""
 
 

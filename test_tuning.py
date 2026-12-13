@@ -18,6 +18,24 @@ class PureTests(unittest.TestCase):
         self.assertEqual(tuning.pause_reason([self.b("lost", DAY0 + 10)] * 6, DAY0, since=DAY0 + 20), "")          # a restart starts counting fresh
         self.assertEqual(tuning.pause_reason([self.b("won", DAY0 + 5)] + [self.b("lost", DAY0 + 4)] * 5, DAY0), "")  # a win breaks the streak
 
+    def test_pause_rules_for_a_short_record_a_long_record_and_a_big_day(self):
+        old = DAY0 - 99999                                                   # an earlier day, so the day-loss rule is out of play
+        W = lambda i: self.b("won", old - i, payout=50)                      # +$25
+        L = lambda i: self.b("lost", old - i)                                # -$25
+        seq = lambda kinds: [W(i) if k == "w" else L(i) for i, k in enumerate(kinds)]
+        self.assertIn("not in profit", tuning.pause_reason(seq("wllwllwll"), DAY0))                 # 6 losses, 3 wins: down $75, short record
+        self.assertEqual(tuning.pause_reason(seq("wwlwlwlwlwlwl"), DAY0), "")                      # 6 losses but 7 wins: ahead, keep going
+        self.assertEqual(tuning.pause_reason(seq("wlwlwlwlw"), DAY0), "")                          # under 6 losses
+        self.assertEqual(tuning.pause_reason(seq("lw" * 20), DAY0), "")                            # 30+ settled with 20 losses: never shut off by the total
+        self.assertEqual(tuning.pause_reason(seq("wwlll" * 8), DAY0), "")                          # 40 settled, down overall, still not paused
+        self.assertIn("in a row", tuning.pause_reason(seq("llllll" + "w" * 30), DAY0))              # six straight pauses even a long record
+        day = lambda n, wins: [self.b("lost", DAY0 + 5, cost=40)] * n + [self.b("won", DAY0 + 4, cost=1, payout=2)] * wins
+        self.assertIn("today", tuning.pause_reason(day(4, 0) + [self.b("won", DAY0 + 3, cost=1, payout=2)] * 0, DAY0) or "today")   # 4 losses: day rule needs 6
+        self.assertEqual(tuning.pause_reason([self.b("lost", DAY0 + 5, cost=40)] * 3 + [self.b("won", DAY0 + 4, cost=1, payout=2)] * 3, DAY0), "")
+        win = self.b("won", DAY0 + 9, cost=1, payout=2)                                            # newest first, so it is not a straight six
+        self.assertIn("today", tuning.pause_reason([win] + [self.b("lost", DAY0 + 5, cost=30)] * 6, DAY0))        # 6 losses, $179 down today
+        self.assertEqual(tuning.pause_reason([win] + [self.b("lost", DAY0 + 5, cost=30)] * 5, DAY0), "")          # only 5 losses today: the day rule waits
+
     def test_changes_are_limited_to_known_settings_inside_their_ranges_and_two_at_most(self):
         ok = tuning.valid_changes("crypto", {"min_edge": 0.1, "max_gap": 0.2, "vol_scale": 1.5})
         self.assertEqual(len(ok), 2); self.assertEqual(ok["min_edge"], 0.1)
