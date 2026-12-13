@@ -12,6 +12,7 @@ import time
 import urllib.parse
 import kalshi
 import quickrule
+import weather
 from datetime import datetime, timezone
 
 GAMMA = "https://gamma-api.polymarket.com/markets"
@@ -233,6 +234,7 @@ class Predict:
     def __init__(self, book, get_json, team=None, now=time.time, log=print, prices=None, candles=None):
         self.book, self.get_json, self.team, self.now, self.log, self.prices, self.candles = book, get_json, team, now, log, prices, candles
         self.samples = {}
+        self.wx = weather.NYTemp(get_json, lambda: self.now())
         self.lock = threading.RLock()
         self.feed, self.feed_at, self.marks, self.marks_at, self.error, self.warned = [], 0.0, {}, 0.0, "", False
         self.hist = {}
@@ -269,6 +271,7 @@ class Predict:
         try:
             self.sample(now)
             self.rule_step(now)
+            self.weather_step(now)
         except Exception as e:
             self.log(f"Predictions problem: rule bettor: {type(e).__name__} {e}", flush=True)
         try:
@@ -508,8 +511,8 @@ class Predict:
         self.book.put("rule", st)
         return placed
 
-    def rule_record(self):
-        done = [b for b in self.book.bets("done", 500) if b["market"].startswith(kalshi.PREFIX) and str(b.get("why", "")).startswith("Rule")]
+    def rule_record(self, prefix="Rule"):
+        done = [b for b in self.book.bets("done", 500) if b["market"].startswith(kalshi.PREFIX) and str(b.get("why", "")).startswith(prefix)]
         won = [b for b in done if b["status"] == "won"]
         pnl = sum((b["payout"] or 0) - b["cost"] for b in done)
         staked = sum(b["cost"] for b in done)
@@ -518,6 +521,44 @@ class Predict:
         out["verdict"] = (f"Too early: {n} of {MIN_RECORD} bets have settled." if n < MIN_RECORD else
                           ("Ahead on paper so far, after a 3.5% fee. Keep watching: this is a small sample." if pnl > 0 else "Not making money on paper. Not worth trusting yet."))
         return out
+
+    # --- the temperature bettor ---
+    def weather_state(self):
+        st = self.book.get("wx", {})
+        day = datetime.fromtimestamp(self.now(), timezone.utc).strftime("%Y-%m-%d")
+        return {"on": st.get("on", True), "day": day, "n": st.get("n", 0) if st.get("day") == day else 0, "seen": st.get("seen", [])[-300:]}
+
+    def set_weather(self, on):
+        st = self.weather_state(); st["on"] = bool(on); self.book.put("wx", st)
+        return {"error": "", "on": st["on"]}
+
+    def weather_step(self, now):
+        st = self.weather_state()
+        with self.lock: temps = [m for m in self.qfeed if m.get("range")]
+        if not temps or now - self.qfeed_at > QSTALE: return 0
+        exp = self.wx.expected(now)
+        self.wx_last = exp
+        if not st["on"] or not exp or st["n"] >= weather.PER_DAY: return 0
+        opened = self.book.bets("open")
+        mine = [b for b in opened if str(b.get("why", "")).startswith("Weather")]
+        held = {b["market"] for b in opened}
+        placed = 0
+        for m in temps:
+            if len(mine) + placed >= weather.MAX_OPEN or st["n"] >= weather.PER_DAY: break
+            if m["id"] in held or m["id"] in st["seen"]: continue
+            call = weather.decide(m, exp, QFEE)
+            if not call: continue
+            side, fair, edge = call
+            r = self.book.buy(m, side, weather.STAKE, now, True, f"Weather: forecast high {exp['mu']:.0f}°F gives {fair:.0%} for this range vs {m['yes']:.0%} in the market")
+            st["seen"].append(m["id"])
+            if r.get("verdict") == "Filled on paper": st["n"] += 1; placed += 1
+        self.book.put("wx", st)
+        return placed
+
+    def weather_status(self):
+        st, e = self.weather_state(), getattr(self, "wx_last", None)
+        text = (f"Forecast high {e['mu']:.0f}°F" + (f", {e['seen']:.0f}°F recorded so far" if e["seen"] is not None else "") + " in Central Park.") if e else (self.wx.error and "The weather data could not be loaded right now.") or ""
+        return {"on": st["on"], "n": st["n"], "max": weather.PER_DAY, "stake": weather.STAKE, "now": text, "record": self.rule_record("Weather")}
 
     def rule_status(self):
         st = self.rule_state()
@@ -576,13 +617,14 @@ class Predict:
                 "open": rows, "history": [{**b, "pnl": (b["payout"] or 0) - b["cost"]} for b in self.book.bets("done", 15)],
                 "markets": [{**m, "est": ests.get(m["id"]), "held": held.get(m["id"])} for m in feed],
                 "quick": [{**m, "held": held.get(m["id"])} for m in quick], "quick_fresh": now - quick_at <= QSTALE, "quick_error": qerror, "now": now,
-                "record": self.record(), "limits": LIMITS, "fee": FEE, "qfee": QFEE, "rule": self.rule_status(), "scan": {k: v for k, v in self.scan_state().items() if k in ("on", "last", "n", "found")} | {"max": SCAN_DAY}, "team_ready": bool(t and t.configured() and t.is_on("lead"))}
+                "record": self.record(), "limits": LIMITS, "fee": FEE, "qfee": QFEE, "rule": self.rule_status(), "weather": self.weather_status(), "scan": {k: v for k, v in self.scan_state().items() if k in ("on", "last", "n", "found")} | {"max": SCAN_DAY}, "team_ready": bool(t and t.configured() and t.is_on("lead"))}
 
     def act(self, body):
         now, a = self.now(), body.get("a")
         if a == "ask": return self.estimate(str(body.get("id")))
         if a == "scan_on": return self.set_scan(body.get("on"))
         if a == "rule_on": return self.set_rule(body.get("on"))
+        if a == "weather_on": return self.set_weather(body.get("on"))
         if a == "scan_now": return self.scan(force=True)
         if a == "buy":
             m, fresh = self.market(str(body.get("id")))

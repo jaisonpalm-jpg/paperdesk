@@ -1,12 +1,14 @@
 """Kalshi's short crypto markets (15 minute, hourly, daily), read from its public market data. No key, no account, nothing can be traded:
 the paper book in predict.py keeps the bets. Prices are dollars between 0 and 1, like Polymarket's."""
+import re
 import urllib.parse
 from datetime import datetime, timezone
 
 BASE = "https://external-api.kalshi.com/trade-api/v2/markets"
 # series ticker -> (asset, label, how many to list)
 SERIES = {"KXBTC15M": ("Bitcoin", "15 min", 2), "KXETH15M": ("Ethereum", "15 min", 2), "KXSOL15M": ("Solana", "15 min", 2),
-          "KXBTC": ("Bitcoin", "1 hour", 3), "KXETH": ("Ethereum", "1 hour", 3), "KXBTCD": ("Bitcoin", "daily", 3), "KXETHD": ("Ethereum", "daily", 3)}
+          "KXBTC": ("Bitcoin", "1 hour", 3), "KXETH": ("Ethereum", "1 hour", 3), "KXBTCD": ("Bitcoin", "daily", 3), "KXETHD": ("Ethereum", "daily", 3),
+          "KXHIGHNY": ("NYC high temperature", "daily temp", 12)}
 PREFIX = "K:"
 SOURCE_OK = lambda ticker: bool(ticker) and all(c.isalnum() or c in "-_." for c in ticker) and len(ticker) < 80
 
@@ -35,12 +37,33 @@ def moment(s):
         return None
 
 
+MONTHS = {m: i + 1 for i, m in enumerate("JAN FEB MAR APR MAY JUN JUL AUG SEP OCT NOV DEC".split())}
+
+
+def temp_range(m):
+    """(low, high, 'YYYY-MM-DD') for a temperature market from its wording, with None for an open end; None if it cannot be read."""
+    text = " ".join(str(m.get(k) or "") for k in ("yes_sub_title", "title", "subtitle"))
+    d = re.search(r"-(\d\d)([A-Z]{3})(\d\d)(?:-|$)", str(m.get("ticker", "")))
+    if not d or d.group(2) not in MONTHS: return None
+    day = f"{2000 + int(d.group(1))}-{MONTHS[d.group(2)]:02d}-{d.group(3)}"
+    b = re.search(r"(-?\d+)\s*°?\s*(?:to|-)\s*(-?\d+)", text)
+    if b and int(b.group(1)) <= int(b.group(2)): return int(b.group(1)), int(b.group(2)), day
+    a = re.search(r"(-?\d+)\s*°?\s*or\s*(?:above|higher|more|warmer)", text)
+    if a: return int(a.group(1)), None, day
+    c = re.search(r"(-?\d+)\s*°?\s*or\s*(?:below|lower|less|colder)", text)
+    if c: return None, int(c.group(1)), day
+    return None
+
+
 def parse(m, series, now):
     """One Kalshi market as the same plain dict predict.parse_market makes, or None if it is not a simple above-the-price market."""
     if not isinstance(m, dict) or series not in SERIES or not SOURCE_OK(m.get("ticker")): return None
     asset, label, _ = SERIES[series]
     stype, strike, end = str(m.get("strike_type") or "greater"), num(m.get("floor_strike")), moment(m.get("close_time"))
-    if strike is None or end is None or not stype.startswith("greater"): return None
+    rng = temp_range(m) if label == "daily temp" else None
+    if label == "daily temp":
+        if rng is None or end is None: return None
+    elif strike is None or end is None or not stype.startswith("greater"): return None
     bid, ask, last = dollars(m, "yes_bid"), dollars(m, "yes_ask"), dollars(m, "last_price")
     result = str(m.get("result") or "").lower()
     status = str(m.get("status") or "").lower()
@@ -51,7 +74,9 @@ def parse(m, series, now):
     else: return None
     if bid is None or ask is None or not 0 <= bid <= ask <= 1: bid, ask = max(0.0, yes - 0.01), min(1.0, yes + 0.01)
     vol = num(m.get("volume_24h_fp")) or num(m.get("volume_24h")) or num(m.get("volume_fp")) or num(m.get("volume")) or 0.0
-    return {"id": PREFIX + str(m["ticker"]), "token": "", "src": "kalshi", "kind": label, "asset": asset, "strike": strike, "question": f"{asset} above ${strike:,.2f} when this {label} market closes?",
+    return {"id": PREFIX + str(m["ticker"]), "token": "", "src": "kalshi", "kind": label, "asset": asset, "strike": strike if rng is None else None, "question": (f"{asset} above ${strike:,.2f} when this {label} market closes?" if rng is None else
+                                                                 f"NYC high on {rng[2]}: " + (f"{rng[0]}° or above" if rng[1] is None else f"{rng[1]}° or below" if rng[0] is None else f"{rng[0]}° to {rng[1]}°") + "?"),
+            "range": rng,
             "yes": yes, "bid": bid, "ask": ask, "volume24h": vol, "move": 0.0, "liquidity": num(m.get("open_interest_fp")) or num(m.get("open_interest")) or 0.0,
             "end": end, "closed": closed, "active": status in ("active", "open", ""), "accepting": not closed,
             "url": "https://kalshi.com/markets/" + urllib.parse.quote(series.lower())}
@@ -66,7 +91,8 @@ def fetch_quick(get_json, now):
         except Exception:
             continue                                     # one series being down must not hide the others
         got = [m for m in (parse(r, series, now) for r in raw) if m and not m["closed"] and 0.03 <= m["yes"] <= 0.97 and m["end"] - now <= 40 * 3600]
-        if label in ("1 hour", "daily"):
+        if label == "daily temp": got.sort(key=lambda m: (m["end"], (m["range"][0] if m["range"][0] is not None else -999)))
+        elif label in ("1 hour", "daily"):
             soonest = min((m["end"] for m in got), default=None)
             got = sorted((m for m in got if m["end"] == soonest), key=lambda m: abs(m["yes"] - 0.5))
         else:
