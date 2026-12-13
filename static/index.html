@@ -106,6 +106,8 @@ body:not(.journalview) .journalonly,body:not(.calview) .calonly{display:none!imp
 .stats{grid-template-columns:repeat(5,minmax(0,1fr));gap:14px}.floorcard #halt{margin-top:4px}
 @media (max-width:900px){.stats{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media (max-width:600px){.stats{display:grid!important;grid-template-columns:1fr;order:3!important}.stats .card:not(.statbal){display:none}}
+#topband{display:grid;gap:18px;margin-bottom:18px}body.watching #topband,body.settingsview #topband,body.newsview #topband,body.predictview #topband,body.teamview #topband,body.journalview #topband,body.calview #topband{display:none}
+.strip a{color:var(--accent)}
 </style></head><body><div class="wrap" id="top">
 <header class="card row" style="padding:10px 18px">
 <div class="row"><h1>Agent Desk</h1><nav aria-label="Main"><a href="#top">Desk</a><a href="#agents">Agents</a><a href="#predict">Predict</a><a href="#watch">Watchlist</a><a href="#headlines">News</a><a href="#journal">Journal</a><a href="#calendar">Calendar</a><a href="#settings">Settings</a></nav></div>
@@ -161,12 +163,14 @@ body:not(.journalview) .journalonly,body:not(.calview) .calonly{display:none!imp
 <button class="btn" id="lockunlock" hidden>Ask to unlock</button><div class="small" id="lockmsg" role="status"></div></section>
 <section class="card"><h2>Account</h2><div class="small mute">Paper money only. Sign out here on a shared device.</div><a class="btn" style="display:inline-flex;align-items:center;justify-self:start;width:fit-content" href="/logout">Sign out</a></section>
 </main>
-<div class="layout">
-<div class="main">
+<div id="topband">
 <a class="ticker" id="ticker" href="#agents" aria-label="Latest alerts. Tap for the full list."><div class="tkrun" id="tkrun"></div></a>
-<section class="card col teamonly alertscard" id="alertscard" aria-label="Alerts"><div class="row"><h2>Alerts</h2><span class="small mute" id="alertpush"></span></div><div id="alertlist"></div></section>
 <section class="card strip" id="strip" aria-label="Team today"><div class="row"><div class="small mute">Team today</div><a class="small" href="#agents">Chat and roles →</a></div><div id="stripline" role="status">Waiting for the first decision…</div></section>
 <section class="card col review" id="review"><h2>Decision review</h2><div class="mute" id="why">No decision yet.</div><div class="inset"><div class="kv"><span>Order</span><span id="rorder">–</span></div><div class="kv"><span>Fill price</span><span id="rprice">–</span></div><div class="kv"><span>Risk gate</span><strong id="rgate">–</strong></div></div><div class="inset"><strong>Exit rules</strong><div class="small mute" id="exits">–</div><div id="position">–</div></div></section>
+</div>
+<div class="layout">
+<div class="main">
+<section class="card col teamonly alertscard" id="alertscard" aria-label="Alerts"><div class="row"><h2>Alerts</h2><span class="small mute" id="alertpush"></span></div><div id="alertlist"></div></section>
 <section class="card col teamonly" id="recapcard" aria-label="Daily recap"><div class="row"><h2>Daily recap</h2><button class="btn" id="recapbtn" style="min-height:36px;padding:0 14px">Write one now</button></div>
 <div id="recaplatest"><div class="small mute">The team writes one each evening (9 pm Eastern in winter). Tap the button to see one now.</div></div>
 <details id="recapold" hidden><summary>Earlier recaps</summary><div id="recapolds" class="col"></div></details><div class="small" id="recapmsg" role="status"></div></section>
