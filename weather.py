@@ -1,11 +1,20 @@
-"""New York's daily high temperature, for Kalshi's "highest temperature in NYC" markets. Public National Weather Service data, no key.
-The markets settle on the Central Park maximum in the NWS climate report, a whole number of degrees Fahrenheit."""
+"""Daily high temperatures, for Kalshi's "highest temperature in <city>" markets. Public National Weather Service data, no key.
+Each market settles on one named station's maximum for the day, a whole number of degrees Fahrenheit (New York: Central Park; Chicago: Midway)."""
 import math
 import time
 from datetime import datetime, timedelta, timezone
 
-POINT = "https://api.weather.gov/points/40.7812,-73.9665"      # Central Park
-OBS = "https://api.weather.gov/stations/KNYC/observations?limit=40"
+# key -> Kalshi series, the station it settles on, where to ask for the forecast, and the plain-time offset from UTC (hours) and whether the city uses daylight time
+CITIES = {
+    "NYC": {"name": "NYC", "series": "KXHIGHNY", "station": "KNYC", "lat": 40.7812, "lon": -73.9665, "off": -5, "dst": True},
+    "CHI": {"name": "Chicago", "series": "KXHIGHCHI", "station": "KMDW", "lat": 41.7868, "lon": -87.7522, "off": -6, "dst": True},
+    "MIA": {"name": "Miami", "series": "KXHIGHMIA", "station": "KMIA", "lat": 25.7959, "lon": -80.2870, "off": -5, "dst": True},
+    "PHL": {"name": "Philadelphia", "series": "KXHIGHPHIL", "station": "KPHL", "lat": 39.8744, "lon": -75.2424, "off": -5, "dst": True},
+    "DEN": {"name": "Denver", "series": "KXHIGHDEN", "station": "KDEN", "lat": 39.8561, "lon": -104.6737, "off": -7, "dst": True},
+    "LAX": {"name": "Los Angeles", "series": "KXHIGHLAX", "station": "KLAX", "lat": 33.9425, "lon": -118.4081, "off": -8, "dst": True},
+    "AUS": {"name": "Austin", "series": "KXHIGHAUS", "station": "KAUS", "lat": 30.1944, "lon": -97.6700, "off": -6, "dst": True},
+    "PHX": {"name": "Phoenix", "series": "KXHIGHTPHX", "station": "KPHX", "lat": 33.4343, "lon": -112.0116, "off": -7, "dst": False},
+}
 UA = "paperdesk paper-trading (personal project)"
 FORECAST_EVERY, OBS_EVERY, GRID_EVERY = 600, 300, 86400
 
@@ -18,9 +27,9 @@ def is_dst(utc):
     return mar.timestamp() <= utc < nov.timestamp()
 
 
-def local(utc):
-    """New York wall-clock time as a plain datetime."""
-    return datetime.fromtimestamp(utc + (-4 if is_dst(utc) else -5) * 3600, timezone.utc).replace(tzinfo=None)
+def local(utc, off=-5, dst=True):
+    """Wall-clock time in a US zone (default New York) as a plain datetime."""
+    return datetime.fromtimestamp(utc + (off + 1 if dst and is_dst(utc) else off) * 3600, timezone.utc).replace(tzinfo=None)
 
 
 def cdf(x):
@@ -54,9 +63,11 @@ def f_of(c):
     return c * 9 / 5 + 32
 
 
-class NYTemp:
-    def __init__(self, get_json, now=time.time):
-        self.get_json, self.now = get_json, now
+class CityTemp:
+    def __init__(self, get_json, now=time.time, city="NYC"):
+        self.get_json, self.now, self.city = get_json, now, CITIES[city]
+        self.point = f"https://api.weather.gov/points/{self.city['lat']},{self.city['lon']}"
+        self.obs_url = f"https://api.weather.gov/stations/{self.city['station']}/observations?limit=40"
         self.hourly_url, self.grid_at, self.fc, self.fc_at, self.ob, self.ob_at = None, 0.0, [], 0.0, [], 0.0
         self.error = ""
 
@@ -66,7 +77,7 @@ class NYTemp:
     def forecast(self, now):
         if self.fc and now - self.fc_at < FORECAST_EVERY: return self.fc
         if not self.hourly_url or now - self.grid_at > GRID_EVERY:
-            self.hourly_url = (self.get(POINT).get("properties") or {}).get("forecastHourly"); self.grid_at = now
+            self.hourly_url = (self.get(self.point).get("properties") or {}).get("forecastHourly"); self.grid_at = now
         if not self.hourly_url or not str(self.hourly_url).startswith("https://api.weather.gov/"): raise ValueError("no hourly forecast address")
         out = []
         for p in (self.get(self.hourly_url).get("properties") or {}).get("periods") or []:
@@ -81,7 +92,7 @@ class NYTemp:
     def observed(self, now):
         if self.ob and now - self.ob_at < OBS_EVERY: return self.ob
         out = []
-        for f in self.get(OBS).get("features") or []:
+        for f in self.get(self.obs_url).get("features") or []:
             p = f.get("properties") or {}
             v = (p.get("temperature") or {}).get("value")
             try:
@@ -100,9 +111,10 @@ class NYTemp:
         except Exception as e:
             self.error = f"{type(e).__name__} {e}"
             return None
-        lt = local(now); today = lt.date()
-        seen = max((v for t, v in ob if local(t).date() == today), default=None)
-        rest = [v for t, v in fc if local(t).date() == today and t >= now - 3600]
+        c = self.city
+        lt = local(now, c["off"], c["dst"]); today = lt.date()
+        seen = max((v for t, v in ob if local(t, c["off"], c["dst"]).date() == today), default=None)
+        rest = [v for t, v in fc if local(t, c["off"], c["dst"]).date() == today and t >= now - 3600]
         if not rest and seen is None: return None
         mu = max(rest) if rest else seen
         sigma = sigma_for(lt.hour, bool(rest)) * sigma_scale
@@ -110,7 +122,12 @@ class NYTemp:
         return {"date": today.isoformat(), "mu": mu, "sigma": sigma, "seen": seen, "dist": d} if d else None
 
 
-STAKE, MIN_EDGE, MAX_GAP, PER_DAY, MAX_OPEN = 25.0, 0.08, 0.35, 6, 6
+class NYTemp(CityTemp):
+    def __init__(self, get_json, now=time.time):
+        super().__init__(get_json, now, "NYC")
+
+
+STAKE, MIN_EDGE, MAX_GAP, PER_DAY, MAX_OPEN = 25.0, 0.08, 0.35, 12, 10
 
 
 def decide(m, exp, fee, p=None):

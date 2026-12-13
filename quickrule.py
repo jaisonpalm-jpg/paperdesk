@@ -11,6 +11,11 @@ MIN_LEFT, MAX_LEFT = 180, 3600       # seconds to close
 MIN_SAMPLES, SAMPLE_SPAN = 40, 3600  # samples needed, and how far back they count
 MAX_AGE = 45                         # the live price must be at least this fresh
 ASSETS = {"Bitcoin": "BTC/USD", "Ethereum": "ETH/USD"}
+# hourly index markets: Kalshi's market name -> the fund the desk prices, whose moves stand in for the index
+INDEX = {"S&P 500": "SPY", "Nasdaq-100": "QQQ"}
+INDEX_AGE = 150       # the fund's latest quote must be at least this fresh (the stock desk polls more slowly than the crypto one)
+INDEX_SPAN = 4800     # seconds of quotes kept: an hour of market plus the lead-in
+INDEX_STAKE, INDEX_PER_DAY, INDEX_MAX_OPEN = 25.0, 12, 3
 
 
 def cdf(x):

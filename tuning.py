@@ -14,11 +14,16 @@ SPEC = {
                "vol_scale": (1.0, 0.7, 2.5, "multiplier on how fast the rule thinks the price moves; above 1 makes it less sure"),
                "min_left": (180, 60, 900, "seconds before close when it stops betting"),
                "max_left": (3600, 600, 3600, "it only bets when at most this many seconds remain")},
+    "stocks": {"min_edge": (0.08, 0.04, 0.20, "how much better than the price the rule's chance must be before it bets"),
+               "max_gap": (0.30, 0.10, 0.40, "skip a market when the rule's chance is this far from the market's"),
+               "vol_scale": (1.0, 0.7, 2.5, "multiplier on how fast the rule thinks the index moves; above 1 makes it less sure"),
+               "min_left": (300, 120, 900, "seconds before the hour ends when it stops betting"),
+               "max_left": (3000, 600, 3500, "it only bets when at most this many seconds remain")},
     "weather": {"min_edge": (0.08, 0.04, 0.25, "how much better than the price the rule's chance must be before it bets"),
                 "max_gap": (0.35, 0.10, 0.50, "skip a market when the rule's chance is this far from the market's"),
                 "sigma_scale": (1.0, 0.7, 2.5, "multiplier on how far the forecast high may be off; above 1 makes it less sure")},
 }
-REVIEW = ("You review a small paper-trading rule that bets on short crypto or temperature markets using plain math, no AI. "
+REVIEW = ("You review a small paper-trading rule that bets on short crypto, stock index or daily temperature markets using plain math, no AI. "
           "You are given statistics of its settled bets: how often it won against what its own chance said, by size of edge and by time left. "
           "Explain in plain words, in under 300 characters, the most likely reason it is losing, or say it is doing fine or that the sample is too small. "
           "You may suggest changes only to the settings listed, only within the ranges given, and only when the numbers point at them; with fewer than 20 settled bets prefer no change. "

@@ -161,7 +161,13 @@ body:not(.resultsview) .resultsonly{display:none!important}body.resultsview .mai
 <div>Track record: the first estimate of each market is saved with the market's price at that moment, and both are scored when the market resolves. The error score runs from 0 (perfect) to 1, lower is better, and always guessing 50% scores 0.25. This is what decides whether the team should ever place bets on its own.</div></div></details></section>
 <section class="card" id="predbets"><h2>Your bets</h2><div id="predopen" class="col"></div><details id="predhist"><summary>Settled and sold</summary><div id="predhistrows" class="col"></div></details></section>
 <section class="card" id="predmk"><div class="group" id="predmode" role="group" aria-label="Market list"></div>
-<div id="predrule" class="col" style="display:none"><div class="small" id="predruletext"></div><div class="row" id="predrulerow"></div><div id="predruletune" class="col"></div><div class="small" id="predwxtext"></div><div class="row" id="predwxrow"></div><div id="predwxtune" class="col"></div></div>
+<div class="group" id="predgroup" role="group" aria-label="Kind of quick market" style="display:none"></div>
+<div class="group" id="predcity" role="group" aria-label="City" style="display:none"></div>
+<div id="predrule" class="col" style="display:none">
+<div id="predrulecrypto" class="col"><div class="small" id="predruletext"></div><div class="row" id="predrulerow"></div><div id="predruletune" class="col"></div></div>
+<div id="predrulewx" class="col"><div class="small" id="predwxtext"></div><div class="row" id="predwxrow"></div><div id="predwxtune" class="col"></div></div>
+<div id="predrulestock" class="col"><div class="small" id="predstext"></div><div class="row" id="predsrow"></div><div id="predstune" class="col"></div></div>
+<div id="predruleeco" class="small mute"></div></div>
 <div class="predbar"><div class="group" id="predsort" role="group" aria-label="Sort markets"></div>
 <label class="small predstake">Stake $<input id="prstake" oninput="updatePay()" type="number" min="1" max="250" step="1" value="50" inputmode="decimal" aria-label="Stake per bet, dollars"></label></div>
 <div class="predbar"><div class="small mute" id="predscan"></div><div class="row" id="predscanrow"></div></div>
@@ -560,7 +566,8 @@ function oddsPanel(m){
   chips.hidden=!predOpen.has(m.id);if(predOpen.has(m.id)){paint();drawOdds(m.id,host);btn.textContent='Hide chart'}
   box.style.display=predOpen.has(m.id)?'':'none';
   box.append(chips,host);return {btn,box}}
-let predSort='vol',predMode='pop';
+let predSort='vol',predMode='pop',predGroup='crypto',predCity='';
+const PGROUPS=[['crypto','Crypto'],['temp','Temperature'],['stocks','Stocks'],['economy','Economy']],gOf=m=>m.group||'crypto';
 const leftText=t=>{const s=Math.round(t-Date.now()/1000);return s<=0?'closing now':s<90?s+' sec':s<5400?Math.round(s/60)+' min':s<172800?Math.round(s/3600)+' h':Math.round(s/86400)+' days'};
 const PSORT=[['vol','Most traded'],['move','Biggest move today'],['soon','Ending soon'],['gap','Team disagrees most']];
 function predSorted(list){const a=[...list],e=m=>m.est?Math.abs(m.est.edge):-1;
@@ -585,13 +592,19 @@ function tuneBlock(kind,r){
   box.append(rb);if(!r.reviewable)box.append(el('div','The review unlocks after 8 settled bets. The team can only suggest changes to a few settings, inside fixed limits, and nothing changes until you tap Apply.','small mute'));
   return box}
 function renderRule(d){
-  const box=$('predrule'),r=d.rule;box.style.display=predMode==='quick'&&r?'':'none';if(!r||predMode!=='quick')return;
+  const box=$('predrule'),r=d.rule,q=predMode==='quick';box.style.display=q&&r?'':'none';if(!r||!q)return;
+  ['crypto:rulecrypto','temp:rulewx','stocks:rulestock'].forEach(x=>{const[g,id]=x.split(':');$('pred'+id).style.display=predGroup===g?'':'none'});
+  $('predruleeco').style.display=predGroup==='economy'?'':'none';
+  set('predruleeco','No rule bets here. Fed and inflation markets move on news and data releases, which this app does not read. You can ask the team for a second opinion on a market (it only knows what the AI model knows, with no news) and bet yourself. Your bets show on the Calendar when they settle.');
   const rc=r.record,money=v=>(v>=0?'+':'−')+usd(Math.abs(v));
   set('predruletext','Crypto rule '+(r.on?'on':'off')+' · $'+r.stake+' a bet, '+r.n+' of '+r.max+' today. It compares each price with how far the live price is from the strike and how fast it moves. No AI, paper money only. '+(r.ready?'':'Warming up: it needs about 10 minutes of live prices before it bets. ')+(rc.n?'Settled '+rc.n+', won '+rc.won+', '+money(rc.pnl)+' on '+usd(rc.staked)+' staked. ':'')+rc.verdict);
   const b=el('button',r.on?'Crypto rule off':'Crypto rule on','btn');b.style.minHeight='36px';b.onclick=async()=>{await predPost({a:'rule_on',on:!r.on});loadPredict()};$('predrulerow').replaceChildren(b);$('predruletune').replaceChildren(tuneBlock('crypto',r));
   const w=d.weather;if(!w)return;const wc=w.record;
-  set('predwxtext','Temperature rule '+(w.on?'on':'off')+' · $'+w.stake+' a bet, '+w.n+' of '+w.max+' today. It turns the National Weather Service hourly forecast and the high recorded so far in Central Park into a chance for each range, and only bets on today. No AI, paper money only. '+(w.now?w.now+' ':'')+(wc.n?'Settled '+wc.n+', won '+wc.won+', '+money(wc.pnl)+' on '+usd(wc.staked)+' staked. ':'')+wc.verdict);
-  const wb=el('button',w.on?'Temperature rule off':'Temperature rule on','btn');wb.style.minHeight='36px';wb.onclick=async()=>{await predPost({a:'weather_on',on:!w.on});loadPredict()};$('predwxrow').replaceChildren(wb);$('predwxtune').replaceChildren(tuneBlock('weather',w))}
+  set('predwxtext','Temperature rule '+(w.on?'on':'off')+' · $'+w.stake+' a bet, '+w.n+' of '+w.max+' today, across all cities. It turns the National Weather Service hourly forecast and the high recorded so far at each city\'s settlement station into a chance for each range, and only bets on today. No AI, paper money only. '+(w.now?w.now+' ':'')+(wc.n?'Settled '+wc.n+', won '+wc.won+', '+money(wc.pnl)+' on '+usd(wc.staked)+' staked. ':'')+wc.verdict);
+  const wb=el('button',w.on?'Temperature rule off':'Temperature rule on','btn');wb.style.minHeight='36px';wb.onclick=async()=>{await predPost({a:'weather_on',on:!w.on});loadPredict()};$('predwxrow').replaceChildren(wb);$('predwxtune').replaceChildren(tuneBlock('weather',w));
+  const s=d.stocks;if(!s)return;const sc=s.record;
+  set('predstext','Stock rule '+(s.on?'on':'off')+' · $'+s.stake+' a bet, '+s.n+' of '+s.max+' today. For the hourly S&P 500 and Nasdaq-100 markets it takes the SPY or QQQ fund, lines its price up with the market\'s own strike at the start of the hour, and compares how far and how fast it has moved with the market\'s price. The fund stands in for the index, so it can be a little off. No AI, paper money only. '+(s.ready?'':'Warming up: it needs about an hour of fund quotes during trading hours. ')+(sc.n?'Settled '+sc.n+', won '+sc.won+', '+money(sc.pnl)+' on '+usd(sc.staked)+' staked. ':'')+sc.verdict);
+  const sb=el('button',s.on?'Stock rule off':'Stock rule on','btn');sb.style.minHeight='36px';sb.onclick=async()=>{await predPost({a:'stocks_on',on:!s.on});loadPredict()};$('predsrow').replaceChildren(sb);$('predstune').replaceChildren(tuneBlock('stocks',s))}
 function renderScan(d){
   const sc=d.scan;if(!sc)return;
   set('predscan',!d.team_ready?'Team scan needs an AI model and the Desk Lead on in Agents.':'Team scan '+(sc.on?'on':'off')+' · '+sc.n+' of '+sc.max+' estimates today'+(sc.found?' · '+sc.found+' disagree with the price':''));
@@ -619,21 +632,29 @@ function renderPredict(){
       return box}):[el('div','No open bets. Pick a market below.','small mute')]));
   $('predhistrows').replaceChildren(...(d.history.length?d.history.map(b=>{const box=el('div',null,'inset item');
       box.append(el('div',b.side+' · '+b.question,'predq'),el('div',({won:'Won',lost:'Lost',sold:'Sold'}[b.status]||b.status)+' · '+sgn(b.pnl)+' on '+usd(b.cost),'small '+(b.pnl>=0?'up':'down')));return box}):[el('div','Nothing settled yet.','small mute')]));
-  const qk=predMode==='quick',list=qk?[...d.quick].sort((a,b)=>a.end-b.end):predSorted(d.markets);
-  $('predmarkets').replaceChildren(...(qk&&list.length&&!d.quick_fresh?[el('div','The short-market odds are out of date, so new bets are paused.','small down')]:[]),...(list.length?list.map(m=>{const box=el('div',null,'inset item'),q=el('div',null,'predq');
+  const qk=predMode==='quick',cities=[...new Set(d.quick.filter(m=>gOf(m)==='temp').map(m=>m.asset))].sort();
+  $('predgroup').style.display=qk?'':'none';
+  $('predgroup').replaceChildren(...PGROUPS.map(([k,w])=>{const n=d.quick.filter(m=>gOf(m)===k).length,c=el('button',w+(n?' '+n:''));c.setAttribute('aria-pressed',String(predGroup===k));c.onclick=()=>{predGroup=k;predCity='';renderPredict()};return c}));
+  $('predcity').style.display=qk&&predGroup==='temp'&&cities.length>1?'':'none';
+  $('predcity').replaceChildren(...[['','All cities'],...cities.map(c=>[c,c])].map(([k,w])=>{const c=el('button',w);c.setAttribute('aria-pressed',String(predCity===k));c.onclick=()=>{predCity=k;renderPredict()};return c}));
+  const lowOf=m=>m.range?(m.range[0]??-999):0,qsort=(a,b)=>predGroup==='temp'?(a.asset.localeCompare(b.asset)||a.end-b.end||lowOf(a)-lowOf(b)):predGroup==='economy'?(a.end-b.end||b.yes-a.yes):a.end-b.end;
+  const list=qk?d.quick.filter(m=>gOf(m)===predGroup&&(predGroup!=='temp'||!predCity||m.asset===predCity)).sort(qsort):predSorted(d.markets),qfresh=d.qfresh?d.qfresh[predGroup]!==false:d.quick_fresh;
+  const none={crypto:'No crypto markets are open right now.',temp:'No temperature markets are open right now.',stocks:'The stock markets are closed. The hourly S&P 500 and Nasdaq-100 markets run during US trading hours.',economy:'No Fed or inflation markets are open right now.'};
+  $('predmarkets').replaceChildren(...(qk&&list.length&&!qfresh?[el('div','The short-market odds are out of date, so new bets are paused.','small down')]:[]),...(list.length?list.map(m=>{const box=el('div',null,'inset item'),q=el('div',null,'predq');
       if(m.url){const a=el('a',m.question);a.href=m.url;a.target='_blank';a.rel='noopener noreferrer';q.append(a)}else q.append(document.createTextNode(m.question));
       box.append(q,el('div',`${Math.round(m.yes*100)}% chance of yes · YES ${cents(m.yes)} · NO ${cents(1-m.yes)} · `+(qk?`${m.kind} · closes in ${leftText(m.end)}`:`traded ${usd(m.volume24h).replace(/\.\d\d$/,'')} today · ends ${endText(m.end)}`)+(Math.abs(m.move||0)>=.005?' · '+(m.move>0?'up ':'down ')+Math.round(Math.abs(m.move)*100)+' pts today':'')+(m.held?' · you hold '+m.held:''),'small mute'));
       const pay=el('div',null,'small predpay');pay.dataset.y=m.ask;pay.dataset.n=1-m.bid;if(qk)pay.dataset.q='1';box.append(pay);
       const act=el('div',null,'predactions'),odds=oddsPanel(m);
       act.append(predBuy(m,'YES','Buy YES '+cents(m.ask)),predBuy(m,'NO','Buy NO '+cents(1-m.bid)));
       if(m.est&&m.est.side)act.append(predBuy(m,m.est.side,'Team: '+m.est.side,'t'));
-      if(qk){if(m.kind==='daily temp'){box.append(act);return box}const q=quickPanel(m);act.append(q.btn);box.append(act,q.box);return box}
+      if(qk&&(gOf(m)==='temp'||gOf(m)==='stocks')){box.append(act);return box}
+      if(qk&&gOf(m)==='crypto'){const q=quickPanel(m);act.append(q.btn);box.append(act,q.box);return box}
       const ask=el('button',m.est?'Re-ask':'Ask','btn');ask.style.minHeight='36px';ask.disabled=!d.team_ready;if(!d.team_ready)ask.title='Connect an AI model and turn on the Desk Lead in Agents';
       ask.onclick=async()=>{ask.disabled=true;ask.textContent='Asking…';set('prmsg','Asking the team… this takes a few seconds.');const o=await predPost({a:'ask',id:m.id});set('prmsg',o.error||(o.cached?'Showing the estimate from a few minutes ago.':''));loadPredict()};
-      act.append(ask,odds.btn);box.append(act);box.append(odds.box);
+      act.append(ask);if(!qk)act.append(odds.btn);box.append(act);if(!qk)box.append(odds.box);
       if(m.est){const e=m.est,line=el('div',null,'small');line.append(el('b',`Team: ${Math.round(e.p*100)}% yes (${e.conf} confidence)`),document.createTextNode(` vs market ${Math.round(m.yes*100)}%. ${e.reason}`));box.append(line);
         if(!e.side)line.append(document.createTextNode(e.conf==='low'?' Low confidence, so no bet is suggested.':' Within 10 points of the market, so no bet is suggested.'))}
-      return box}):[el('div',qk?(d.quick_error||'No quick markets are open right now.'):(d.error||'Loading the markets…'),'small mute')]));updatePay();
+      return box}):[el('div',qk?(predGroup==='crypto'&&d.quick_error?d.quick_error:none[predGroup]):(d.error||'Loading the markets…'),'small mute')]));updatePay();
 }
 async function loadPredict(){try{const r=await fetch('api/predict');if(!r.ok)throw 0;predData=await r.json();renderPredict()}catch(e){set('predwarn','Could not load predictions.')}}
 setInterval(()=>{if(location.hash==='#predict')loadPredict()},30000);

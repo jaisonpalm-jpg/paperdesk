@@ -86,7 +86,7 @@ class WeatherBettorTests(unittest.TestCase):
         self.assertTrue(bets and all(b["why"].startswith("Weather") and "DEC13" in b["market"] for b in bets))
         self.assertTrue(any(b["market"].endswith("B43") or b["market"].endswith("B45") for b in bets) or any(b["side"] == "NO" for b in bets))
         n = len(bets); self.p.quick_tick(); self.assertEqual(len(self.p.snapshot()["open"]), n)
-        self.assertIn("Forecast high 44°F", s["weather"]["now"])
+        self.assertIn("NYC: forecast high 44°F", s["weather"]["now"])
 
     def test_off_switch_and_no_data(self):
         self.p.book.db.execute("DELETE FROM bets"); self.p.act({"a": "weather_on", "on": False}); self.p.quick_tick(); self.assertEqual(self.p.snapshot()["open"], [])

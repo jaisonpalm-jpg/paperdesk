@@ -27,7 +27,11 @@ QFEE = 0.035        # short Kalshi markets: Kalshi's real fee is a few percent o
 FEE = 0.01          # paper cost, as a share of the stake, on top of the spread: thin books cost more than the screen price
 HALF = 0.01         # half the spread to assume when a market shows no bid and ask
 QSTALE = 60          # short Kalshi markets: odds older than this cannot be traded on
-QEVERY = 15         # seconds between refreshes of the short markets
+QSTALE_BY = {"crypto": 60, "stocks": 60, "temp": 150, "economy": 600}      # the same, by kind of market: slower markets are refreshed less often
+QEVERY_BY = {"crypto": 0, "stocks": 0, "temp": 45, "economy": 120}         # seconds between refreshes of each kind (0: every round, which is every QEVERY seconds)
+QEVERY = 15         # seconds between rounds of the short-market loop
+PREFIX_OF = {"crypto": "Rule", "weather": "Weather", "stocks": "Index"}   # how each rule's bets are labelled
+NAME_OF = {"crypto": "Crypto rule", "weather": "Temperature rule", "stocks": "Stock rule"}
 QMIN_LEFT = 90      # a short market is closed to new bets this many seconds before it ends
 STALE = 600         # odds older than this cannot be traded on
 EVERY = 90          # seconds between refreshes
@@ -142,7 +146,7 @@ class Book:
         for b in self.bets("done"):
             if not str(b["market"]).startswith(kalshi.PREFIX) or not b["closed"]: continue
             why = str(b.get("why") or "")
-            label = "Crypto rule" if why.startswith("Rule") else "Temperature rule" if why.startswith("Weather") else "Your bet"
+            label = "Crypto rule" if why.startswith("Rule") else "Temperature rule" if why.startswith("Weather") else "Stock rule" if why.startswith("Index") else "Your bet"
             out.append({"t": b["closed"], "q": b["question"], "side": b["side"], "pnl": round((b["payout"] or 0) - b["cost"], 2), "exit": label + (" · sold early" if b["status"] == "sold" else "")})
         return sorted(out, key=lambda x: x["t"])[-3000:]
 
@@ -246,6 +250,8 @@ class Predict:
         self.book, self.get_json, self.team, self.now, self.log, self.prices, self.candles = book, get_json, team, now, log, prices, candles
         self.samples = {}
         self.wx = weather.NYTemp(get_json, lambda: self.now())
+        self.wxs, self.wx_last = {}, {}
+        self.qgroups, self.qat = {}, {}
         self.lock = threading.RLock()
         self.feed, self.feed_at, self.marks, self.marks_at, self.error, self.warned = [], 0.0, {}, 0.0, "", False
         self.hist = {}
@@ -273,9 +279,13 @@ class Predict:
     def quick_tick(self):
         """Short Kalshi crypto markets and the open bets on them, refreshed every few seconds."""
         now = self.now()
+        due = [g for g, every in QEVERY_BY.items() if now - self.qat.get(g, 0) >= every - 1]
         try:
-            q = kalshi.fetch_quick(self.get_json, now)
-            with self.lock: self.qfeed, self.qfeed_at, self.qerror = q, now, ""
+            if due:
+                q = kalshi.fetch_quick(self.get_json, now, due)
+                with self.lock:
+                    for g in due: self.qgroups[g], self.qat[g] = [m for m in q if m.get("group") == g], now
+                    self.qfeed, self.qfeed_at, self.qerror = [m for g in QEVERY_BY for m in self.qgroups.get(g, [])], now, ""
         except Exception as e:
             with self.lock: self.qerror = "Could not reach Kalshi for the short markets."
             self.log(f"Predictions problem: short markets: {type(e).__name__} {e}", flush=True)
@@ -283,6 +293,7 @@ class Predict:
             self.sample(now)
             self.rule_step(now)
             self.weather_step(now)
+            self.index_step(now)
         except Exception as e:
             self.log(f"Predictions problem: rule bettor: {type(e).__name__} {e}", flush=True)
         try:
@@ -324,9 +335,9 @@ class Predict:
         """The newest quote we hold for a market, with whether it is fresh enough to trade on."""
         with self.lock:
             m, at = next(((x, self.feed_at) for x in self.feed if x["id"] == mid), (None, 0))
-            if m is None: m, at = next(((x, self.qfeed_at) for x in self.qfeed if x["id"] == mid), (None, 0))
+            if m is None: m, at = next(((x, self.qat.get(x.get("group"), self.qfeed_at)) for x in self.qfeed if x["id"] == mid), (None, 0))
             if m is None and mid in self.marks: m, at = self.marks[mid], (self.qmarks_at if mid.startswith(kalshi.PREFIX) else self.marks_at)
-            return m, self.now() - at <= (QSTALE if m and m.get("src") == "kalshi" else STALE)
+            return m, self.now() - at <= (QSTALE_BY.get(m.get("group"), QSTALE) if m and m.get("src") == "kalshi" else STALE)
 
     # --- the odds over time, for the chart ---
     def history(self, mid, rng):
@@ -389,7 +400,7 @@ class Predict:
     def estimate(self, mid):
         m, _ = self.market(mid)
         if not m: return {"error": "That market is not in the list. Reload and try again."}
-        if m.get("src") == "kalshi": return {"error": "The team does not estimate the short crypto markets: it has no live prices."}
+        if m.get("src") == "kalshi" and m.get("group") != "economy": return {"error": "The team does not estimate the short price, temperature and index markets: it has no live data for them."}
         now, t = self.now(), self.team
         have = self.estimates().get(mid)
         if have and now - have["t"] < EST_FRESH: return {"error": "", "est": have, "cached": True}
@@ -408,7 +419,7 @@ class Predict:
         ests = {k: v for k, v in sorted(self.estimates().items(), key=lambda kv: -kv[1]["t"])[:49]}
         ests[mid] = est
         self.book.put("ests", ests)
-        self.log_forecast(m, est, now)
+        if m.get("src") != "kalshi": self.log_forecast(m, est, now)
         return {"error": "", "est": est, "cached": False}
 
     @staticmethod
@@ -501,20 +512,31 @@ class Predict:
                 del buf[:max(0, len(buf) - 400)]
                 while buf and now - buf[0][0] > quickrule.SAMPLE_SPAN: buf.pop(0)
 
+        for asset, sym in quickrule.INDEX.items():
+            try: got = self.prices(sym)
+            except Exception: got = None
+            if not got or not got[0] or now - got[1] > quickrule.INDEX_AGE: continue
+            with self.lock:
+                buf = self.samples.setdefault(asset, [])
+                if buf and got[1] <= buf[-1][0]: continue                 # no new quote from the desk: do not count the same price twice
+                buf.append((got[1], got[0]))
+                del buf[:max(0, len(buf) - 600)]
+                while buf and now - buf[0][0] > quickrule.INDEX_SPAN: buf.pop(0)
+
     def rule_step(self, now):
         st = self.rule_state()
         if st["on"] and self.check_pause("crypto", "rule", "Rule", st, now): return 0
         if not st["on"] or st["n"] >= quickrule.PER_DAY: return 0
         params = self.params("crypto")
         with self.lock: quick, samples = list(self.qfeed), {k: list(v) for k, v in self.samples.items()}
-        if now - self.qfeed_at > QSTALE: return 0
+        if now - self.qat.get("crypto", 0) > QSTALE_BY["crypto"]: return 0
         opened = self.book.bets("open")
         rule_open = [b for b in opened if str(b.get("why", "")).startswith("Rule")]
         held = {b["market"] for b in opened}
         placed = 0
         for m in sorted(quick, key=lambda m: m["end"]):
             if len(rule_open) + placed >= quickrule.MAX_OPEN or st["n"] >= quickrule.PER_DAY: break
-            if m["id"] in held or m["id"] in st["seen"] or m.get("asset") not in samples: continue
+            if m.get("group", "crypto") != "crypto" or m["id"] in held or m["id"] in st["seen"] or m.get("asset") not in samples: continue
             buf = samples[m["asset"]]
             if not buf: continue
             call = quickrule.decide(m, buf[-1][1], buf, now, QFEE, params)
@@ -565,7 +587,7 @@ class Predict:
         if not why: return False
         st["on"], st["paused"] = False, why
         self.book.put(key, st)
-        name = "Crypto rule" if kind == "crypto" else "Temperature rule"
+        name = NAME_OF[kind]
         if self.book.alert: self.book.alert("exit", name + " paused itself", why + " Turn it back on from the Quick markets view when you want to.")
         if self.team_ready() and len(self.rule_rows(prefix)) >= tuning.MIN_REVIEW:
             threading.Thread(target=lambda: self.review(kind), daemon=True).start()
@@ -578,14 +600,14 @@ class Predict:
     def review(self, kind):
         """Ask the Desk Lead why a rule is losing and what, inside the allowed limits, it would change. The answer waits for your approval."""
         if kind not in tuning.SPEC: return {"error": "Unknown rule."}
-        prefix = "Rule" if kind == "crypto" else "Weather"
+        prefix = PREFIX_OF[kind]
         rows = self.rule_rows(prefix)
         if len(rows) < tuning.MIN_REVIEW: return {"error": f"Too early to review: {len(rows)} of {tuning.MIN_REVIEW} settled bets."}
         if not self.team_ready(): return {"error": "Connect an AI model and turn the Desk Lead on in Agents first."}
         t, now = self.team, self.now()
         if t.paused(now): return {"error": "This month's AI budget is used up."}
         cur = self.params(kind)
-        user = (f"Rule: {'crypto up-or-down above a strike price' if kind == 'crypto' else 'New York daily high temperature ranges'}.\n"
+        user = (f"Rule: {dict(crypto='crypto up-or-down above a strike price', weather='daily high temperature ranges in several US cities', stocks='hourly stock index up-or-down, priced from the SPY and QQQ funds')[kind]}.\n"
                 + "Settings you may suggest changes to (current value, allowed range, meaning):\n"
                 + "\n".join(f"- {k}: now {cur[k]}, range {v[1]} to {v[2]}: {v[3]}" for k, v in tuning.SPEC[kind].items())
                 + "\n\n" + tuning.stats(rows))
@@ -598,7 +620,7 @@ class Predict:
         if not out: return {"error": "The model's answer could not be read. Try again."}
         out.update({"t": now, "n": len(rows), "from": {k: cur[k] for k in out["changes"]}})
         rv = self.book.get("reviews", {}); rv[kind] = out; self.book.put("reviews", rv)
-        if out["formula_concern"] and self.book.alert: self.book.alert("exit", f"{'Crypto' if kind == 'crypto' else 'Temperature'} rule: the team thinks the formula needs a code change", out["diagnosis"][:200])
+        if out["formula_concern"] and self.book.alert: self.book.alert("exit", f"{NAME_OF[kind]}: the team thinks the formula needs a code change", out["diagnosis"][:200])
         return {"error": "", "review": out}
 
     def review_apply(self, kind, yes):
@@ -623,44 +645,101 @@ class Predict:
         self.book.put("wx", st)
         return {"error": "", "on": st["on"]}
 
+    def provider(self, key):
+        """The weather source for one city. New York keeps the long-standing one."""
+        if key == "NYC": return self.wx
+        if key not in self.wxs: self.wxs[key] = weather.CityTemp(self.get_json, lambda: self.now(), key)
+        return self.wxs[key]
+
     def weather_step(self, now):
         st = self.weather_state()
         with self.lock: temps = [m for m in self.qfeed if m.get("range")]
-        if not temps or now - self.qfeed_at > QSTALE: return 0
+        if not temps or now - self.qat.get("temp", 0) > QSTALE_BY["temp"]: return 0
         if st["on"] and self.check_pause("weather", "wx", "Weather", st, now): return 0
         params = self.params("weather")
-        exp = self.wx.expected(now, params["sigma_scale"])
-        self.wx_last = exp
-        if not st["on"] or not exp or st["n"] >= weather.PER_DAY: return 0
         opened = self.book.bets("open")
         mine = [b for b in opened if str(b.get("why", "")).startswith("Weather")]
         held = {b["market"] for b in opened}
-        placed = 0
-        for m in temps:
-            if len(mine) + placed >= weather.MAX_OPEN or st["n"] >= weather.PER_DAY: break
-            if m["id"] in held or m["id"] in st["seen"]: continue
-            call = weather.decide(m, exp, QFEE, params)
-            if not call: continue
-            side, fair, edge = call
-            r = self.book.buy(m, side, weather.STAKE, now, True, f"Weather: forecast high {exp['mu']:.0f}°F gives {fair:.0%} for this range vs {m['yes']:.0%} in the market")
-            st["seen"].append(m["id"])
-            if r.get("verdict") == "Filled on paper": st["n"] += 1; placed += 1; self.detail(r["id"], side, fair, edge, m["end"] - now)
+        placed, last = 0, {}
+        for key in sorted({m.get("city") or "NYC" for m in temps}):
+            exp = self.provider(key).expected(now, params["sigma_scale"])
+            last[key] = exp
+            if not st["on"] or not exp: continue
+            for m in temps:
+                if len(mine) + placed >= weather.MAX_OPEN or st["n"] >= weather.PER_DAY: break
+                if (m.get("city") or "NYC") != key or m["id"] in held or m["id"] in st["seen"]: continue
+                call = weather.decide(m, exp, QFEE, params)
+                if not call: continue
+                side, fair, edge = call
+                r = self.book.buy(m, side, weather.STAKE, now, True, f"Weather: {weather.CITIES[key]['name']} forecast high {exp['mu']:.0f}°F gives {fair:.0%} for this range vs {m['yes']:.0%} in the market")
+                st["seen"].append(m["id"])
+                if r.get("verdict") == "Filled on paper": st["n"] += 1; placed += 1; self.detail(r["id"], side, fair, edge, m["end"] - now)
+        self.wx_last = last
         self.book.put("wx", st)
         return placed
 
     def weather_status(self):
-        st, e = self.weather_state(), getattr(self, "wx_last", None)
-        text = (f"Forecast high {e['mu']:.0f}°F" + (f", {e['seen']:.0f}°F recorded so far" if e["seen"] is not None else "") + " in Central Park.") if e else (self.wx.error and "The weather data could not be loaded right now.") or ""
+        st, last = self.weather_state(), getattr(self, "wx_last", None) or {}
+        bits = [f"{weather.CITIES[k]['name']}: forecast high {e['mu']:.0f}°F" + (f", {e['seen']:.0f}°F so far" if e["seen"] is not None else "") for k, e in sorted(last.items()) if e]
+        err = next((p.error for p in [self.wx, *self.wxs.values()] if p.error), "")
+        text = ("; ".join(bits) + ".") if bits else ("The weather data could not be loaded right now." if err else "")
         return {"on": st["on"], "n": st["n"], "max": weather.PER_DAY, "stake": weather.STAKE, "now": text, "record": self.rule_record("Weather"), **self.tuning_view("weather", st)}
+
+    # --- the stock index bettor ---
+    def index_state(self):
+        st = self.book.get("idx", {})
+        day = datetime.fromtimestamp(self.now(), timezone.utc).strftime("%Y-%m-%d")
+        return {"on": st.get("on", True), "day": day, "n": st.get("n", 0) if st.get("day") == day else 0, "seen": st.get("seen", [])[-300:], "paused": st.get("paused", ""), "since": st.get("since", 0)}
+
+    def set_index(self, on):
+        st = self.index_state(); st["on"] = bool(on)
+        if on: st["paused"], st["since"] = "", self.now()
+        self.book.put("idx", st)
+        return {"error": "", "on": st["on"]}
+
+    def index_step(self, now):
+        """Hourly S&P 500 and Nasdaq-100 up/down. The index level is the SPY or QQQ price scaled so the start of the hour matches the market's own strike."""
+        st = self.index_state()
+        if st["on"] and self.check_pause("stocks", "idx", "Index", st, now): return 0
+        if not st["on"] or st["n"] >= quickrule.INDEX_PER_DAY: return 0
+        with self.lock: quick, samples = [m for m in self.qfeed if m.get("group") == "stocks"], {k: list(v) for k, v in self.samples.items()}
+        if not quick or now - self.qat.get("stocks", 0) > QSTALE_BY["stocks"]: return 0
+        params = self.params("stocks")
+        opened = self.book.bets("open")
+        mine = [b for b in opened if str(b.get("why", "")).startswith("Index")]
+        held = {b["market"] for b in opened}
+        placed = 0
+        for m in sorted(quick, key=lambda m: m["end"]):
+            if len(mine) + placed >= quickrule.INDEX_MAX_OPEN or st["n"] >= quickrule.INDEX_PER_DAY: break
+            buf = samples.get(m.get("asset")) or []
+            if m["id"] in held or m["id"] in st["seen"] or not m.get("strike") or not buf or now - buf[-1][0] > quickrule.INDEX_AGE: continue
+            start = m["end"] - 3600
+            ref = min(buf, key=lambda x: abs(x[0] - start))
+            if abs(ref[0] - start) > 150: continue                       # no quote from the start of the hour: the level cannot be lined up
+            level = m["strike"] * buf[-1][1] / ref[1]
+            if abs(math.log(level / m["strike"])) > 0.02: continue       # a move this big in an hour is more likely a bad quote
+            call = quickrule.decide(m, level, buf, now, QFEE, params)
+            if not call: continue
+            side, fair, edge = call
+            r = self.book.buy(m, side, quickrule.INDEX_STAKE, now, True, f"Index: {fair:.0%} chance of yes from the {m['asset']} fund's moves vs {m['yes']:.0%} in the market")
+            st["seen"].append(m["id"])
+            if r.get("verdict") == "Filled on paper": st["n"] += 1; placed += 1; self.detail(r["id"], side, fair, edge, m["end"] - now)
+        self.book.put("idx", st)
+        return placed
+
+    def index_status(self):
+        st = self.index_state()
+        with self.lock: ready = {a: len(self.samples.get(a, [])) >= quickrule.MIN_SAMPLES for a in quickrule.INDEX}
+        return {"on": st["on"], "n": st["n"], "max": quickrule.INDEX_PER_DAY, "stake": quickrule.INDEX_STAKE, "ready": any(ready.values()), "record": self.rule_record("Index"), **self.tuning_view("stocks", st)}
 
     def tuning_view(self, kind, st):
         cur, dflt = self.params(kind), tuning.defaults(kind)
         return {"paused": st.get("paused", ""), "params": [{"name": k, "value": cur[k], "default": dflt[k], "meaning": v[3]} for k, v in tuning.SPEC[kind].items()],
-                "review": self.book.get("reviews", {}).get(kind), "ai_ready": self.team_ready(), "reviewable": len(self.rule_rows("Rule" if kind == "crypto" else "Weather")) >= tuning.MIN_REVIEW}
+                "review": self.book.get("reviews", {}).get(kind), "ai_ready": self.team_ready(), "reviewable": len(self.rule_rows(PREFIX_OF[kind])) >= tuning.MIN_REVIEW}
 
     def rule_status(self):
         st = self.rule_state()
-        with self.lock: ready = {a: len(v) >= quickrule.MIN_SAMPLES for a, v in self.samples.items()}
+        with self.lock: ready = {a: len(v) >= quickrule.MIN_SAMPLES for a, v in self.samples.items() if a in quickrule.ASSETS}
         return {"on": st["on"], "n": st["n"], "max": quickrule.PER_DAY, "stake": quickrule.STAKE, "ready": bool(self.prices) and any(ready.values()), "record": self.rule_record(), **self.tuning_view("crypto", st)}
 
     # --- the team looks at the busiest markets by itself ---
@@ -714,8 +793,9 @@ class Predict:
         return {"at": feed_at, "fresh": self.fresh(feed_at), "error": error, "cash": cash, "equity": equity, "start": START, "pnl": equity - START,
                 "open": rows, "history": [{**b, "pnl": (b["payout"] or 0) - b["cost"]} for b in self.book.bets("done", 15)],
                 "markets": [{**m, "est": ests.get(m["id"]), "held": held.get(m["id"])} for m in feed],
-                "quick": [{**m, "held": held.get(m["id"])} for m in quick], "quick_fresh": now - quick_at <= QSTALE, "quick_error": qerror, "now": now,
-                "record": self.record(), "limits": LIMITS, "fee": FEE, "qfee": QFEE, "rule": self.rule_status(), "weather": self.weather_status(), "scan": {k: v for k, v in self.scan_state().items() if k in ("on", "last", "n", "found")} | {"max": SCAN_DAY}, "team_ready": bool(t and t.configured() and t.is_on("lead"))}
+                "quick": [{**m, "held": held.get(m["id"]), "est": ests.get(m["id"]) if m.get("group") == "economy" else None} for m in quick],
+                "quick_fresh": all(now - self.qat.get(g, quick_at) <= QSTALE_BY.get(g, QSTALE) for g in ({m.get("group", "crypto") for m in quick} or {"crypto"})), "quick_error": qerror, "now": now,
+                "record": self.record(), "limits": LIMITS, "fee": FEE, "qfee": QFEE, "rule": self.rule_status(), "weather": self.weather_status(), "stocks": self.index_status(), "qfresh": {g: now - self.qat.get(g, 0) <= QSTALE_BY[g] for g in QSTALE_BY}, "scan": {k: v for k, v in self.scan_state().items() if k in ("on", "last", "n", "found")} | {"max": SCAN_DAY}, "team_ready": bool(t and t.configured() and t.is_on("lead"))}
 
     def act(self, body):
         now, a = self.now(), body.get("a")
@@ -725,6 +805,7 @@ class Predict:
         if a == "review_apply": return self.review_apply(str(body.get("kind")), bool(body.get("yes")))
         if a == "rule_on": return self.set_rule(body.get("on"))
         if a == "weather_on": return self.set_weather(body.get("on"))
+        if a == "stocks_on": return self.set_index(body.get("on"))
         if a == "scan_now": return self.scan(force=True)
         if a == "buy":
             m, fresh = self.market(str(body.get("id")))
