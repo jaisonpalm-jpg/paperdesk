@@ -7,6 +7,18 @@ from desk import Desk, add_market, remove_market, pos as autopilot_pos
 
 T = 1_800_000_000.0   # 2027-01-15 08:00 UTC
 
+_patch = None
+
+
+def setUpModule():   # add_market checks that prices can be fetched; give it prices, and put the real function back afterwards
+    global _patch
+    from unittest import mock
+    _patch = mock.patch("desk.fetch_market", lambda sym: market(sym)); _patch.start()
+
+
+def tearDownModule():
+    _patch.stop()
+
 
 class FakeTeam:
     def __init__(self, replies=None):
@@ -51,8 +63,6 @@ def make(replies=None, picks=None):
     desks = {"crypto": crypto}
     team = FakeTeam(replies); team.pickset = picks or []
     news = FakeNews()
-    import desk as D
-    D.fetch_market = lambda sym: market(sym)   # add_market checks that prices can be fetched
     ap = Autopilot(Path(tempfile.mkdtemp()) / "ap.json", team, desks, news, add_market, remove_market)
     return ap, team, news, crypto, calls
 
