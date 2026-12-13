@@ -90,6 +90,9 @@ input{font:inherit;color:var(--ink);background:var(--soft);border:1px solid var(
 .run .eye{transform-box:fill-box;transform-origin:center;animation:blink 4s infinite}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;scroll-behavior:auto!important}}
 @media (max-width:900px){.scorecard{order:6}.replaycard{order:7}.replayrow{grid-template-columns:1fr}.ordercard,.riskcard{order:2}.orderrow{grid-template-columns:1fr 1fr 1fr}.orderrow label{grid-column:1/-1}.alertscard{order:3}.perfcard{order:7}.ptiles{grid-template-columns:repeat(2,minmax(0,1fr))}.pickscard{order:3}.crewcard{order:4}.team{grid-template-columns:1fr;display:contents}#team .agent{order:5}.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.layout{grid-template-columns:1fr}.main,.side{display:contents}.balance{order:1}.chartcard{order:2}.floorcard{order:3}.team{order:5}.review{order:6}.journal{order:7}.stats{order:8}}
+.calgrid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}#calhead span{text-align:center;font-size:11px;color:var(--mute)}.calcell{min-height:52px;border-radius:12px;border:1px solid var(--line);background:transparent;color:var(--ink);padding:4px 2px;font:inherit;font-size:11px;display:grid;align-content:space-between;justify-items:center;cursor:pointer}.calcell b{font-size:12px}.calcell.win{background:color-mix(in srgb,var(--up) 22%,transparent)}.calcell.loss{background:color-mix(in srgb,var(--down) 22%,transparent)}.calcell.none{opacity:.45;cursor:default}.calcell[aria-pressed=true]{outline:2px solid var(--accent)}.calcell.blank{visibility:hidden}.calcell small{font-size:10px;color:var(--mute)}
+.tip{padding:8px 10px;border-radius:12px;background:var(--soft)}.ptile[data-tip]{cursor:pointer}#ptip[hidden]{display:none}
+body:not(.journalview) .journalonly,body:not(.calview) .calonly{display:none!important}body.journalview .main>:not(.journalonly),body.journalview .side>:not(.journalonly),body.calview .main>:not(.calonly),body.calview .side>:not(.calonly){display:none!important}
 #lockpick[hidden],#floorlock[hidden]{display:none}#floorlock{display:grid;gap:8px}body:not(.teamview) .teamonly{display:none!important}body.teamview .main>:not(.teamonly):not(.both),body.teamview .side>:not(.teamonly):not(.both){display:none!important}
 @media (max-width:900px){.chatcard,.crewcard,.pickscard{order:2}body.teamview .alertscard{order:1}body.teamview .crewcard,body.teamview .pickscard{order:3}}
 .strip{padding:12px 16px}#stripline{font-weight:600;font-size:15px;margin-top:2px}#orderdet summary{cursor:pointer;font-weight:600;padding:4px 0}
@@ -100,7 +103,7 @@ input{font:inherit;color:var(--ink);background:var(--soft);border:1px solid var(
 .tabbar a{flex:1;justify-content:center;font-weight:600;padding:0 2px;font-size:12.5px}.tabbar button{flex:1;background:none;border:0;color:var(--ink);font:inherit;font-weight:600;font-size:12.5px;min-height:44px;border-radius:999px;cursor:pointer}.tabbar button[aria-current],.tabbar a[aria-current]{color:var(--accent)}#moremenu{position:absolute;right:0;bottom:calc(100% + 8px);background:var(--card);border:1px solid var(--line);border-radius:20px;box-shadow:var(--shadow);padding:6px;min-width:160px;display:grid}#moremenu[hidden]{display:none}#moremenu a{border-radius:14px;padding:0 14px}}
 </style></head><body><div class="wrap" id="top">
 <header class="card row" style="padding:10px 18px">
-<div class="row"><h1>Agent Desk</h1><nav aria-label="Main"><a href="#top">Desk</a><a href="#agents">Agents</a><a href="#predict">Predict</a><a href="#watch">Watchlist</a><a href="#headlines">News</a><a href="#journal">Journal</a><a href="#settings">Settings</a></nav></div>
+<div class="row"><h1>Agent Desk</h1><nav aria-label="Main"><a href="#top">Desk</a><a href="#agents">Agents</a><a href="#predict">Predict</a><a href="#watch">Watchlist</a><a href="#headlines">News</a><a href="#journal">Journal</a><a href="#calendar">Calendar</a><a href="#settings">Settings</a></nav></div>
 <div class="row"><span class="badge" style="color:var(--accent)">PAPER · no real money</span>
 <div class="group" role="group" aria-label="Color palette" id="palettes">
 <button data-v="slate"><span class="dot" style="background:#cdf27e"></span>Slate</button><button data-v="dusk"><span class="dot" style="background:#ffb59e"></span>Dusk</button><button data-v="mist"><span class="dot" style="background:#6a47e0"></span>Mist</button></div></div>
@@ -184,12 +187,17 @@ input{font:inherit;color:var(--ink);background:var(--soft);border:1px solid var(
 <div class="small" id="ordermsg" role="status"></div><div class="small mute">Paper money, filled at the live price with the same fees. Your orders go through the same risk gate as the bots, so a limit that blocks them blocks you too. Tap a button twice to confirm.</div></details></section>
 <section class="card col riskcard" id="riskcard" aria-label="Risk meter"><div class="row"><h2>Risk meter</h2><span class="small mute" id="risknote"></span></div><div id="meters" class="col"></div>
 <div class="small mute">Each bar fills as you get closer to a limit. At full, new buys are blocked; the stop-loss sells on its own.</div></section>
-<section class="card scroll journal" id="journal"><h2>Trade journal</h2><table><thead><tr><th>Time</th><th>Market</th><th>Side</th><th>Qty</th><th>Price</th><th>Result</th><th>Why</th></tr></thead><tbody id="rows"></tbody></table></section>
+<section class="card col calonly" id="calcard" aria-label="Calendar"><div class="row"><button class="btn" id="calprev" aria-label="Previous month" style="min-height:36px;padding:0 14px">‹</button><h2 id="calmonth">–</h2><button class="btn" id="calnext" aria-label="Next month" style="min-height:36px;padding:0 14px">›</button></div>
+<div class="small" id="calsum" role="status"></div>
+<div class="calgrid" id="calhead"><span>Sun</span><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span></div><div class="calgrid" id="calgrid"></div>
+<div class="small mute">Each day adds up the trades that closed that day, after fees, in your time zone. Green is a winning day, red a losing day. Open trades show once they close. Tap a day for its trades.</div>
+<div id="calday" class="col"></div></section>
+<section class="card scroll journal journalonly" id="journal"><h2>Trade journal</h2><table><thead><tr><th>Time</th><th>Market</th><th>Side</th><th>Qty</th><th>Price</th><th>Result</th><th>Why</th></tr></thead><tbody id="rows"></tbody></table></section>
 <section class="card col scorecard" id="scorecard" aria-label="Scoreboard"><div class="row"><h2>Scoreboard</h2><span class="small mute" id="scorenote"></span></div>
 <div class="small mute">Is the team any better than something simple? A second account trades the same live prices with the simple trend rule, under the same fees and limits. All three are measured from the same start.</div>
 <div class="rscroll"><table class="rtable" id="scoretable"></table></div><div class="small" id="scoreverdict" role="status"></div></section>
 <section class="card col perfcard" id="perfcard" aria-label="Performance"><div class="row"><h2>Performance</h2><span class="small mute" id="perfnote"></span></div>
-<div class="ptiles" id="ptiles"></div>
+<div class="ptiles" id="ptiles"></div><div class="small tip" id="ptip" hidden></div><div class="small mute">Tap any number to see what it means. A round trip is a buy followed by selling all of it.</div>
 <svg id="curve" viewBox="0 0 300 90" preserveAspectRatio="none" role="img" aria-label="Account value over time, with what holding would have been worth" hidden></svg>
 <div class="small mute" id="curvenote"></div>
 <h3 class="subh">How trades ended</h3><div id="pexits"></div>
@@ -201,7 +209,7 @@ input{font:inherit;color:var(--ink);background:var(--soft);border:1px solid var(
 <label id="rstepbox" hidden>Team looks<select id="rstep"><option value="4">Every hour</option><option value="1">Every 15 minutes (4x the cost)</option></select></label></div>
 <div class="row"><button class="btn" id="rrun">Run replay</button><button class="btn" id="rcancel" hidden>Stop</button></div>
 <div class="meter" id="rbar" hidden><i style="width:0"></i></div><div class="small" id="rmsg" role="status"></div>
-<div id="rresult"></div></section>
+<div id="rresult"></div><div class="small mute">How to read it: Result is profit after fees. Dip is the biggest fall from a high along the way. A rule is only worth trusting if it beats simply holding over the same days.</div></section>
 </div>
 <aside class="side">
 <section class="card col review" id="review"><h2>Decision review</h2><div class="mute" id="why">No decision yet.</div><div class="inset"><div class="kv"><span>Order</span><span id="rorder">–</span></div><div class="kv"><span>Fill price</span><span id="rprice">–</span></div><div class="kv"><span>Risk gate</span><strong id="rgate">–</strong></div></div><div class="inset"><strong>Exit rules</strong><div class="small mute" id="exits">–</div><div id="position">–</div></div></section>
@@ -219,7 +227,7 @@ input{font:inherit;color:var(--ink);background:var(--soft);border:1px solid var(
 </aside>
 </div></div>
 <nav class="tabbar" aria-label="Sections"><a href="#top">Desk</a><a href="#agents">Agents</a><a href="#predict">Predict</a><a href="#watch">Watch</a><button id="morebtn" aria-expanded="false" aria-controls="moremenu">More</button>
-<div id="moremenu" hidden><a href="#headlines">News</a><a href="#journal">Journal</a><a href="#settings">Settings</a></div></nav>
+<div id="moremenu" hidden><a href="#headlines">News</a><a href="#journal">Journal</a><a href="#calendar">Calendar</a><a href="#settings">Settings</a></div></nav>
 <script src="lightweight-charts.js"></script>
 <script>
 const $=id=>document.getElementById(id);
@@ -408,7 +416,7 @@ $('halt').onclick=async()=>{
 };
 function drawBar(s){
   $('desks').replaceChildren(...s.desks.map(d=>{const b=el('button',d==='crypto'?'Crypto':d==='stocks'?'Stocks':d);b.setAttribute('aria-pressed',d===deskName);
-    b.onclick=()=>{if(d===deskName)return;deskName=d;sym='';state=null;refresh();loadStats();loadScore()};return b}));
+    b.onclick=()=>{if(d===deskName)return;deskName=d;sym='';state=null;refresh();loadStats();loadScore();if(location.hash==='#calendar')loadCal()};return b}));
   $('symbols').replaceChildren(...s.symbols.map(x=>{const b=el('button',short(x.symbol));b.append(el('small',x.bid?px(x.bid)+(x.open?'':' · closed'):x.note?'needs keys':'…'));
     b.setAttribute('aria-pressed',x.symbol===sym);b.onclick=()=>{sym=x.symbol;state=null;refresh();loadRange()};return b}));
 }
@@ -580,13 +588,14 @@ async function saveLimits(values){
 $('limitform').onsubmit=e=>{e.preventDefault();const v={};for(const [k,[,,f]] of Object.entries(LABELS))v[k]=Number(e.target.elements[k].value)/f;saveLimits(v)};
 $('limitdef').onclick=()=>{if(limits)saveLimits(Object.fromEntries(Object.entries(limits).map(([k,x])=>[k,x.default])))};
 $('capform2').onsubmit=async e=>{e.preventDefault();await postTeam({cap:Number(e.target.elements.cap.value)});set('capmsg','Saved.');loadSettings()};
-function view(){const h=location.hash,on=h==='#watch',cfg=h==='#settings',nw=h==='#headlines',pr=h==='#predict',ag=h==='#agents';document.body.classList.toggle('teamview',ag);document.body.classList.toggle('watching',on);document.body.classList.toggle('settingsview',cfg);document.body.classList.toggle('newsview',nw);document.body.classList.toggle('predictview',pr);
+function view(){const h=location.hash,on=h==='#watch',cfg=h==='#settings',nw=h==='#headlines',pr=h==='#predict',ag=h==='#agents',jr=h==='#journal',ca=h==='#calendar';document.body.classList.toggle('teamview',ag);document.body.classList.toggle('journalview',jr);document.body.classList.toggle('calview',ca);document.body.classList.toggle('watching',on);document.body.classList.toggle('settingsview',cfg);document.body.classList.toggle('newsview',nw);document.body.classList.toggle('predictview',pr);
   document.querySelectorAll('.tabbar a').forEach(a=>a.getAttribute('href')===h?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current'));
   const inMore=!!document.querySelector('#moremenu a[href="'+h+'"]');$('morebtn').toggleAttribute('aria-current',inMore);$('moremenu').hidden=true;$('morebtn').setAttribute('aria-expanded','false');
   if(cfg){scrollTo(0,0);loadSettings()}
   else if(nw){scrollTo(0,0);loadNews()}
   else if(pr){scrollTo(0,0);loadPredict()}
-  else if(ag){scrollTo(0,0)}
+  else if(ag||jr){scrollTo(0,0)}
+  else if(ca){scrollTo(0,0);loadCal()}
   else if(on){scrollTo(0,0);loadWatch()}else if(location.hash){const t=document.querySelector(location.hash);if(t)t.scrollIntoView()}}
 $('morebtn').onclick=e=>{e.stopPropagation();const m=$('moremenu');m.hidden=!m.hidden;$('morebtn').setAttribute('aria-expanded',String(!m.hidden))};
 addEventListener('click',e=>{if(!e.target.closest('#moremenu'))$('moremenu').hidden=true});
@@ -667,12 +676,36 @@ $('floorlockbtn').onclick=()=>{if(lockOn){location.hash='#settings';return}const
 document.querySelectorAll('#floorpick button').forEach(b=>b.onclick=async()=>{if(b.dataset.armed){delete b.dataset.armed;await lockPost({a:'start',days:+b.dataset.d});set('floorlockmsg',$('lockmsg').textContent);return}
   document.querySelectorAll('#floorpick button').forEach(x=>{delete x.dataset.armed});b.dataset.armed='1';set('floorlockmsg','Tap '+b.textContent+' again to lock in.');setTimeout(()=>{delete b.dataset.armed},4000)});
 $('lockunlock').onclick=()=>lockPost({a:$('lockunlock').dataset.a});
+
+// --- calendar ---
+let calTrips=[],calMonth=null,calPick='';
+const dayKey=t=>{const d=new Date(t*1000);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
+async function loadCal(){try{const r=await fetch('api/calendar?d='+encodeURIComponent(deskName));if(!r.ok)throw 0;calTrips=(await r.json()).trips}catch(e){set('calsum','Could not load trades.');return}
+  if(!calMonth){const n=new Date();calMonth=new Date(n.getFullYear(),n.getMonth(),1)}renderCal()}
+function renderCal(){
+  const y=calMonth.getFullYear(),mo=calMonth.getMonth(),days=new Date(y,mo+1,0).getDate(),first=new Date(y,mo,1).getDay();
+  set('calmonth',calMonth.toLocaleDateString([],{month:'long',year:'numeric'}));
+  const by={};calTrips.forEach(t=>{const k=dayKey(t.t);(by[k]=by[k]||[]).push(t)});
+  const g=$('calgrid');g.replaceChildren();for(let i=0;i<first;i++)g.append(el('span',null,'calcell blank'));
+  let net=0,n=0,w=0,wd=0,ld=0;
+  for(let d=1;d<=days;d++){const k=y+'-'+String(mo+1).padStart(2,'0')+'-'+String(d).padStart(2,'0'),L=by[k]||[],p=L.reduce((a,t)=>a+t.pnl,0);
+    const b=el('button',null,'calcell '+(L.length?(p>=0?'win':'loss'):'none'));b.append(el('b',String(d)));b.append(L.length?el('span',(p>=0?'+':'−')+'$'+Math.abs(Math.round(p)).toLocaleString()):el('span','')); if(L.length)b.append(el('small',L.length+(L.length===1?' trade':' trades')));
+    b.setAttribute('aria-pressed',String(k===calPick));
+    if(L.length){net+=p;n+=L.length;w+=L.filter(t=>t.pnl>0).length;p>=0?wd++:ld++;b.onclick=()=>{calPick=calPick===k?'':k;renderCal()}}else b.disabled=true;
+    g.append(b)}
+  set('calsum',n?`${wd} winning ${wd===1?'day':'days'}, ${ld} losing · ${n} ${n===1?'trade':'trades'}, ${w} won · Net ${net>=0?'+':'−'}$${Math.abs(Math.round(net)).toLocaleString()}`:'No closed trades this month.');
+  $('calsum').className='small '+(n?(net>=0?'up':'down'):'mute');
+  const L=by[calPick]||[];$('calday').replaceChildren(...(calPick&&L.length?[el('h3',new Date(calPick+'T12:00').toLocaleDateString([],{weekday:'long',month:'short',day:'numeric'}),'subh'),...L.map(t=>{const r=el('div',null,'prow');r.append(el('span',short(t.symbol)+' · '+t.exit+' · '+new Date(t.t*1000).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})),el('span',(t.pnl>=0?'+':'−')+'$'+Math.abs(t.pnl).toFixed(2),t.pnl>=0?'up':'down'));return r})]:[]));
+}
+$('calprev').onclick=()=>{calMonth=new Date(calMonth.getFullYear(),calMonth.getMonth()-1,1);calPick='';renderCal()};
+$('calnext').onclick=()=>{calMonth=new Date(calMonth.getFullYear(),calMonth.getMonth()+1,1);calPick='';renderCal()};
 async function loadScore(){try{const r=await fetch('api/scoreboard?d='+encodeURIComponent(deskName));if(!r.ok)throw 0;renderScore(await r.json())}catch(e){}}
 async function loadStats(){
   let o;try{const r=await fetch('api/stats?d='+deskName);if(!r.ok)throw 0;o=await r.json()}catch(e){return}
   const m=o.summary,tiles=[['Closed trades',m.trades],['Win rate',pct(m.win_rate)],['Profit factor',m.profit_factor==null?'–':m.profit_factor.toFixed(2)],
     ['Avg win',usd(m.avg_win)],['Avg loss',usd(m.avg_loss)],['Max drawdown',o.curve.length>1?pct(o.drawdown,1):'–']];
-  $('ptiles').replaceChildren(...tiles.map(([k,v])=>{const t=el('div',null,'ptile');t.append(el('div',k,'k'),el('div',String(v),'v'));return t}));
+  const TIPS={'Closed trades':'A round trip: a buy followed by selling all of it. Only finished trades count here.','Win rate':'The share of closed trades that made money after fees.','Profit factor':'Dollars won for every dollar lost. Above 1.00 the winners outweigh the losers; below 1.00 the losses are bigger.','Avg win':'The average profit on a winning trade, after fees.','Avg loss':'The average loss on a losing trade, after fees.','Max drawdown':'The biggest fall in account value from a high point. It shows how rough the ride was.'};
+  $('ptiles').replaceChildren(...tiles.map(([k,v])=>{const t=el('div',null,'ptile');t.title=TIPS[k]||'';t.dataset.tip=TIPS[k]||'';t.tabIndex=0;t.onclick=()=>{const tp=$('ptip');tp.textContent=k+': '+TIPS[k];tp.hidden=false};t.append(el('div',k,'k'),el('div',String(v),'v'));return t}));
   set('perfnote',m.trades?`Net ${usd(m.total)} after ${usd(m.fees)} in fees`:'No closed trades yet');
   const c=o.curve;$('curve').toggleAttribute('hidden',c.length<2);set('curvenote',c.length<2?'The account value line starts once the desk has been running a few minutes.':'Account value (solid) against holding the first market (dashed). Since '+time(o.since)+'.');
   if(c.length>1){const all=c.concat(o.hold),t0=c[0][0],t1=c[c.length-1][0]||t0+1,lo=Math.min(...all.map(p=>p[1])),hi=Math.max(...all.map(p=>p[1])),X=t=>6+(t-t0)/((t1-t0)||1)*288,Y=v=>84-(v-lo)/((hi-lo)||1)*78;

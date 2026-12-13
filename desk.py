@@ -415,6 +415,14 @@ class Desk:
                 "curve": stats.thin([(t, v) for t, v, _ in curve]), "hold": stats.thin([(t, h) for t, _, h in curve if h]),
                 "drawdown": stats.drawdown([(t, v) for t, v, _ in curve]), "since": curve[0][0] if curve else None}
 
+    def calendar(self):
+        """Every closed round trip, newest last, for the Calendar page: when it closed, which market, how it ended, what it made after fees."""
+        with self.lock:
+            rows = [dict(zip(("t", "action", "usd", "price", "why", "verdict", "symbol"), r)) for r in
+                    self.db.execute("SELECT t, action, usd, price, why, verdict, symbol FROM log ORDER BY t").fetchall()]
+        trips = stats.round_trips(rows, fee_of)
+        return [{"t": t["t1"], "symbol": t["symbol"], "pnl": round(t["pnl"], 2), "ret": round(t["ret"], 5), "exit": t["exit"]} for t in trips][-3000:]
+
     def window(self, t0):
         """Equity points and closed-trade numbers since t0, for the scoreboard."""
         with self.lock:
@@ -625,6 +633,10 @@ def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, a
                 name = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("d", ["crypto"])[0]
                 if name not in desks or name not in shadows: return self.send(404, b"{}")
                 self.send(200, json.dumps(scoreboard.board(desks[name], shadows[name], time.time())).encode())
+            elif urllib.parse.urlsplit(self.path).path == "/api/calendar":
+                name = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("d", [next(iter(desks))])[0]
+                if name not in desks: return self.send(404, b"{}")
+                self.send(200, json.dumps({"trips": desks[name].calendar()}).encode())
             elif self.path == "/api/lock" and lock:
                 self.send(200, json.dumps(lock.status()).encode())
             elif self.path == "/api/predict" and predict:
