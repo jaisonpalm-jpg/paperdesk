@@ -101,6 +101,8 @@ body:not(.journalview) .journalonly,body:not(.calview) .calonly{display:none!imp
 @media (max-width:600px){.wrap{padding:16px 16px 100px}.stats,header nav{display:none}
 .tabbar{display:flex;position:fixed;left:12px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom));background:var(--card);border:1px solid var(--line);border-radius:999px;box-shadow:var(--shadow);z-index:2}
 .tabbar a{flex:1;justify-content:center;font-weight:600;padding:0 2px;font-size:12.5px}.tabbar button{flex:1;background:none;border:0;color:var(--ink);font:inherit;font-weight:600;font-size:12.5px;min-height:44px;border-radius:999px;cursor:pointer}.tabbar button[aria-current],.tabbar a[aria-current]{color:var(--accent)}#moremenu{position:absolute;right:0;bottom:calc(100% + 8px);background:var(--card);border:1px solid var(--line);border-radius:20px;box-shadow:var(--shadow);padding:6px;min-width:160px;display:grid}#moremenu[hidden]{display:none}#moremenu a{border-radius:14px;padding:0 14px}}
+.side .stats{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.side .team{grid-template-columns:1fr;gap:12px}
+@media (max-width:900px){.ticker{order:-1}.strip{order:0}.review{order:1!important}.floorcard{order:2}.side .stats{order:3;grid-template-columns:repeat(2,minmax(0,1fr))}.balance{order:4}#team .agent{order:5}.chartcard{order:6}.ordercard{order:7}.riskcard{order:8}.scorecard{order:9}.perfcard{order:10}.replaycard{order:11}}
 </style></head><body><div class="wrap" id="top">
 <header class="card row" style="padding:10px 18px">
 <div class="row"><h1>Agent Desk</h1><nav aria-label="Main"><a href="#top">Desk</a><a href="#agents">Agents</a><a href="#predict">Predict</a><a href="#watch">Watchlist</a><a href="#headlines">News</a><a href="#journal">Journal</a><a href="#calendar">Calendar</a><a href="#settings">Settings</a></nav></div>
@@ -163,12 +165,6 @@ body:not(.journalview) .journalonly,body:not(.calview) .calonly{display:none!imp
 <section class="card col teamonly alertscard" id="alertscard" aria-label="Alerts"><div class="row"><h2>Alerts</h2><span class="small mute" id="alertpush"></span></div><div id="alertlist"></div></section>
 <section class="card strip" id="strip" aria-label="Team today"><div class="row"><div class="small mute">Team today</div><a class="small" href="#agents">Chat and roles →</a></div><div id="stripline" role="status">Waiting for the first decision…</div></section>
 <section class="card col review" id="review"><h2>Decision review</h2><div class="mute" id="why">No decision yet.</div><div class="inset"><div class="kv"><span>Order</span><span id="rorder">–</span></div><div class="kv"><span>Fill price</span><span id="rprice">–</span></div><div class="kv"><span>Risk gate</span><strong id="rgate">–</strong></div></div><div class="inset"><strong>Exit rules</strong><div class="small mute" id="exits">–</div><div id="position">–</div></div></section>
-<div class="stats">
-<div class="card"><div class="small mute" id="sname">BTC-USD</div><div class="big" id="price">–</div></div>
-<div class="card"><div class="small mute">Today (UTC)</div><div class="big" id="today">–</div></div>
-<div class="card"><div class="small mute" id="holdlabel">Vs holding BTC</div><div class="big" id="hold">–</div></div>
-<div class="card"><div class="small mute">Exposure / limit</div><div class="big" id="exp">–</div></div>
-</div>
 <section class="card col teamonly" id="recapcard" aria-label="Daily recap"><div class="row"><h2>Daily recap</h2><button class="btn" id="recapbtn" style="min-height:36px;padding:0 14px">Write one now</button></div>
 <div id="recaplatest"><div class="small mute">The team writes one each evening (9 pm Eastern in winter). Tap the button to see one now.</div></div>
 <details id="recapold" hidden><summary>Earlier recaps</summary><div id="recapolds" class="col"></div></details><div class="small" id="recapmsg" role="status"></div></section>
@@ -177,15 +173,6 @@ body:not(.journalview) .journalonly,body:not(.calview) .calonly{display:none!imp
 <div class="group inds" id="inds" role="group" aria-label="Chart indicators" hidden><button data-i="sma20" aria-pressed="false">SMA 20</button><button data-i="sma50" aria-pressed="false">SMA 50</button><button data-i="bands" aria-pressed="false">Bands</button><button data-i="rsi" aria-pressed="false">RSI</button><button data-i="exits" aria-pressed="true">Exit lines</button></div>
 <div id="lwc" role="img" aria-label="Candlestick chart with trade markers and exit levels" hidden></div>
 <svg id="chart" viewBox="0 0 600 260" preserveAspectRatio="none" role="img" aria-label="Bitcoin candlestick chart"></svg><div class="small mute" id="chartnote"></div><div class="small mute lwcredit" id="lwlegend" hidden>Dashed lines: where the exit rules would sell. Arrows: paper fills. Chart by <a href="https://www.tradingview.com/lightweight-charts/" target="_blank" rel="noopener">TradingView Lightweight Charts™</a> (<a href="LICENSE-lightweight-charts.txt" target="_blank">Apache 2.0</a>).</div></section>
-<section class="team" id="team" aria-label="Agent team">
-<section class="card balance pop"><div class="mute small">Paper balance</div><div style="font-size:34px;font-weight:700" id="equity">–</div><div class="small" id="sub"></div><button id="halt">Halt all agents</button></section>
-<article class="card agent pop"><div class="row"><div><strong id="name">Agent</strong><div class="small mute">Trading now</div></div><span class="badge" id="view">–</span></div>
-<svg id="spark" viewBox="0 0 240 48" height="48" preserveAspectRatio="none" aria-hidden="true"></svg><div class="small mute" id="last">No decision yet</div></article>
-<article class="card agent pop" id="spend"><div class="row"><strong>Model spend</strong><span class="badge" id="spendstate">–</span></div>
-<div class="big" id="spendnum" style="margin:0">–</div><div class="bar" aria-hidden="true"><i id="spendbar" style="width:0"></i></div>
-<form id="capform"><input name="cap" type="number" min="0" max="1000" step="1" inputmode="decimal" aria-label="Monthly cap in dollars" placeholder="Monthly cap, $"><button class="btn">Set cap</button></form>
-<div class="small mute" id="spendnote">An estimate from token counts. Your provider's bill is the real number. At the cap the bots pause; the risk gate and exit rules keep running.</div></article>
-</section>
 <section class="card col ordercard" id="ordercard" aria-label="Your order"><div class="row"><h2>Your order</h2><span class="small mute" id="ordernote">–</span></div>
 <details id="orderdet"><summary>Place a manual order</summary><div class="small mute" style="margin:6px 0">Your own orders override the plan. The team is built to decide without emotion, so the default is to leave this closed.</div>
 <div class="orderrow"><label>Amount, dollars<input id="orderusd" type="number" min="1" step="1" value="500" inputmode="decimal"></label>
@@ -226,6 +213,21 @@ body:not(.journalview) .journalonly,body:not(.calview) .calonly{display:none!imp
 <defs><g id="bot"><path d="M0 -22V-30" stroke-width="2" style="stroke:var(--accent)"/><circle cy="-32" r="3" style="fill:var(--accent)"/><rect x="-24" y="-22" width="48" height="40" rx="19" stroke-width="1.5" style="fill:var(--soft);stroke:var(--accent)"/><rect class="eye" x="-12" y="-10" width="7" height="10" rx="3.5" style="fill:var(--accent)"/><rect class="eye" x="5" y="-10" width="7" height="10" rx="3.5" style="fill:var(--accent)"/><path d="M-8 9H8" stroke-width="2" stroke-linecap="round" style="stroke:var(--mute)"/></g></defs>
 <g id="nodes"></g><g id="botrows"></g>
 </svg></div><div class="inset" id="activity">Connecting…</div></section>
+<div class="stats">
+<div class="card"><div class="small mute" id="sname">BTC-USD</div><div class="big" id="price">–</div></div>
+<div class="card"><div class="small mute">Today (UTC)</div><div class="big" id="today">–</div></div>
+<div class="card"><div class="small mute" id="holdlabel">Vs holding BTC</div><div class="big" id="hold">–</div></div>
+<div class="card"><div class="small mute">Exposure / limit</div><div class="big" id="exp">–</div></div>
+</div>
+<section class="team" id="team" aria-label="Agent team">
+<section class="card balance pop"><div class="mute small">Paper balance</div><div style="font-size:34px;font-weight:700" id="equity">–</div><div class="small" id="sub"></div><button id="halt">Halt all agents</button></section>
+<article class="card agent pop"><div class="row"><div><strong id="name">Agent</strong><div class="small mute">Trading now</div></div><span class="badge" id="view">–</span></div>
+<svg id="spark" viewBox="0 0 240 48" height="48" preserveAspectRatio="none" aria-hidden="true"></svg><div class="small mute" id="last">No decision yet</div></article>
+<article class="card agent pop" id="spend"><div class="row"><strong>Model spend</strong><span class="badge" id="spendstate">–</span></div>
+<div class="big" id="spendnum" style="margin:0">–</div><div class="bar" aria-hidden="true"><i id="spendbar" style="width:0"></i></div>
+<form id="capform"><input name="cap" type="number" min="0" max="1000" step="1" inputmode="decimal" aria-label="Monthly cap in dollars" placeholder="Monthly cap, $"><button class="btn">Set cap</button></form>
+<div class="small mute" id="spendnote">An estimate from token counts. Your provider's bill is the real number. At the cap the bots pause; the risk gate and exit rules keep running.</div></article>
+</section>
 <section class="card col teamonly" id="apcard" aria-label="Autopilot"><div class="row"><h2>Autopilot</h2><span class="small mute" id="apnote"></span></div>
 <div class="small mute">What the team now does on its own, inside limits written in code. None of it can change the risk gate, exit rules, Halt or Lock-in.</div>
 <div id="aptoggles" class="col"></div><div class="small mute" id="aplimits"></div>
