@@ -27,5 +27,19 @@ class ChatTests(unittest.TestCase):
         self.assertEqual(set(self.d.snapshot()["log"][0]), set(Desk.COLUMNS))
 
 
+class DailyTests(unittest.TestCase):
+    def test_daily_counts_team_decisions_fills_and_blocks_since_utc_midnight_and_skips_manual(self):
+        from desk import Desk
+        d = Desk(":memory:", lambda *a, **k: {"action": "HOLD", "usd": 0, "why": "-"}, "x", ["BTC/USD"])
+        now = 1_800_000_000.0; mid = now - now % 86400
+        d.log(mid - 10, "BUY", 100, 1, "yesterday", "Filled on paper", "BTC/USD")
+        d.log(mid + 10, "HOLD", 0, 1, "wait", "No order", "BTC/USD")
+        d.log(mid + 20, "BUY", 100, 1, "go", "Filled on paper", "BTC/USD")
+        d.log(mid + 30, "BUY", 9000, 1, "go", "Blocked: over the limit", "BTC/USD")
+        d.log(mid + 40, "BUY", 100, 1, "Manual order by you", "Filled on paper", "BTC/USD")
+        self.assertEqual(d.daily(now), {"decisions": 3, "filled": 1, "blocked": 1})
+        self.assertEqual(d.snapshot()["daily"].keys(), {"decisions": 0, "filled": 0, "blocked": 0}.keys())
+
+
 if __name__ == "__main__":
     unittest.main()

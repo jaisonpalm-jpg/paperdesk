@@ -472,6 +472,13 @@ class Desk:
             out.append({"t": r[0], "action": r[1], "usd": r[2], "price": r[3], "why": r[4], "verdict": r[5], "notes": notes if isinstance(notes, dict) else None})
         return out
 
+    def daily(self, now=None):
+        """What the team did since UTC midnight, across every market: decisions made, orders filled, orders the gate blocked. Manual orders are not the team's and are left out."""
+        now = now or time.time()
+        t0 = now - now % 86400
+        q = lambda extra: self.db.execute("SELECT COUNT(*) FROM log WHERE t >= ? AND why NOT LIKE 'Manual order%'" + extra, (t0,)).fetchone()[0]
+        return {"decisions": q(""), "filled": q(" AND verdict = 'Filled on paper' AND action != 'HOLD'"), "blocked": q(" AND verdict LIKE 'Blocked%'")}
+
     def snapshot(self, sym=None):
         sym = sym if sym in self.symbols else self.symbols[0]
         with self.lock:
@@ -502,7 +509,7 @@ class Desk:
                     "age": now - m["time"] if m else None,
                     "bars": m["bars"][-96:] if m else [],
                     "log": [dict(zip(self.COLUMNS, r)) for r in rows],
-                    "chat": self.chat(sym)}
+                    "chat": self.chat(sym), "daily": self.daily(now)}
 
 
 refresh_now = threading.Event()
