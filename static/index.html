@@ -164,6 +164,7 @@ body:not(.resultsview) .resultsonly{display:none!important}body.resultsview .mai
 <div class="group" id="predgroup" role="group" aria-label="Kind of quick market" style="display:none"></div>
 <div class="group" id="predcity" role="group" aria-label="City" style="display:none"></div>
 <div id="predrule" class="col" style="display:none">
+<div id="predveto" class="col"></div>
 <div id="predrulecrypto" class="col"><div class="small" id="predruletext"></div><div class="row" id="predrulerow"></div><div id="predruletune" class="col"></div></div>
 <div id="predrulewx" class="col"><div class="small" id="predwxtext"></div><div class="row" id="predwxrow"></div><div id="predwxtune" class="col"></div></div>
 <div id="predrulestock" class="col"><div class="small" id="predstext"></div><div class="row" id="predsrow"></div><div id="predstune" class="col"></div></div>
@@ -595,6 +596,11 @@ function renderRule(d){
   const box=$('predrule'),r=d.rule,q=predMode==='quick';box.style.display=q&&r?'':'none';if(!r||!q)return;
   ['crypto:rulecrypto','temp:rulewx','stocks:rulestock'].forEach(x=>{const[g,id]=x.split(':');$('pred'+id).style.display=predGroup===g?'':'none'});
   $('predruleeco').style.display=predGroup==='economy'?'':'none';
+  const vv=d.veto,vbox=$('predveto');vbox.style.display=vv&&(predGroup==='crypto'||predGroup==='stocks')?'':'none';
+  if(vv){const money=x=>(x>=0?'+':'−')+usd(Math.abs(x)),t=el('div','News veto '+(vv.on?'on':'off')+'. Before a crypto or stock bet, if there are headlines from the last 2 hours, the team is asked whether news could make the price jump or drop sharply. If so, the rule stands aside. The team never picks a direction and never starts a bet. '+(vv.n?vv.n+' skipped so far'+(vv.resolved?'; of '+vv.resolved+' that have settled, '+vv.would_win+' would have won, and the bets would have made '+money(vv.would_pnl)+' in total (a minus means the veto saved money)':'')+'. Last reason: '+vv.last+'. ':'None skipped yet. '),'small'),
+    b=el('button',vv.on?'News veto off':'News veto on','btn');b.style.minHeight='36px';b.disabled=!vv.on&&!vv.ready;
+    b.onclick=async()=>{const o=await predPost({a:'veto_on',on:!vv.on});set('prmsg',o.error||'');loadPredict()};
+    vbox.replaceChildren(t,b);if(!vv.ready&&!vv.on)vbox.append(el('div','Connect an AI model and turn the Desk Lead on in Agents to use this.','small mute'))}
   set('predruleeco','No rule bets here. Fed and inflation markets move on news and data releases, which this app does not read. You can ask the team for a second opinion on a market. It reads recent Fed and inflation headlines when a news source is set up (Alpaca news works with the keys you already have), and otherwise only knows what the AI model knows. You can also bet yourself. Your bets show on the Calendar when they settle.');
   const rc=r.record,money=v=>(v>=0?'+':'−')+usd(Math.abs(v));
   set('predruletext','Crypto rule '+(r.on?'on':'off')+' · $'+r.stake+' a bet, '+r.n+' of '+r.max+' today. It compares each price with how far the live price is from the strike and how fast it moves. No AI, paper money only. '+(r.ready?'':'Warming up: it needs about 10 minutes of live prices before it bets. ')+(rc.n?'Settled '+rc.n+', won '+rc.won+', '+money(rc.pnl)+' on '+usd(rc.staked)+' staked. ':'')+rc.verdict);

@@ -120,6 +120,49 @@ class LongShotTests(unittest.TestCase):
         self.assertIsNone(weather.decide(cheap, e, 0.035)); self.assertIsNotNone(weather.decide(cheap, e, 0.035, {"min_price": 0.03}))
 
 
+class VetoTests(RigBase, unittest.TestCase):
+    def setUp(self):
+        super().setUp()
+        from test_agents import Team, ENV
+        self.verdict, self.asked, self.settled = ['{"veto": true, "reason": "Fed announcement due"}'], [], []
+        def call(url, body, headers):
+            self.asked.append(body["messages"][1]["content"])
+            if self.verdict[0] == "boom": raise OSError("down")
+            return {"choices": [{"message": {"content": self.verdict[0]}}], "usage": {"prompt_tokens": 100, "completion_tokens": 20}}
+        self.p.team = Team(":memory:", call, dict(ENV), lambda c, h: {"action": "HOLD", "usd": 0, "why": "-"}, None)
+        self.p.team.news = lambda sym, now=None: ["Fed announcement due at 2 pm (Reuters, 20 min ago)"]
+        self.end = NOW + 900
+        self.p.samples["S&P 500"] = [(NOW - 3000 + 20 * i, 600.0 * (1 + 0.0003 * (1 if i % 2 else -1) + (0.002 if NOW - 3000 + 20 * i > NOW - 900 else 0))) for i in range(150)]
+        self.spy[0] = (600.0 * 1.0023, NOW); self.rows["KXINXHUD"] = [hud("KXINXHUD-26DEC141115", self.end, 6900.0, 0.49, 0.53)]
+        base = self.p.get_json
+        self.p.get_json = lambda url, body=None, headers=None: {"markets": self.settled} if "tickers=" in url else base(url, body, headers)
+
+    def test_it_is_off_until_switched_on_and_needs_a_model(self):
+        self.assertFalse(self.p.snapshot()["veto"]["on"]); self.p.quick_tick(); self.assertTrue(self.p.snapshot()["open"]); self.assertEqual(self.asked, [])
+        self.p.team.call = None; self.assertEqual(self.p.act({"a": "veto_on", "on": True})["on"], True)
+
+    def test_a_news_shock_makes_the_rule_stand_aside_once_and_logs_why(self):
+        self.p.act({"a": "veto_on", "on": True}); self.p.quick_tick(); s = self.p.snapshot()
+        self.assertEqual(s["open"], []); self.assertEqual((s["veto"]["n"], s["veto"]["last"]), (1, "Fed announcement due")); self.assertIn("Fed announcement", self.asked[0])
+        self.p.quick_tick(); self.assertEqual(len(self.asked), 1); self.assertEqual(self.p.snapshot()["veto"]["n"], 1)                # the market is not retried, and the verdict is reused
+
+    def test_no_veto_means_the_bet_goes_ahead_and_so_does_a_bet_with_no_headlines_or_a_failed_call(self):
+        for verdict, news in (('{"veto": false, "reason": "old news"}', True), ("boom", True), ('{"veto": true, "reason": "x"}', False)):
+            self.setUp(); self.verdict[0] = verdict
+            if not news: self.p.team.news = lambda sym, now=None: []
+            self.p.act({"a": "veto_on", "on": True}); self.p.quick_tick()
+            self.assertTrue(self.p.snapshot()["open"], verdict); self.assertEqual(self.p.snapshot()["veto"]["n"], 0)
+        self.assertEqual(self.asked, [])                                                                                              # the last case never asked anyone
+
+    def test_skipped_bets_are_followed_to_their_result_so_the_veto_can_be_judged(self):
+        self.p.act({"a": "veto_on", "on": True}); self.p.quick_tick()
+        self.settled = [hud("KXINXHUD-26DEC141115", self.end, 6900.0, 0.99, 1.0, status="finalized", result="yes")]
+        self.t[0] = self.end + 120; self.p.veto_resolve(self.t[0]); v = self.p.snapshot()["veto"]
+        self.assertEqual((v["resolved"], v["would_win"]), (1, 1)); self.assertGreater(v["would_pnl"], 0)                       # YES would have won: the veto cost a winner
+        self.p.book.put("vetoes", [{**x, "won": None, "pnl": None, "side": "NO"} for x in self.p.book.get("vetoes", [])]); self.p.veto_at = 0; self.p.veto_resolve(self.t[0] + 100)
+        self.assertEqual(self.p.snapshot()["veto"]["would_pnl"], -25.0)                                                               # a NO bet would have lost the stake
+
+
 class CityTests(RigBase, unittest.TestCase):
     def test_each_city_uses_its_own_forecast_station_and_local_day(self):
         urls = []
