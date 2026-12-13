@@ -97,7 +97,7 @@ input{font:inherit;color:var(--ink);background:var(--soft);border:1px solid var(
 @media (max-width:900px){#watch,#settings{grid-template-columns:1fr}}
 @media (max-width:600px){.wrap{padding:16px 16px 100px}.stats,header nav{display:none}
 .tabbar{display:flex;position:fixed;left:12px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom));background:var(--card);border:1px solid var(--line);border-radius:999px;box-shadow:var(--shadow);z-index:2}
-.tabbar a{flex:1;justify-content:center;font-weight:600;padding:0 2px;font-size:12.5px}}
+.tabbar a{flex:1;justify-content:center;font-weight:600;padding:0 2px;font-size:12.5px}.tabbar button{flex:1;background:none;border:0;color:var(--ink);font:inherit;font-weight:600;font-size:12.5px;min-height:44px;border-radius:999px;cursor:pointer}.tabbar button[aria-current],.tabbar a[aria-current]{color:var(--accent)}#moremenu{position:absolute;right:0;bottom:calc(100% + 8px);background:var(--card);border:1px solid var(--line);border-radius:20px;box-shadow:var(--shadow);padding:6px;min-width:160px;display:grid}#moremenu[hidden]{display:none}#moremenu a{border-radius:14px;padding:0 14px}}
 </style></head><body><div class="wrap" id="top">
 <header class="card row" style="padding:10px 18px">
 <div class="row"><h1>Agent Desk</h1><nav aria-label="Main"><a href="#top">Desk</a><a href="#agents">Agents</a><a href="#predict">Predict</a><a href="#watch">Watchlist</a><a href="#headlines">News</a><a href="#journal">Journal</a><a href="#settings">Settings</a></nav></div>
@@ -218,7 +218,8 @@ input{font:inherit;color:var(--ink);background:var(--soft);border:1px solid var(
 <section class="card col teamonly crewcard" aria-label="Agent roles"><h2>Agents</h2><div id="crew"></div></section>
 </aside>
 </div></div>
-<nav class="tabbar" aria-label="Sections"><a href="#top">Desk</a><a href="#agents">Agents</a><a href="#predict">Predict</a><a href="#watch">Watch</a><a href="#headlines">News</a><a href="#journal">Journal</a><a href="#settings">Settings</a></nav>
+<nav class="tabbar" aria-label="Sections"><a href="#top">Desk</a><a href="#agents">Agents</a><a href="#predict">Predict</a><a href="#watch">Watch</a><button id="morebtn" aria-expanded="false" aria-controls="moremenu">More</button>
+<div id="moremenu" hidden><a href="#headlines">News</a><a href="#journal">Journal</a><a href="#settings">Settings</a></div></nav>
 <script src="lightweight-charts.js"></script>
 <script>
 const $=id=>document.getElementById(id);
@@ -581,11 +582,14 @@ $('limitdef').onclick=()=>{if(limits)saveLimits(Object.fromEntries(Object.entrie
 $('capform2').onsubmit=async e=>{e.preventDefault();await postTeam({cap:Number(e.target.elements.cap.value)});set('capmsg','Saved.');loadSettings()};
 function view(){const h=location.hash,on=h==='#watch',cfg=h==='#settings',nw=h==='#headlines',pr=h==='#predict',ag=h==='#agents';document.body.classList.toggle('teamview',ag);document.body.classList.toggle('watching',on);document.body.classList.toggle('settingsview',cfg);document.body.classList.toggle('newsview',nw);document.body.classList.toggle('predictview',pr);
   document.querySelectorAll('.tabbar a').forEach(a=>a.getAttribute('href')===h?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current'));
+  const inMore=!!document.querySelector('#moremenu a[href="'+h+'"]');$('morebtn').toggleAttribute('aria-current',inMore);$('moremenu').hidden=true;$('morebtn').setAttribute('aria-expanded','false');
   if(cfg){scrollTo(0,0);loadSettings()}
   else if(nw){scrollTo(0,0);loadNews()}
   else if(pr){scrollTo(0,0);loadPredict()}
   else if(ag){scrollTo(0,0)}
   else if(on){scrollTo(0,0);loadWatch()}else if(location.hash){const t=document.querySelector(location.hash);if(t)t.scrollIntoView()}}
+$('morebtn').onclick=e=>{e.stopPropagation();const m=$('moremenu');m.hidden=!m.hidden;$('morebtn').setAttribute('aria-expanded',String(!m.hidden))};
+addEventListener('click',e=>{if(!e.target.closest('#moremenu'))$('moremenu').hidden=true});
 addEventListener('hashchange',view);view();setInterval(loadWatch,30000);setInterval(()=>{if(location.hash==='#headlines')loadNews()},60000);
 
 const SHORT={scout:'Scout',news:'News',chart:'Chart',skeptic:'Skeptic',lead:'Lead',gate:'Gate',riskai:'Risk AI',journal:'Journal',coach:'Coach'};
