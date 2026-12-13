@@ -127,6 +127,7 @@ class NYTemp(CityTemp):
         super().__init__(get_json, now, "NYC")
 
 
+MIN_PRICE = 0.10
 STAKE, MIN_EDGE, MAX_GAP, PER_DAY, MAX_OPEN = 25.0, 0.08, 0.35, 12, 10
 
 
@@ -140,4 +141,5 @@ def decide(m, exp, fee, p=None):
     if abs(fair - m["yes"]) > p.get("max_gap", MAX_GAP): return None           # this far apart is more likely a mistake than a bargain
     ey, en = fair - m["ask"] / (1 - fee), (1 - fair) - (1 - m["bid"]) / (1 - fee)
     side, edge = ("YES", ey) if ey >= en else ("NO", en)
+    if (m["ask"] if side == "YES" else 1 - m["bid"]) < p.get("min_price", MIN_PRICE): return None      # cheap long shots lose more often than their price says
     return (side, fair, edge) if edge >= p.get("min_edge", MIN_EDGE) else None

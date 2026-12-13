@@ -9,17 +9,20 @@ MIN_REVIEW = 8; LONG_RECORD = 30         # settled bets needed before the team i
 
 # kind -> name -> (default, lowest, highest, plain-words meaning)
 SPEC = {
-    "crypto": {"min_edge": (0.07, 0.04, 0.20, "how much better than the price the rule's chance must be before it bets"),
+    "crypto": {"min_price": (0.10, 0.03, 0.40, "the cheapest side it will pay for; cheap long shots tend to lose more often than their price says"),
+               "min_edge": (0.07, 0.04, 0.20, "how much better than the price the rule's chance must be before it bets"),
                "max_gap": (0.30, 0.10, 0.40, "skip a market when the rule's chance is this far from the market's"),
                "vol_scale": (1.0, 0.7, 2.5, "multiplier on how fast the rule thinks the price moves; above 1 makes it less sure"),
                "min_left": (180, 60, 900, "seconds before close when it stops betting"),
                "max_left": (3600, 600, 3600, "it only bets when at most this many seconds remain")},
-    "stocks": {"min_edge": (0.08, 0.04, 0.20, "how much better than the price the rule's chance must be before it bets"),
+    "stocks": {"min_price": (0.10, 0.03, 0.40, "the cheapest side it will pay for; cheap long shots tend to lose more often than their price says"),
+               "min_edge": (0.08, 0.04, 0.20, "how much better than the price the rule's chance must be before it bets"),
                "max_gap": (0.30, 0.10, 0.40, "skip a market when the rule's chance is this far from the market's"),
                "vol_scale": (1.0, 0.7, 2.5, "multiplier on how fast the rule thinks the index moves; above 1 makes it less sure"),
                "min_left": (300, 120, 900, "seconds before the hour ends when it stops betting"),
                "max_left": (3000, 600, 3500, "it only bets when at most this many seconds remain")},
-    "weather": {"min_edge": (0.08, 0.04, 0.25, "how much better than the price the rule's chance must be before it bets"),
+    "weather": {"min_price": (0.10, 0.03, 0.40, "the cheapest side it will pay for; cheap long shots tend to lose more often than their price says"),
+               "min_edge": (0.08, 0.04, 0.25, "how much better than the price the rule's chance must be before it bets"),
                 "max_gap": (0.35, 0.10, 0.50, "skip a market when the rule's chance is this far from the market's"),
                 "sigma_scale": (1.0, 0.7, 2.5, "multiplier on how far the forecast high may be off; above 1 makes it less sure")},
 }
@@ -82,6 +85,8 @@ def stats(rows):
             if g: lines.append(f"  {fmt(lo, hi)}: {len(g)} bets, rule said {sum(r['fair'] for r in g) / len(g):.0%}, actually won {sum(1 for r in g if r['won']) / len(g):.0%}, net ${sum(r['pnl'] for r in g):,.2f}")
     table("By the chance the rule gave its own side:", lambda r: r["fair"], [0, .5, .6, .7, .8, .9, 1.01], lambda a, b: f"{a:.0%} to {min(b, 1):.0%}")
     table("By the size of the edge when it bet:", lambda r: r["edge"], [0, .10, .15, .25, 1.01], lambda a, b: f"edge {a:.0%} to {min(b, 1):.0%}")
+    if any(r.get("price") for r in rows):
+        table("By the price it paid per dollar of payout:", lambda r: r.get("price") or 0, [0, .1, .2, .35, .5, .65, .8, .9, 1.01], lambda a, b: f"{a:.0%} to {min(b, 1):.0%}")
     if any(r.get("left") for r in rows):
         table("By minutes left when it bet:", lambda r: (r.get("left") or 0) / 60, [0, 5, 10, 20, 40, 10 ** 6], lambda a, b: f"{a:.0f} to {b:.0f} min" if b < 10 ** 5 else f"over {a:.0f} min")
     return "\n".join(lines)

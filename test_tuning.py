@@ -107,6 +107,20 @@ class FlowTests(unittest.TestCase):
         self.assertEqual(sorted(c["exit"] for c in cal), ["Crypto rule", "Crypto rule", "Temperature rule", "Your bet"])
         self.assertEqual(sorted(c["pnl"] for c in cal), [-25.0, -25.0, -25.0, 25.0])
 
+    def test_the_team_reviews_each_rule_once_a_day_and_leaves_a_waiting_suggestion_alone(self):
+        import time
+        self.settle(10); day = NOW - NOW % 86400 + 8 * 3600                                           # 08:00 UTC, after midnight New York
+        self.p.daily_review(day - 6 * 3600); time.sleep(0.3); self.assertEqual(len(self.seen), 0)        # 02:00 UTC: too early
+        self.p.daily_review(day); time.sleep(0.4); self.assertEqual(len(self.seen), 1); self.assertIsNotNone(self.p.rule_status()["review"])
+        self.assertTrue(any("has a suggestion" in a[1] for a in self.alerts))
+        self.p.daily_review(day + 100); time.sleep(0.3); self.assertEqual(len(self.seen), 1)           # already done today
+        self.p.daily_review(day + 86400); time.sleep(0.3); self.assertEqual(len(self.seen), 1)         # tomorrow, but the last suggestion has not been answered
+        self.p.act({"a": "review_apply", "kind": "crypto", "yes": False}); self.p.daily_review(day + 2 * 86400); time.sleep(0.4); self.assertEqual(len(self.seen), 2)
+
+    def test_the_reviewer_sees_how_results_vary_by_price_paid(self):
+        rows = [{"won": i % 2 == 0, "pnl": 5 if i % 2 == 0 else -5, "cost": 25, "fair": 0.7, "edge": 0.12, "left": 600, "price": 0.08 if i < 6 else 0.55} for i in range(12)]
+        text = tuning.stats(rows); self.assertIn("By the price it paid", text); self.assertIn("0% to 10%: 6 bets", text)
+
     def test_weather_has_its_own_settings(self):
         self.settle(10, why="Weather: x"); self.say[0] = '{"diagnosis": "d", "changes": {"sigma_scale": 1.6}, "why": "w"}'
         self.p.act({"a": "review", "kind": "weather"}); self.p.act({"a": "review_apply", "kind": "weather", "yes": True})

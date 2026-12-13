@@ -2,6 +2,7 @@
 recent speed of the live price, ends above the strike. It only ever makes paper bets, and its record is kept apart so it can be judged."""
 import math
 
+MIN_PRICE = 0.10   # the cheapest side the rule will pay for: long shots below this lose more often than their price says
 STAKE = 25.0          # dollars per bet
 MIN_EDGE = 0.07       # the rule's chance must beat what you pay by this much, after the paper fee
 MAX_GAP = 0.30        # a rule chance more than this far from the market is more likely a data problem than a bargain: skip
@@ -52,4 +53,6 @@ def decide(m, price, samples, now, fee, p=None):
     yes_cost, no_cost = m["ask"] / (1 - fee), (1 - m["bid"]) / (1 - fee)    # what a dollar of payout really costs after the fee
     ey, en = fair - yes_cost, (1 - fair) - no_cost
     side, edge = ("YES", ey) if ey >= en else ("NO", en)
+    paid = m["ask"] if side == "YES" else 1 - m["bid"]
+    if paid < p.get("min_price", MIN_PRICE): return None                    # cheap long shots win far less often than their price implies
     return (side, fair, edge) if edge >= p.get("min_edge", MIN_EDGE) else None
