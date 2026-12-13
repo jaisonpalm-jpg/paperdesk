@@ -683,7 +683,7 @@ def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, a
             elif urllib.parse.urlsplit(self.path).path == "/api/calendar":
                 name = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("d", [next(iter(desks))])[0]
                 if name not in desks: return self.send(404, b"{}")
-                self.send(200, json.dumps({"trips": desks[name].calendar()}).encode())
+                self.send(200, json.dumps({"trips": desks[name].calendar(), "quick": predict.book.calendar() if predict else []}).encode())
             elif self.path == "/api/autopilot" and autopilot:
                 self.send(200, json.dumps(autopilot.snapshot()).encode())
             elif self.path == "/api/lock" and lock:

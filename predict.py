@@ -136,6 +136,16 @@ class Book:
 
     COLS = ("id", "market", "question", "side", "shares", "cost", "entry", "opened", "end", "status", "closed", "payout", "why", "url")
 
+    def calendar(self):
+        """Settled and sold Kalshi quick-market bets for the Calendar: when each closed, what it was, and what it made after fees."""
+        out = []
+        for b in self.bets("done"):
+            if not str(b["market"]).startswith(kalshi.PREFIX) or not b["closed"]: continue
+            why = str(b.get("why") or "")
+            label = "Crypto rule" if why.startswith("Rule") else "Temperature rule" if why.startswith("Weather") else "Your bet"
+            out.append({"t": b["closed"], "q": b["question"], "side": b["side"], "pnl": round((b["payout"] or 0) - b["cost"], 2), "exit": label + (" · sold early" if b["status"] == "sold" else "")})
+        return sorted(out, key=lambda x: x["t"])[-3000:]
+
     def bets(self, status=None, limit=None):
         q = "SELECT " + ",".join(self.COLS) + " FROM bets" + (" WHERE status='open'" if status == "open" else " WHERE status!='open'" if status == "done" else "")
         q += " ORDER BY " + ("opened" if status == "open" else "closed DESC, id DESC") + (f" LIMIT {int(limit)}" if limit else "")
@@ -580,7 +590,7 @@ class Predict:
                 + "\n".join(f"- {k}: now {cur[k]}, range {v[1]} to {v[2]}: {v[3]}" for k, v in tuning.SPEC[kind].items())
                 + "\n\n" + tuning.stats(rows))
         try:
-            text = t.ask("lead", user, now, system=tuning.REVIEW)
+            text = t.ask("lead", user, now, system=tuning.REVIEW, model=str(t.env.get("LLM_MODEL_REVIEW", "")).strip(), effort="medium")
         except Exception as e:
             from agents import explain
             return {"error": "The model call failed: " + explain(e)}
@@ -588,6 +598,7 @@ class Predict:
         if not out: return {"error": "The model's answer could not be read. Try again."}
         out.update({"t": now, "n": len(rows), "from": {k: cur[k] for k in out["changes"]}})
         rv = self.book.get("reviews", {}); rv[kind] = out; self.book.put("reviews", rv)
+        if out["formula_concern"] and self.book.alert: self.book.alert("exit", f"{'Crypto' if kind == 'crypto' else 'Temperature'} rule: the team thinks the formula needs a code change", out["diagnosis"][:200])
         return {"error": "", "review": out}
 
     def review_apply(self, kind, yes):

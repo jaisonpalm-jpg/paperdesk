@@ -220,9 +220,9 @@ body:not(.resultsview) .resultsonly{display:none!important}body.resultsview .mai
 <section class="card col riskcard" id="riskcard" aria-label="Risk meter"><div class="row"><h2>Risk meter</h2><span class="small mute" id="risknote"></span></div><div id="meters" class="col"></div>
 <div class="small mute">Each bar fills as you get closer to a limit. At full, new buys are blocked; the stop-loss sells on its own.</div></section>
 <section class="card col calonly" id="calcard" aria-label="Calendar"><div class="row"><button class="btn" id="calprev" aria-label="Previous month" style="min-height:36px;padding:0 14px">‹</button><h2 id="calmonth">–</h2><button class="btn" id="calnext" aria-label="Next month" style="min-height:36px;padding:0 14px">›</button></div>
-<div class="small" id="calsum" role="status"></div>
+<div class="group" id="calsrc" role="group" aria-label="Show"></div><div class="small" id="calsum" role="status"></div>
 <div class="calgrid" id="calhead"><span>Sun</span><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span></div><div class="calgrid" id="calgrid"></div>
-<div class="small mute">Each day adds up the trades that closed that day, after fees, in your time zone. Green is a winning day, red a losing day. Open trades show once they close. Tap a day for its trades.</div>
+<div class="small mute">Each day adds up the trades that closed that day, after fees, in your time zone. Green is a winning day, red a losing day. Quick-market bets count on the day they settle, after fees. Open trades show once they close. Tap a day for its trades.</div>
 <div id="calday" class="col"></div></section>
 <section class="card scroll journal journalonly" id="journal"><h2>Trade journal</h2><table><thead><tr><th>Time</th><th>Market</th><th>Side</th><th>Qty</th><th>Price</th><th>Result</th><th>Why</th></tr></thead><tbody id="rows"></tbody></table></section>
 <section class="card col resultsonly scorecard" id="scorecard" aria-label="Scoreboard"><div class="row"><h2>Scoreboard</h2><span class="small mute" id="scorenote"></span></div>
@@ -576,7 +576,7 @@ function tuneBlock(kind,r){
   const ch=(r.params||[]).filter(p=>p.value!==p.default);
   if(ch.length)box.append(el('div','Changed from the defaults: '+ch.map(p=>p.name.replace(/_/g,' ')+' '+p.value+' (was '+p.default+')').join(', ')+'.','small mute'));
   if(r.review){const v=r.review,c=Object.entries(v.changes||{}).map(([k,x])=>k.replace(/_/g,' ')+' '+((v.from||{})[k]??'')+' → '+x).join(', '),card=el('div',null,'inset item');
-    card.append(el('div','Team review of '+v.n+' settled bets','predq'),el('div',v.diagnosis,'small'),el('div',(c?'Suggested change: '+c+'. ':'No change suggested. ')+v.why,'small mute'));
+    card.append(el('div','Team review of '+v.n+' settled bets','predq'),...(v.formula_concern?[el('div','The team thinks this needs a code change, not just new settings. Bring this to Claude.','small down')]:[]),el('div',v.diagnosis,'small'),el('div',(c?'Suggested change: '+c+'. ':'No change suggested. ')+v.why,'small mute'));
     const row=el('div',null,'predactions');
     if(c){const a=el('button','Apply','btn');a.style.minHeight='36px';a.onclick=async()=>{await predPost({a:'review_apply',kind,yes:true});loadPredict()};row.append(a)}
     const x=el('button',c?'Dismiss':'OK','btn');x.style.minHeight='36px';x.onclick=async()=>{await predPost({a:'review_apply',kind,yes:false});loadPredict()};row.append(x);card.append(row);box.append(card)}
@@ -820,14 +820,16 @@ document.querySelectorAll('#floorpick button').forEach(b=>b.onclick=async()=>{if
 $('lockunlock').onclick=()=>lockPost({a:$('lockunlock').dataset.a});
 
 // --- calendar ---
-let calTrips=[],calMonth=null,calPick='';
+let calTrips=[],calQuick=[],calMonth=null,calPick='',calSrc='both';
 const dayKey=t=>{const d=new Date(t*1000);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
-async function loadCal(){try{const r=await fetch('api/calendar?d='+encodeURIComponent(deskName));if(!r.ok)throw 0;calTrips=(await r.json()).trips}catch(e){set('calsum','Could not load trades.');return}
+async function loadCal(){try{const r=await fetch('api/calendar?d='+encodeURIComponent(deskName));if(!r.ok)throw 0;const j=await r.json();calTrips=j.trips;calQuick=(j.quick||[]).map(q=>({...q,symbol:q.q,quick:true}))}catch(e){set('calsum','Could not load trades.');return}
   if(!calMonth){const n=new Date();calMonth=new Date(n.getFullYear(),n.getMonth(),1)}renderCal()}
 function renderCal(){
   const y=calMonth.getFullYear(),mo=calMonth.getMonth(),days=new Date(y,mo+1,0).getDate(),first=new Date(y,mo,1).getDay();
   set('calmonth',calMonth.toLocaleDateString([],{month:'long',year:'numeric'}));
-  const by={};calTrips.forEach(t=>{const k=dayKey(t.t);(by[k]=by[k]||[]).push(t)});
+  const src=calSrc==='desk'?calTrips:calSrc==='quick'?calQuick:calTrips.concat(calQuick);
+  $('calsrc').hidden=!calQuick.length;$('calsrc').replaceChildren(...[['both','Both'],['desk','Desk trades'],['quick','Quick markets']].map(([k,l])=>{const b=el('button',l);b.setAttribute('aria-pressed',String(k===calSrc));b.onclick=()=>{calSrc=k;calPick='';renderCal()};return b}));
+  const by={};src.forEach(t=>{const k=dayKey(t.t);(by[k]=by[k]||[]).push(t)});
   const g=$('calgrid');g.replaceChildren();for(let i=0;i<first;i++)g.append(el('span',null,'calcell blank'));
   let net=0,n=0,w=0,wd=0,ld=0;
   for(let d=1;d<=days;d++){const k=y+'-'+String(mo+1).padStart(2,'0')+'-'+String(d).padStart(2,'0'),L=by[k]||[],p=L.reduce((a,t)=>a+t.pnl,0);
@@ -837,7 +839,7 @@ function renderCal(){
     g.append(b)}
   set('calsum',n?`${wd} winning ${wd===1?'day':'days'}, ${ld} losing · ${n} ${n===1?'trade':'trades'}, ${w} won · Net ${net>=0?'+':'−'}$${Math.abs(Math.round(net)).toLocaleString()}`:'No closed trades this month.');
   $('calsum').className='small '+(n?(net>=0?'up':'down'):'mute');
-  const L=by[calPick]||[];$('calday').replaceChildren(...(calPick&&L.length?[el('h3',new Date(calPick+'T12:00').toLocaleDateString([],{weekday:'long',month:'short',day:'numeric'}),'subh'),...L.map(t=>{const r=el('div',null,'prow');r.append(el('span',short(t.symbol)+' · '+t.exit+' · '+new Date(t.t*1000).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})),el('span',(t.pnl>=0?'+':'−')+'$'+Math.abs(t.pnl).toFixed(2),t.pnl>=0?'up':'down'));return r})]:[]));
+  const L=by[calPick]||[];$('calday').replaceChildren(...(calPick&&L.length?[el('h3',new Date(calPick+'T12:00').toLocaleDateString([],{weekday:'long',month:'short',day:'numeric'}),'subh'),...L.map(t=>{const r=el('div',null,'prow');r.append(el('span',(t.quick?t.q.slice(0,48)+' · '+t.side:short(t.symbol))+' · '+t.exit+' · '+new Date(t.t*1000).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})),el('span',(t.pnl>=0?'+':'−')+'$'+Math.abs(t.pnl).toFixed(2),t.pnl>=0?'up':'down'));return r})]:[]));
 }
 $('calprev').onclick=()=>{calMonth=new Date(calMonth.getFullYear(),calMonth.getMonth()-1,1);calPick='';renderCal()};
 $('calnext').onclick=()=>{calMonth=new Date(calMonth.getFullYear(),calMonth.getMonth()+1,1);calPick='';renderCal()};

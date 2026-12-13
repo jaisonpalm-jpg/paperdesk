@@ -90,6 +90,23 @@ class FlowTests(unittest.TestCase):
         self.p.act({"a": "review", "kind": "crypto"}); self.assertEqual(self.p.rule_status()["review"]["changes"], {"max_gap": 0.2})
         self.p.act({"a": "review_apply", "kind": "crypto", "yes": False}); self.assertEqual(self.p.params("crypto")["max_gap"], 0.3); self.assertIsNone(self.p.rule_status()["review"])
 
+    def test_reviewer_can_use_its_own_model_and_can_flag_a_formula_problem(self):
+        self.p.team.env["LLM_MODEL_REVIEW"] = "vendor/stronger-model"; self.models = []
+        orig = self.p.team.call; self.p.team.call = lambda url, body, h: (self.models.append((body["model"], body.get("reasoning"))), orig(url, body, h))[1]
+        self.settle(10); self.say[0] = '{"diagnosis": "Wrong at every level.", "changes": {}, "why": "w", "formula_concern": true}'
+        self.assertEqual(self.p.act({"a": "review", "kind": "crypto"})["error"], "")
+        self.assertEqual(self.models[0][0], "vendor/stronger-model")
+        self.assertTrue(self.p.rule_status()["review"]["formula_concern"]); self.assertTrue(any("code change" in a[1] for a in self.alerts))
+        del self.p.team.env["LLM_MODEL_REVIEW"]; self.say[0] = '{"diagnosis": "ok", "changes": {}, "why": "w"}'; self.p.act({"a": "review", "kind": "crypto"})
+        self.assertNotEqual(self.models[1][0], "vendor/stronger-model"); self.assertFalse(self.p.rule_status()["review"]["formula_concern"])
+
+    def test_quick_bets_appear_on_the_calendar_with_their_result_after_fees(self):
+        self.settle(2, "lost", "Rule: x"); self.settle(1, "won", "Weather: x"); self.settle(1, "lost", "Your bet")
+        self.p.book.db.execute("INSERT INTO bets (market, question, side, shares, cost, entry, opened, end, status, closed, payout, why, url) VALUES ('0xabc','Poly','YES',10,10,0.5,1,2,'lost',5,0,'x','')"); self.p.book.db.commit()
+        cal = self.p.book.calendar(); self.assertEqual(len(cal), 4)                                      # the Polymarket bet is not a quick market
+        self.assertEqual(sorted(c["exit"] for c in cal), ["Crypto rule", "Crypto rule", "Temperature rule", "Your bet"])
+        self.assertEqual(sorted(c["pnl"] for c in cal), [-25.0, -25.0, -25.0, 25.0])
+
     def test_weather_has_its_own_settings(self):
         self.settle(10, why="Weather: x"); self.say[0] = '{"diagnosis": "d", "changes": {"sigma_scale": 1.6}, "why": "w"}'
         self.p.act({"a": "review", "kind": "weather"}); self.p.act({"a": "review_apply", "kind": "weather", "yes": True})

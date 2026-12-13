@@ -149,16 +149,16 @@ class Team:
         return ""
 
     # --- calling a model ---
-    def ask(self, rid, user, now=None, task="", system=None):
+    def ask(self, rid, user, now=None, task="", system=None, model="", effort=""):
         """One model call for one role. Returns None, without calling anything, if it is off, unconfigured or paused."""
         if not (self.is_on(rid) and self.configured()) or self.paused(now): return None
         base = self.env["LLM_BASE_URL"].rstrip("/")
-        body = {"model": self.model(rid), "max_tokens": int(number(self.env.get("LLM_MAX_TOKENS"), 1200)) or 1200,  # room for models that think first
+        body = {"model": model or self.model(rid), "max_tokens": int(number(self.env.get("LLM_MAX_TOKENS"), 1200)) or 1200,  # room for models that think first
                 "messages": [{"role": "system", "content": system or (COMMON + " " + BY_ID[rid]["prompt"] + (" " + task if task else ""))},
                              {"role": "user", "content": user}]}
         if "openrouter.ai" in base:
             body["usage"] = {"include": True}  # OpenRouter then reports the real cost of each call
-            effort = self.env.get("LLM_REASONING_EFFORT", "low")
+            effort = effort or self.env.get("LLM_REASONING_EFFORT", "low")
             if effort in ("low", "medium", "high"): body["reasoning"] = {"effort": effort}
         with self.lock: self.busy.add(rid)
         try:
