@@ -246,6 +246,36 @@ class ScanTests(EstimateTests):
         self.assertEqual(self.p.act({"a": "scan_now"})["done"], 5); self.assertEqual(self.p.act({"a": "scan_on", "on": False})["on"], False)
 
 
+
+class RecordTests(EstimateTests):
+    def setUp(self):
+        super().setUp()
+        self.mk_ = lambda i, yes, **kw: raw(i, yes, **kw)
+        self.feed = [raw(i, 0.40, endDate="2033-06-01T00:00:00Z") for i in range(1, 5)]
+        self.p = Predict(Book(":memory:"), lambda url, *a, **k: self.feed, self.team, now=lambda: self.t[0], log=lambda *a, **k: None); self.p.tick()
+
+    def test_only_the_first_estimate_of_a_market_is_scored(self):
+        self.p.act({"a": "ask", "id": "1"}); self.t[0] += 2000; self.say[0] = '{"probability": 0.10, "confidence": "high", "reason": "x"}'; self.p.act({"a": "ask", "id": "1"})
+        fc = self.p.book.get("forecasts", {}); self.assertEqual((len(fc), fc["1"]["p"], fc["1"]["yes"]), (1, 0.62, 0.40))
+
+    def test_resolved_markets_are_scored_against_the_market_price(self):
+        for i in (1, 2, 3, 4): self.p.act({"a": "ask", "id": str(i)})
+        self.assertEqual(self.p.record()["verdict"], "Too early: 0 of 30 markets have resolved.")
+        self.t[0] = 2_001_200_000   # an hour past every end date (1 June 2033)
+        self.feed = [raw(1, 1.0, closed=True), raw(2, 0.0, closed=True), raw(3, 0.55, closed=True), raw(4, 0.4)]
+        self.p.tick(); r = self.p.record()
+        self.assertEqual((r["n"], r["pending"]), (2, 2))                              # 3 is closed but not final, 4 is still open
+        self.assertAlmostEqual(r["team_err"], ((0.62 - 1) ** 2 + (0.62 - 0) ** 2) / 2, 3); self.assertAlmostEqual(r["market_err"], (0.6 ** 2 + 0.4 ** 2) / 2, 3)
+        self.assertEqual((r["bets"], r["right"]), (2, 1)); self.assertLess(r["pnl"], 100)
+
+    def test_verdict_needs_enough_results_and_a_real_edge(self):
+        fc = {str(i): {"q": "q", "t": 1, "p": 0.8, "yes": 0.5, "conf": "high", "side": "YES", "end": 5, "out": 1} for i in range(30)}
+        self.p.book.put("forecasts", fc); r = self.p.record(); self.assertIn("beaten the market", r["verdict"]); self.assertGreater(r["pnl"], 0)
+        for f in fc.values(): f["out"] = 0
+        self.p.book.put("forecasts", fc); self.assertIn("Not better", self.p.record()["verdict"])
+        self.assertIn("record", self.p.snapshot())
+
+
 class ApiTests(unittest.TestCase):
     def test_predict_and_news_routes_over_http(self):
         import threading, urllib.request, urllib.error

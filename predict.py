@@ -25,6 +25,8 @@ STALE = 600         # odds older than this cannot be traded on
 EVERY = 90          # seconds between refreshes
 SHOW = 30           # markets listed
 EST_FRESH = 1800    # a team estimate is reused for this long, so tapping twice costs nothing
+MIN_RECORD = 30        # resolved forecasts before the track record says anything
+MIN_DISAGREE = 10      # resolved forecasts where the team disagreed enough to bet, before the record says anything about betting
 SCAN_EVERY = 3 * 3600   # seconds between the team's own looks at the top markets
 SCAN_BATCH = 5          # markets estimated per look
 SCAN_DAY = 20           # markets estimated per day by the scan (UTC), so it can never run up a bill
@@ -242,6 +244,8 @@ class Predict:
                 with self.lock: self.marks, self.marks_at = marks, now
         except Exception as e:
             self.problem("open bets", e)
+        try: self.check_forecasts(now)
+        except Exception as e: self.log(f"Predictions problem: track record: {type(e).__name__} {e}", flush=True)
 
     def problem(self, what, e):
         with self.lock:
@@ -324,6 +328,7 @@ class Predict:
         ests = {k: v for k, v in sorted(self.estimates().items(), key=lambda kv: -kv[1]["t"])[:49]}
         ests[mid] = est
         self.book.put("ests", ests)
+        self.log_forecast(m, est, now)
         return {"error": "", "est": est, "cached": False}
 
     @staticmethod
@@ -342,6 +347,54 @@ class Predict:
         edge = p - m["yes"]
         side = None if conf == "low" or abs(edge) < EDGE else "YES" if edge > 0 else "NO"
         return {"t": now, "p": round(p, 3), "conf": conf, "reason": clean(d.get("reason"), 220), "edge": round(edge, 3), "side": side, "yes": m["yes"]}
+
+    # --- the team's track record: its first estimate of each market, scored when the market resolves ---
+    def log_forecast(self, m, est, now):
+        with self.lock:
+            fc = self.book.get("forecasts", {})
+            if m["id"] in fc: return                      # the first look counts; asking again later cannot improve the score
+            fc[m["id"]] = {"q": m["question"], "t": now, "p": est["p"], "yes": m["yes"], "conf": est["conf"], "side": est["side"], "end": m["end"], "out": None}
+            if len(fc) > 400:
+                for k in sorted(fc, key=lambda k: fc[k]["t"])[:len(fc) - 400]: del fc[k]
+            self.book.put("forecasts", fc)
+
+    def check_forecasts(self, now):
+        """Fetch markets whose end date has passed and record how they resolved."""
+        fc = self.book.get("forecasts", {})
+        ids = [k for k, f in fc.items() if f["out"] is None and (f["end"] is None or f["end"] <= now)][:100]
+        if not ids: return
+        marks = fetch_ids(self.get_json, ids)
+        with self.lock:
+            fc = self.book.get("forecasts", {})
+            for k in ids:
+                m, f = marks.get(k), fc.get(k)
+                if not f: continue
+                if m and m["closed"] and (m["yes"] >= 0.99 or m["yes"] <= 0.01): f["out"] = 1 if m["yes"] >= 0.99 else 0; f["rt"] = now
+                elif f["end"] is not None and now - f["end"] > 30 * 86400: del fc[k]       # never resolved cleanly: stop asking
+            self.book.put("forecasts", fc)
+
+    def record(self):
+        fc = list(self.book.get("forecasts", {}).values())
+        done = [f for f in fc if f["out"] is not None]
+        n = len(done)
+        out = {"n": n, "need": MIN_RECORD, "pending": len(fc) - n, "need_disagree": MIN_DISAGREE}
+        if n:
+            out["team_err"] = round(sum((f["p"] - f["out"]) ** 2 for f in done) / n, 4)
+            out["market_err"] = round(sum((f["yes"] - f["out"]) ** 2 for f in done) / n, 4)
+        bets = [f for f in done if f.get("side")]
+        pnl = 0.0
+        for f in bets:
+            price = f["yes"] if f["side"] == "YES" else 1 - f["yes"]
+            if not 0 < price < 1: continue
+            won = (f["out"] == 1) == (f["side"] == "YES")
+            pnl += (100 * (1 - FEE) / price if won else 0.0) - 100
+        out.update({"bets": len(bets), "right": sum(1 for f in bets if (f["out"] == 1) == (f["side"] == "YES")), "pnl": round(pnl, 2)})
+        if n < MIN_RECORD: out["verdict"] = f"Too early: {n} of {MIN_RECORD} markets have resolved."
+        elif out["team_err"] < out["market_err"] - 0.005 and len(bets) >= MIN_DISAGREE and pnl > 0:
+            out["verdict"] = "The team has beaten the market price so far, with enough bets to take seriously. Still a small sample."
+        elif out["team_err"] < out["market_err"] - 0.005: out["verdict"] = "Closer than the market so far, but not enough disagreements yet to say betting on them pays."
+        else: out["verdict"] = "Not better than the market price yet. Automatic bets would not be justified."
+        return out
 
     # --- the team looks at the busiest markets by itself ---
     def scan_state(self):
@@ -394,7 +447,7 @@ class Predict:
         return {"at": feed_at, "fresh": self.fresh(feed_at), "error": error, "cash": cash, "equity": equity, "start": START, "pnl": equity - START,
                 "open": rows, "history": [{**b, "pnl": (b["payout"] or 0) - b["cost"]} for b in self.book.bets("done", 15)],
                 "markets": [{**m, "est": ests.get(m["id"]), "held": held.get(m["id"])} for m in feed],
-                "limits": LIMITS, "fee": FEE, "scan": {k: v for k, v in self.scan_state().items() if k in ("on", "last", "n", "found")} | {"max": SCAN_DAY}, "team_ready": bool(t and t.configured() and t.is_on("lead"))}
+                "record": self.record(), "limits": LIMITS, "fee": FEE, "scan": {k: v for k, v in self.scan_state().items() if k in ("on", "last", "n", "found")} | {"max": SCAN_DAY}, "team_ready": bool(t and t.configured() and t.is_on("lead"))}
 
     def act(self, body):
         now, a = self.now(), body.get("a")
