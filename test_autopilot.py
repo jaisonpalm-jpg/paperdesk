@@ -102,10 +102,11 @@ class PickTests(unittest.TestCase):
         ap, team, *_ = make(['{"approve": "yes"}'], [pick()]); self.assertEqual(ap.review_picks(T), 0); self.assertEqual(team.status["SOL/USD"], "dismissed")
 
     def test_daily_and_total_caps(self):
-        picks = [pick(s) for s in ("AAA/USD", "BBB/USD", "CCC/USD")]
-        ap, team, *_ , crypto, _c = make(['{"approve": true}'] * 3, picks)
-        self.assertEqual(ap.review_picks(T), autopilot.MAX_ADDS_DAY); self.assertEqual(len(team.asked), autopilot.MAX_ADDS_DAY); self.assertNotIn("CCC/USD", crypto.symbols)
-        ap, team, *_ = make(['{"approve": true}'] * 6, [pick(f"XX{i}/USD") for i in range(6)])
+        n = autopilot.MAX_ADDS_DAY
+        picks = [pick(f"A{chr(65 + i)}A/USD") for i in range(n + 1)]
+        ap, team, *_ , crypto, _c = make(['{"approve": true}'] * (n + 1), picks)
+        self.assertEqual(ap.review_picks(T), n); self.assertEqual(len(team.asked), n); self.assertNotIn(picks[-1]["symbol"], crypto.symbols)
+        ap, team, *_ = make(['{"approve": true}'] * 12, [pick(f"X{chr(65 + i)}X/USD") for i in range(12)])
         for day in range(4): ap.review_picks(T + day * 90000)
         self.assertLessEqual(len([m for m in ap.get("team_markets", []) if ap.watching(m["symbol"])]), autopilot.MAX_TEAM_MARKETS)
 

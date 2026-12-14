@@ -14,6 +14,7 @@ from predict import Book as PredictBook, Predict
 from positioning import Positioning
 import scoreboard
 import spike
+import newspicks
 from autopilot import Autopilot
 from lockin import Lock
 
@@ -583,7 +584,7 @@ class Desk:
 refresh_now = threading.Event()
 
 
-MAX_MARKETS = 6
+MAX_MARKETS = 12   # per desk; every market is fetched every 15 seconds, and Alpaca's free data allows about 200 requests a minute
 
 
 def add_market(desks, text):
@@ -1021,7 +1022,7 @@ def main():
             time.sleep(30)
 
     threading.Thread(target=extras_loop, daemon=True).start()
-    autopilot = Autopilot(STORE / "autopilot.json", team, desks, team.news, add_market, remove_market, shadows, alerts.add)
+    autopilot = Autopilot(STORE / "autopilot.json", team, desks, team.news, add_market, remove_market, shadows, alerts.add, stocks=newspicks.Source(get_json, keys))
 
     def autopilot_loop():
         time.sleep(90)

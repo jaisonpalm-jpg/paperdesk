@@ -291,8 +291,10 @@ class MarketListTests(unittest.TestCase):
         for bad in ("", "DROP TABLE", "../x", "nvda; x", "TOOLONGNAME", "BTC/EUR"):
             self.assertTrue(desk_mod.add_market(self.desks, bad), bad)
         self.assertIn("Already", desk_mod.add_market(self.desks, "SPY"))
-        for t in ("AAA", "BBB", "CCC", "DDD"): self.assertEqual(desk_mod.add_market(self.desks, t), "")
-        self.assertIn("At most", desk_mod.add_market(self.desks, "EEE"))
+        st = self.desks["stocks"]
+        names = ["A" + chr(65 + i) + "A" for i in range(desk_mod.MAX_MARKETS - len(st.symbols))]
+        for t in names: self.assertEqual(desk_mod.add_market(self.desks, t), "")
+        self.assertEqual(len(st.symbols), desk_mod.MAX_MARKETS); self.assertIn("At most", desk_mod.add_market(self.desks, "EEE"))
 
     def test_removing_keeps_the_benchmark_and_open_positions(self):
         self.assertIn("benchmark", desk_mod.remove_market(self.desks, "BTC/USD"))
