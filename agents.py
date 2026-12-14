@@ -71,6 +71,7 @@ class Team:
         """call(url, body, headers) -> parsed JSON. fallback(closes, held) decides when the team can't."""
         self.call, self.env, self.fallback, self.news = call, env, fallback, news
         self.alert = None  # set to Alerts.add by main(); called as alert(kind, title, body)
+        self.extra = None  # set by main(): extra(symbol) -> one line of read-only context for the lead, or ''.
         self.lock = threading.RLock()
         self.busy = set()  # roles with a model call in flight, so the floor can show who is working
         self.db = sqlite3.connect(path, check_same_thread=False)
@@ -204,6 +205,11 @@ class Team:
                  f"{[round(c, 1) for c in closes[-32:]]}</data>"
                  + (f"\n<data>Why you are being asked now, between the usual 15-minute checks: a headline just broke: {clean(trigger, 160)}. "
                     "Decide whether it changes anything. Most headlines do not; HOLD is a fine answer.</data>" if trigger else ""))
+        if self.extra:
+            try:
+                ctx = self.extra(symbol or 'BTC/USD')
+                if ctx: facts += "\n<data>" + clean(ctx, 300) + "</data>"
+            except Exception: pass
         parts, notes = [facts], {}
         scout = self.note("scout", facts, now)
         if scout: parts.append("Market Scout: " + scout); notes["scout"] = clean(scout, 200)

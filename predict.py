@@ -270,6 +270,7 @@ class Predict:
         self.wxs, self.wx_last = {}, {}
         self.qgroups, self.qat = {}, {}
         self.veto_cache, self.veto_at = {}, 0
+        self.pos = None   # a positioning.Positioning, set by main(); read only
         self.lock = threading.RLock()
         self.feed, self.feed_at, self.marks, self.marks_at, self.error, self.warned = [], 0.0, {}, 0.0, "", False
         self.hist = {}
@@ -773,6 +774,11 @@ class Predict:
         if key not in self.wxs: self.wxs[key] = weather.CityTemp(self.get_json, lambda: self.now(), key)
         return self.wxs[key]
 
+    def ens_tick(self, now=None):
+        """Refresh the forecast-model runs for every city (each one waits its own 30 minutes). Called from a background loop."""
+        now = now or self.now()
+        return sum(1 for key in weather.CITIES if self.provider(key).refresh_ens(now))
+
     def weather_step(self, now):
         st = self.weather_state()
         with self.lock: temps = [m for m in self.qfeed if m.get("range")]
@@ -784,7 +790,7 @@ class Predict:
         held = {b["market"] for b in opened}
         placed, last = 0, {}
         for key in sorted({m.get("city") or "NYC" for m in temps}):
-            exp = self.provider(key).expected(now, params["sigma_scale"])
+            exp = self.provider(key).expected(now, params["sigma_scale"], params["ens_weight"])
             last[key] = exp
             if not st["on"] or not exp: continue
             for m in temps:
@@ -793,7 +799,7 @@ class Predict:
                 call = weather.decide(m, exp, QFEE, params)
                 if not call: continue
                 side, fair, edge = call
-                r = self.book.buy(m, side, weather.STAKE, now, True, f"Weather: {weather.CITIES[key]['name']} forecast high {exp['mu']:.0f}°F gives {fair:.0%} for this range vs {m['yes']:.0%} in the market")
+                r = self.book.buy(m, side, weather.STAKE, now, True, f"Weather: {weather.CITIES[key]['name']} forecast high {exp['mu']:.0f}°F gives {fair:.0%} for this range vs {m['yes']:.0%} in the market" + (f" (blended with {exp['ens']['n']} forecast-model runs)" if exp.get("ens") else ""))
                 st["seen"].append(m["id"])
                 if r.get("verdict") == "Filled on paper": st["n"] += 1; placed += 1; self.detail(r["id"], side, fair, edge, m["end"] - now)
         self.wx_last = last
@@ -802,10 +808,11 @@ class Predict:
 
     def weather_status(self):
         st, last = self.weather_state(), getattr(self, "wx_last", None) or {}
-        bits = [f"{weather.CITIES[k]['name']}: forecast high {e['mu']:.0f}°F" + (f", {e['seen']:.0f}°F so far" if e["seen"] is not None else "") for k, e in sorted(last.items()) if e]
+        bits = [f"{weather.CITIES[k]['name']}: forecast high {e['mu']:.0f}°F" + (f", {e['seen']:.0f}°F so far" if e["seen"] is not None else "") + (f", model runs {e['ens']['lo']:.0f}–{e['ens']['hi']:.0f}°F" if e.get("ens") else "") for k, e in sorted(last.items()) if e]
         err = next((p.error for p in [self.wx, *self.wxs.values()] if p.error), "")
         text = ("; ".join(bits) + ".") if bits else ("The weather data could not be loaded right now." if err else "")
-        return {"on": st["on"], "n": st["n"], "max": weather.PER_DAY, "stake": weather.STAKE, "now": text, "record": self.rule_record("Weather"), **self.tuning_view("weather", st)}
+        live = sum(1 for e in last.values() if e and e.get("ens"))
+        return {"on": st["on"], "n": st["n"], "max": weather.PER_DAY, "stake": weather.STAKE, "now": text, "ens_live": live, "ens_cities": len(last), "ens_error": next((p.ens_error for p in [self.wx, *self.wxs.values()] if p.ens_error), ""), "record": self.rule_record("Weather"), **self.tuning_view("weather", st)}
 
     # --- the stock index bettor ---
     def index_state(self):
@@ -918,7 +925,7 @@ class Predict:
                 "markets": [{**m, "est": ests.get(m["id"]), "held": held.get(m["id"])} for m in feed],
                 "quick": [{**m, "held": held.get(m["id"]), "est": ests.get(m["id"]) if m.get("group") == "economy" else None} for m in quick],
                 "quick_fresh": all(now - self.qat.get(g, quick_at) <= QSTALE_BY.get(g, QSTALE) for g in ({m.get("group", "crypto") for m in quick} or {"crypto"})), "quick_error": qerror, "now": now,
-                "record": self.record(), "limits": LIMITS, "fee": FEE, "qfee": QFEE, "rule": self.rule_status(), "weather": self.weather_status(), "stocks": self.index_status(), "veto": self.veto_status(), "qfresh": {g: now - self.qat.get(g, 0) <= QSTALE_BY[g] for g in QSTALE_BY}, "scan": {k: v for k, v in self.scan_state().items() if k in ("on", "last", "n", "found")} | {"max": SCAN_DAY}, "team_ready": bool(t and t.configured() and t.is_on("lead"))}
+                "record": self.record(), "limits": LIMITS, "fee": FEE, "qfee": QFEE, "rule": self.rule_status(), "weather": self.weather_status(), "stocks": self.index_status(), "veto": self.veto_status(), "pos": self.pos.view() if self.pos else None, "qfresh": {g: now - self.qat.get(g, 0) <= QSTALE_BY[g] for g in QSTALE_BY}, "scan": {k: v for k, v in self.scan_state().items() if k in ("on", "last", "n", "found")} | {"max": SCAN_DAY}, "team_ready": bool(t and t.configured() and t.is_on("lead"))}
 
     def act(self, body):
         now, a = self.now(), body.get("a")

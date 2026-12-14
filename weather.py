@@ -2,6 +2,7 @@
 Each market settles on one named station's maximum for the day, a whole number of degrees Fahrenheit (New York: Central Park; Chicago: Midway)."""
 import math
 import time
+import urllib.parse
 from datetime import datetime, timedelta, timezone
 
 # key -> Kalshi series, the station it settles on, where to ask for the forecast, and the plain-time offset from UTC (hours) and whether the city uses daylight time
@@ -17,6 +18,11 @@ CITIES = {
 }
 UA = "paperdesk paper-trading (personal project)"
 FORECAST_EVERY, OBS_EVERY, GRID_EVERY = 600, 300, 86400
+# Forecast-model ensemble from Open-Meteo (free, no key, CC BY 4.0, non-commercial use): about 80 runs of the American and European models.
+# It is fetched by a background loop (refresh_ens) so a slow reply can never hold up the betting loop.
+ENS_URL, ENS_MODELS = "https://ensemble-api.open-meteo.com/v1/ensemble", "gfs_seamless,ecmwf_ifs025"
+ENS_EVERY, ENS_RETRY, ENS_MAX_AGE = 1800, 600, 4 * 3600
+ENS_MIN, ENS_BIAS, ENS_MAX_OFF, ENS_KERNEL_MIN, ENS_WEIGHT = 20, 0.7, 8.0, 0.8, 0.5
 
 
 def is_dst(utc):
@@ -55,6 +61,33 @@ def distribution(mu, sigma, floor=None):
     return {k: v / tot for k, v in p.items()} if tot > 1e-9 else None
 
 
+def parse_ensemble(js):
+    """(unix hours, list of runs) from an Open-Meteo ensemble reply. Every hourly column named temperature_2m... is one run."""
+    if isinstance(js, list): js = js[0] if js else {}
+    h = (js or {}).get("hourly") or {}
+    times = h.get("time") or []
+    runs = []
+    for k, v in h.items():
+        if str(k).startswith("temperature_2m") and isinstance(v, list) and len(v) == len(times):
+            row = [float(x) if isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x) else None for x in v]
+            if sum(x is not None for x in row) * 2 >= len(row) and row: runs.append(row)
+    return times, runs
+
+
+def mixture(centres, sigma, floor=None):
+    """Average of one bell curve per forecast run, so the spread between runs shows up as the spread of the answer."""
+    acc = {}
+    for c in centres:
+        for k, v in (distribution(c, sigma, floor) or {}).items(): acc[k] = acc.get(k, 0.0) + v
+    tot = sum(acc.values())
+    return {k: v / tot for k, v in acc.items()} if tot > 1e-9 else None
+
+
+def blend(a, b, w):
+    """(1-w) of distribution a plus w of distribution b."""
+    return {k: (1 - w) * a.get(k, 0.0) + w * b.get(k, 0.0) for k in set(a) | set(b)}
+
+
 def bucket_prob(dist, lo, hi):
     return sum(v for k, v in dist.items() if (lo is None or k >= lo) and (hi is None or k <= hi))
 
@@ -70,6 +103,31 @@ class CityTemp:
         self.obs_url = f"https://api.weather.gov/stations/{self.city['station']}/observations?limit=40"
         self.hourly_url, self.grid_at, self.fc, self.fc_at, self.ob, self.ob_at = None, 0.0, [], 0.0, [], 0.0
         self.error = ""
+        self.ens, self.ens_at, self.ens_try, self.ens_error = None, 0.0, 0.0, ""
+
+    def refresh_ens(self, now=None):
+        """Fetch the forecast-model ensemble if it is due. Never raises. True when new runs arrived."""
+        now = now or self.now()
+        if (self.ens and now - self.ens_at < ENS_EVERY) or now - self.ens_try < ENS_RETRY: return False
+        self.ens_try, c = now, self.city
+        q = urllib.parse.urlencode({"latitude": c["lat"], "longitude": c["lon"], "hourly": "temperature_2m", "models": ENS_MODELS,
+                                    "temperature_unit": "fahrenheit", "timeformat": "unixtime", "forecast_days": 2})
+        try:
+            times, runs = parse_ensemble(self.get_json(f"{ENS_URL}?{q}", None, {"User-Agent": UA}))
+            if len(runs) < ENS_MIN: raise ValueError(f"only {len(runs)} runs came back")
+            self.ens, self.ens_at, self.ens_error = (times, runs), now, ""
+            return True
+        except Exception as e:
+            self.ens_error = f"{type(e).__name__} {e}"
+            return False
+
+    def ens_highs(self, now):
+        """Each run's highest forecast temperature for the rest of today (local), or []."""
+        if not self.ens or now - self.ens_at > ENS_MAX_AGE: return []
+        times, runs = self.ens
+        c = self.city; today = local(now, c["off"], c["dst"]).date()
+        idx = [i for i, t in enumerate(times) if isinstance(t, (int, float)) and t >= now - 3600 and local(t, c["off"], c["dst"]).date() == today]
+        return [max(v) for v in ([row[i] for i in idx if row[i] is not None] for row in runs) if v]
 
     def get(self, url):
         return self.get_json(url, None, {"User-Agent": UA, "Accept": "application/geo+json"})
@@ -102,8 +160,10 @@ class CityTemp:
         self.ob, self.ob_at = sorted(out), now
         return self.ob
 
-    def expected(self, now=None, sigma_scale=1.0):
-        """{date, mu, sigma, seen, dist} for today's final high, or None when the data cannot be had."""
+    def expected(self, now=None, sigma_scale=1.0, ens_weight=ENS_WEIGHT):
+        """{date, mu, sigma, seen, dist, ens} for today's final high, or None when the data cannot be had.
+        With the ensemble loaded, dist blends the National Weather Service curve with one made from the forecast-model runs, whose centre is
+        nudged most of the way toward the Weather Service number (it is corrected for the station; raw model grids are not)."""
         now = now or self.now()
         try:
             fc, ob = self.forecast(now), self.observed(now)
@@ -118,8 +178,21 @@ class CityTemp:
         if not rest and seen is None: return None
         mu = max(rest) if rest else seen
         sigma = sigma_for(lt.hour, bool(rest)) * sigma_scale
-        d = distribution(mu, sigma, round(seen) if seen is not None else None)
-        return {"date": today.isoformat(), "mu": mu, "sigma": sigma, "seen": seen, "dist": d} if d else None
+        floor = round(seen) if seen is not None else None
+        d = distribution(mu, sigma, floor)
+        if not d: return None
+        ens = None
+        highs = self.ens_highs(now) if ens_weight > 0 and rest else []
+        if len(highs) >= ENS_MIN:
+            mean = sum(highs) / len(highs)
+            if abs(mean - mu) <= ENS_MAX_OFF:                      # a bigger gap means the model grid or units are off: ignore it
+                shift = ENS_BIAS * (mu - mean)
+                e = mixture([h + shift for h in highs], max(ENS_KERNEL_MIN, 0.5 * sigma), floor)
+                if e:
+                    d = blend(d, e, min(1.0, ens_weight))
+                    hs = sorted(highs)
+                    ens = {"n": len(hs), "lo": hs[int(0.1 * (len(hs) - 1))] + shift, "hi": hs[int(0.9 * (len(hs) - 1))] + shift, "mean": mean + shift}
+        return {"date": today.isoformat(), "mu": mu, "sigma": sigma, "seen": seen, "dist": d, "ens": ens}
 
 
 class NYTemp(CityTemp):

@@ -24,7 +24,8 @@ SPEC = {
     "weather": {"min_price": (0.10, 0.03, 0.40, "the cheapest side it will pay for; cheap long shots tend to lose more often than their price says"),
                "min_edge": (0.08, 0.04, 0.25, "how much better than the price the rule's chance must be before it bets"),
                 "max_gap": (0.35, 0.10, 0.50, "skip a market when the rule's chance is this far from the market's"),
-                "sigma_scale": (1.0, 0.7, 2.5, "multiplier on how far the forecast high may be off; above 1 makes it less sure")},
+                "sigma_scale": (1.0, 0.7, 2.5, "multiplier on how far the forecast high may be off; above 1 makes it less sure"),
+                "ens_weight": (0.5, 0.0, 1.0, "how much the roughly 80 forecast-model runs count against the single Weather Service forecast; 0 ignores the runs")},
 }
 REVIEW = ("You review a small paper-trading rule that bets on short crypto, stock index or daily temperature markets using plain math, no AI. "
           "You are given statistics of its settled bets: how often it won against what its own chance said, by size of edge and by time left. "

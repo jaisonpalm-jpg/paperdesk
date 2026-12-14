@@ -11,6 +11,7 @@ from alerts import Alerts
 from backtest import Replays
 from leaders import Leaders
 from predict import Book as PredictBook, Predict
+from positioning import Positioning
 import scoreboard
 from autopilot import Autopilot
 from lockin import Lock
@@ -988,6 +989,18 @@ def main():
     feed = news_mod.Feed(team.news, lambda: [s for d in desks.values() for s in d.symbols])
     predict = Predict(PredictBook(STORE / "predict.db", alerts.add), get_json, team, candles=lambda sym: fetch_candles("1H", sym), prices=lambda sym: (lambda m: ((m["bid"] + m["ask"]) / 2, m["time"]) if m else None)(next((dk.markets[sym] for dk in desks.values() if sym in dk.markets), None)))
     predict.start()
+    positioning = Positioning(get_json)
+    team.extra, predict.pos = positioning.line, positioning
+
+    def extras_loop():
+        """Slow, optional data fetched away from the betting loop: forecast-model runs and futures positioning."""
+        while True:
+            for job in (predict.ens_tick, positioning.refresh):
+                try: job(time.time())
+                except Exception as e: print("Extra data problem:", job.__name__, type(e).__name__, e)
+            time.sleep(30)
+
+    threading.Thread(target=extras_loop, daemon=True).start()
     autopilot = Autopilot(STORE / "autopilot.json", team, desks, team.news, add_market, remove_market, shadows, alerts.add)
 
     def autopilot_loop():
