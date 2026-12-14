@@ -324,7 +324,7 @@ function lwStart(){
   if(lw||!window.LightweightCharts)return !!lw;
   try{
     const L=LightweightCharts;
-    lw=L.createChart($('lwc'),{autoSize:true,timeScale:{timeVisible:true,secondsVisible:false,rightOffset:3},handleScale:{axisPressedMouseMove:true}});
+    lw=L.createChart($('lwc'),{autoSize:true,timeScale:{timeVisible:true,secondsVisible:false,rightOffset:3},handleScale:{axisPressedMouseMove:true},handleScroll:{vertTouchDrag:false}});   // a vertical swipe scrolls the page; it no longer drags the price scale out of fit
     lwSeries=lw.addSeries(L.CandlestickSeries,{priceFormat:{type:'price',precision:2,minMove:.01}});
     lwMarks=L.createSeriesMarkers(lwSeries,[]);
     lwTheme();
@@ -373,7 +373,10 @@ function drawChart(){
   const key=deskName+'|'+sym+'|'+range;
   lwSeries.setData(c.map(x=>({time:zoned(x[0]),open:x[1],high:x[2],low:x[3],close:x[4]})));
   drawInds(c);
-  if(key!==fitKey){fitKey=key;lwMoved=false;lw.timeScale().fitContent();setTimeout(()=>lw&&fitKey===key&&lw.timeScale().fitContent(),150)} // again once the box has its final size
+  if(key!==fitKey){fitKey=key;lwMoved=false;
+    lw.priceScale('right').applyOptions({autoScale:true});                                   // a new symbol or range fits its own price level, even if the axis was dragged on the last one
+    const last=c[c.length-1][4],pr=last>=100?2:last>=1?3:last>=.01?4:6;lwSeries.applyOptions({priceFormat:{type:'price',precision:pr,minMove:Math.pow(10,-pr)}});
+    lw.timeScale().fitContent();setTimeout(()=>lw&&fitKey===key&&lw.timeScale().fitContent(),150)} // again once the box has its final size
   // exit levels: plain numbers from the server, the same ones the exit rules use
   const lv=indOn.exits!==false?state&&state.levels:null,sig=JSON.stringify([key,lv]);
   if(sig!==lwLevels){
