@@ -24,7 +24,7 @@ class QuickScoreTests(unittest.TestCase):
         self.add("Your bet", 30.0)                                           # sold for $30: a winner
         self.add("Rule: open one", "open"); self.add("Rule: polymarket", "won", market="0xabc")   # open and non-Kalshi bets are left out
         o = self.p.quick_score(NOW); rows = {r["name"]: r for r in o["rows"]}
-        self.assertEqual(list(rows), ["Crypto rule", "Stock rule", "Temperature rule", "TSA rule", "Your bets"])
+        self.assertEqual(list(rows), ["Crypto rule", "Stock rule", "Temperature rule", "TSA rule", "Forex rule", "Your bets"])
         c = rows["Crypto rule"]; self.assertEqual((c["n"], c["won"]), (4, 3)); self.assertAlmostEqual(c["win_rate"], 0.75)
         self.assertAlmostEqual(c["pnl"], round(3 * (25 * (1 - QFEE) / 0.5 - 25) - 25, 2)); self.assertAlmostEqual(c["need"], 0.5 / (1 - QFEE))
         self.assertEqual(rows["Temperature rule"]["won"], 0); self.assertEqual(rows["Your bets"]["won"], 1)
@@ -33,7 +33,7 @@ class QuickScoreTests(unittest.TestCase):
 
     def test_empty_book_shows_the_three_rules_with_nothing_yet_and_no_own_row(self):
         o = self.p.quick_score(NOW)
-        self.assertEqual([r["name"] for r in o["rows"]], ["Crypto rule", "Stock rule", "Temperature rule", "TSA rule"])
+        self.assertEqual([r["name"] for r in o["rows"]], ["Crypto rule", "Stock rule", "Temperature rule", "TSA rule", "Forex rule"])
         self.assertTrue(all(r["n"] == 0 and r["win_rate"] is None and r["ret"] is None for r in o["rows"]))
 
     def test_the_week_column_only_counts_the_last_seven_days(self):

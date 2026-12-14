@@ -12,7 +12,7 @@ import statistics
 LOOK = 64            # candles used to judge a "normal" move (16 hours)
 VOL_LOOK = 32        # candles used to judge normal trading volume (8 hours)
 MOVE_X = 3.0         # the jump must be this many times the normal 15-minute move...
-MIN_MOVE = {"crypto": 0.006, "stock": 0.004}   # ...and at least this big
+MIN_MOVE = {"crypto": 0.006, "stock": 0.004, "fx": 0.0015}   # ...and at least this big (currencies move far less)
 VOL_X = 2.5          # and trade this many times the normal volume
 HOLD_MAX = 3600      # out after an hour whatever happens
 FADE_X = 1.5         # out early if a candle falls this many normal moves
@@ -24,13 +24,16 @@ NEWS_FRESH = 7200
 def is_crypto(symbol): return "/" in symbol
 
 
+def kind_of(symbol): return "crypto" if is_crypto(symbol) else "fx" if "_" in symbol else "stock"
+
+
 def make_agent(news=None, now=None):
     """news(symbol, now) -> news.items()-style dict; now() -> current time. Both optional."""
     import time
     now = now or time.time
 
     def spike_agent(closes, position_value, symbol="BTC/USD", volumes=None, age=None, times=None):
-        kind = "crypto" if is_crypto(symbol) else "stock"
+        kind = kind_of(symbol)
         if len(closes) < LOOK + 2:
             return {"action": "HOLD", "usd": 0, "why": "Not enough candles yet."}
         moves = [abs(b / a - 1) for a, b in zip(closes[-LOOK - 1:-2], closes[-LOOK:-1]) if a > 0]
@@ -44,8 +47,8 @@ def make_agent(news=None, now=None):
                 return {"action": "SELL", "usd": position_value, "why": f"Spike rule: the jump is fading, a {last:+.2%} candle is {abs(last) / normal:.1f} times the normal move."}
             return {"action": "HOLD", "usd": 0, "why": "Spike rule: holding, under an hour and not fading."}
 
-        if times and len(times) >= 2 and kind == "stock" and times[-1] - times[-2] > GAP:
-            return {"action": "HOLD", "usd": 0, "why": "First candle after a market close: an overnight gap is not a spike."}
+        if times and len(times) >= 2 and kind != "crypto" and times[-1] - times[-2] > GAP:
+            return {"action": "HOLD", "usd": 0, "why": "First candle after a market close: an overnight or weekend gap is not a spike."}
         need = max(MOVE_X * normal, MIN_MOVE[kind])
         if last < need:
             return {"action": "HOLD", "usd": 0, "why": f"No spike: last candle {last:+.2%}, needs {need:+.2%}."}

@@ -175,6 +175,7 @@ body:not(.resultsview) .resultsonly{display:none!important}body.resultsview .mai
 <div id="predrulecrypto" class="col"><div class="small" id="predruletext"></div><div class="row" id="predrulerow"></div><div id="predruletune" class="col"></div></div>
 <div id="predrulewx" class="col"><div class="small" id="predwxtext"></div><div class="row" id="predwxrow"></div><div id="predwxtune" class="col"></div></div>
 <div id="predrulestock" class="col"><div class="small" id="predstext"></div><div class="row" id="predsrow"></div><div id="predstune" class="col"></div></div>
+<div id="predrulefx" class="col"><div class="small" id="predfxtext"></div><div class="row" id="predfxrow"></div></div>
 <div id="predruletsa" class="col"><div class="small" id="predtsatext"></div><div class="row" id="predtsarow"></div></div>
 <div id="predruleeco" class="small mute"></div></div>
 <div class="predbar"><div class="group" id="predsort" role="group" aria-label="Sort markets"></div>
@@ -299,7 +300,7 @@ const time=t=>new Date(t*1000).toLocaleString([],{month:'short',day:'numeric',ho
 let halted=false,range='1D',state=null,other={},deskName='crypto',sym='BTC/USD';
 try{deskName=localStorage.getItem('desk')||deskName;sym=localStorage.getItem('sym')||sym}catch(e){}
 const short=x=>x.replace('/USD',''),NAMES={BTC:'Bitcoin',ETH:'Ethereum',SPY:'S&P 500 fund (SPY)',QQQ:'Nasdaq-100 fund (QQQ)'};
-const px=n=>n==null?'–':'$'+n.toLocaleString(undefined,{maximumFractionDigits:n<1000?2:0});
+const px=n=>n==null?'–':'$'+n.toLocaleString(undefined,{maximumFractionDigits:n<10?5:n<1000?2:0});   // currencies and cheap coins need the extra digits
 function set(id,text,cls){$(id).textContent=text;if(cls!==undefined)$(id).className=cls}
 function press(group,value){for(const b of $(group).children)b.setAttribute('aria-pressed',(b.dataset.v||b.textContent)===value)}
 function palette(p){document.documentElement.dataset.p=p;press('palettes',p);try{localStorage.setItem('palette',p)}catch(e){}lwTheme()}
@@ -481,7 +482,7 @@ $('halt').onclick=async()=>{
   refresh();
 };
 function drawBar(s){
-  $('desks').replaceChildren(...s.desks.map(d=>{const b=el('button',d==='crypto'?'Crypto':d==='stocks'?'Stocks':d);b.setAttribute('aria-pressed',d===deskName);
+  $('desks').replaceChildren(...s.desks.map(d=>{const b=el('button',d==='crypto'?'Crypto':d==='stocks'?'Stocks':d==='forex'?'Forex':d);b.setAttribute('aria-pressed',d===deskName);
     b.onclick=()=>{if(d===deskName)return;deskName=d;sym='';state=null;refresh();loadStats();loadScore();if(location.hash==='#calendar')loadCal()};return b}));
   $('symbols').replaceChildren(...s.symbols.map(x=>{const b=el('button',short(x.symbol));b.append(el('small',x.bid?px(x.bid)+(x.open?'':' · closed'):x.note?'needs keys':'…'));
     b.setAttribute('aria-pressed',x.symbol===sym);b.onclick=()=>{sym=x.symbol;state=null;refresh();loadRange()};return b}));
@@ -585,7 +586,7 @@ function oddsPanel(m){
   box.style.display=predOpen.has(m.id)?'':'none';
   box.append(chips,host);return {btn,box}}
 let predSort='vol',predMode='pop',predGroup='crypto',predCity='';
-const PGROUPS=[['crypto','Crypto'],['temp','Temperature'],['stocks','Stocks'],['weekly','Weekly'],['economy','Economy']],gOf=m=>m.group||'crypto';
+const PGROUPS=[['crypto','Crypto'],['temp','Temperature'],['stocks','Stocks'],['weekly','Weekly'],['forex','Forex'],['economy','Economy']],gOf=m=>m.group||'crypto';
 const leftText=t=>{const s=Math.round(t-Date.now()/1000);return s<=0?'closing now':s<90?s+' sec':s<5400?Math.round(s/60)+' min':s<172800?Math.round(s/3600)+' h':Math.round(s/86400)+' days'};
 const PSORT=[['vol','Most traded'],['move','Biggest move today'],['soon','Ending soon'],['gap','Team disagrees most']];
 function predSorted(list){const a=[...list],e=m=>m.est?Math.abs(m.est.edge):-1;
@@ -611,7 +612,7 @@ function tuneBlock(kind,r){
   return box}
 function renderRule(d){
   const box=$('predrule'),r=d.rule,q=predMode==='quick';box.style.display=q&&r?'':'none';if(!r||!q)return;
-  ['crypto:rulecrypto','temp:rulewx','stocks:rulestock','weekly:ruletsa'].forEach(x=>{const[g,id]=x.split(':');$('pred'+id).style.display=predGroup===g?'':'none'});
+  ['crypto:rulecrypto','temp:rulewx','stocks:rulestock','weekly:ruletsa','forex:rulefx'].forEach(x=>{const[g,id]=x.split(':');$('pred'+id).style.display=predGroup===g?'':'none'});
   $('predruleeco').style.display=predGroup==='economy'?'':'none';
   const ps=d.pos,pbox=$('predpos');pbox.style.display=ps&&predGroup==='crypto'?'':'none';
   if(ps){const pc=x=>x==null?'–':(x>=0?'+':'−')+Math.abs(x*100).toFixed(1)+'%',bil=x=>x>=1e9?'$'+(x/1e9).toFixed(1)+'B':'$'+Math.round(x/1e6)+'M',rows=Object.values(ps.rows||{});
@@ -631,6 +632,10 @@ function renderRule(d){
   const wb=el('button',w.on?'Temperature rule off':'Temperature rule on','btn');wb.style.minHeight='36px';wb.onclick=async()=>{await predPost({a:'weather_on',on:!w.on});loadPredict()};$('predwxrow').replaceChildren(wb);$('predwxtune').replaceChildren(tuneBlock('weather',w));
   const s=d.stocks;if(!s)return;const sc=s.record;
   set('predstext','Stock rule '+(s.on?'on':'off')+' · $'+s.stake+' a bet, '+s.n+' of '+s.max+' today. For the hourly S&P 500 and Nasdaq-100 markets it takes the SPY or QQQ fund, lines its price up with the market\'s own strike at the start of the hour, and compares how far and how fast it has moved with the market\'s price. The fund stands in for the index, so it can be a little off. No AI, paper money only. '+(s.ready?'':'Warming up: it needs about an hour of fund quotes during trading hours. ')+(sc.n?'Settled '+sc.n+', won '+sc.won+', '+money(sc.pnl)+' on '+usd(sc.staked)+' staked. ':'')+sc.verdict);
+  const fxs=d.fx;if(fxs){const fr=fxs.record||{n:0},pr=Object.entries(fxs.prices||{});
+    set('predfxtext','Forex rule '+(fxs.on?'on':'off')+' · $'+fxs.stake+' a bet, '+fxs.n+' of '+fxs.max+' today. For Kalshi\'s EUR/USD and USD/JPY price-range markets (settled at 10 am Eastern) and the EUR/USD above-a-price markets (5 pm), it takes the live price from the Forex desk and how far the pair has moved over the last two days, widened a little for sudden jumps, and bets only when its chance beats Kalshi\'s price by 8 points after the fee. These markets are thin, so paper fills may be kinder than real ones. No AI, paper money only. '+
+      (pr.length?'Live: '+pr.map(([a,v])=>a+' '+v.toFixed(a.includes('JPY')?3:5)).join(', ')+'. ':'Waiting for live prices: the Forex desk needs OANDA_API_TOKEN in Railway, and currencies are closed from Friday 5 pm to Sunday 5 pm Eastern. ')+(fr.n?'Settled '+fr.n+', won '+fr.won+', '+sgn(fr.pnl)+'. ':''));
+    const fb=el('button',fxs.on?'Forex rule off':'Forex rule on','btn');fb.style.minHeight='36px';fb.onclick=async()=>{await predPost({a:'fx_on',on:!fxs.on});loadPredict()};$('predfxrow').replaceChildren(fb)}
   const ts=d.tsa;if(ts){const tc=ts.record||{n:0};
     set('predtsatext','TSA rule '+(ts.on?'on':'off')+' · $'+ts.stake+' a bet, '+ts.n+' of '+ts.max+' today. For Kalshi\'s weekly "average TSA screenings above X" markets, it uses the days TSA has already published (public government data, out weekday mornings) and estimates the rest from the same weekday a year earlier, scaled by how this year compares. Kalshi averages only the days published before the market expires, so it works the chance out both ways and bets only when both beat the price. Waits until at least 2 days of the week are known. No AI, paper money only. '+
       (ts.latest?'Latest TSA count: '+Number(ts.latest.count).toLocaleString()+' on '+ts.latest.date+'. ':(ts.error?'TSA numbers could not be loaded ('+ts.error+'). ':'Loading TSA numbers… '))+(tc.n?'Settled '+tc.n+', won '+tc.won+', '+sgn(tc.pnl)+'. ':''));
@@ -657,8 +662,8 @@ function renderPredict(){
   const rbs=[d.rule,d.weather,d.stocks].map(x=>x&&x.record).filter(Boolean),rbn=rbs.reduce((a,x)=>a+x.n,0),rbp=rbs.reduce((a,x)=>a+x.pnl,0);
   const sum=$('predsum');sum.replaceChildren(...[['Account value',usd(d.equity)],['Since start',sgn(d.pnl),d.pnl>=0?'up':'down'],['Cash',usd(d.cash)],['Rule bets settled',rbn?rbn+' · '+sgn(rbp):'0',rbn?(rbp>=0?'up':'down'):''],['Team estimates',d.record?d.record.n+' of '+d.record.need:'–']].map(([k,v,c])=>{const x=el('div');x.append(el('span',k,'small mute'),el('b',v,c||''));return x}));
   set('predwarn',d.error||(!d.at?'Loading the odds…':!d.fresh?'The odds are out of date, so new bets are paused.':''));
-  const who=b=>{const w=b.why||'';return /^Rule[: ]/.test(w)?'crypto':/^Weather[: ]/.test(w)?'temp':/^Index[: ]/.test(w)?'stocks':/^TSA:/.test(w)?'tsa':'yours'},
-    WHO=[['all','All'],['crypto','Crypto'],['temp','Temp'],['stocks','Stocks'],['tsa','TSA'],['yours','Yours']],
+  const who=b=>{const w=b.why||'';return /^Rule[: ]/.test(w)?'crypto':/^Weather[: ]/.test(w)?'temp':/^Index[: ]/.test(w)?'stocks':/^TSA:/.test(w)?'tsa':/^FX:/.test(w)?'fx':'yours'},
+    WHO=[['all','All'],['crypto','Crypto'],['temp','Temp'],['stocks','Stocks'],['tsa','TSA'],['fx','Forex'],['yours','Yours']],
     counts={};d.open.forEach(b=>{counts[who(b)]=(counts[who(b)]||0)+1});
   if(predBetWho!=='all'&&!counts[predBetWho])predBetWho='all';
   const tot=d.open.reduce((a,b)=>a+b.cost,0),tp=d.open.reduce((a,b)=>a+(b.known?b.pnl:0),0);
@@ -692,7 +697,7 @@ function renderPredict(){
   $('predcity').replaceChildren(...[['','All cities'],...cities.map(c=>[c,c])].map(([k,w])=>{const c=el('button',w);c.setAttribute('aria-pressed',String(predCity===k));c.onclick=()=>{predCity=k;renderPredict()};return c}));
   const lowOf=m=>m.range?(m.range[0]??-999):0,qsort=(a,b)=>predGroup==='temp'?(a.asset.localeCompare(b.asset)||a.end-b.end||lowOf(a)-lowOf(b)):predGroup==='economy'?(a.end-b.end||b.yes-a.yes):a.end-b.end;
   const list=qk?d.quick.filter(m=>gOf(m)===predGroup&&(predGroup!=='temp'||!predCity||m.asset===predCity)).sort(qsort):predSorted(d.markets),qfresh=d.qfresh?d.qfresh[predGroup]!==false:d.quick_fresh;
-  const none={crypto:'No crypto markets are open right now.',temp:'No temperature markets are open right now.',stocks:'The stock markets are closed. The hourly S&P 500 and Nasdaq-100 markets run during US trading hours.',economy:'No Fed or inflation markets are open right now.'};
+  const none={crypto:'No crypto markets are open right now.',temp:'No temperature markets are open right now.',stocks:'The stock markets are closed. The hourly S&P 500 and Nasdaq-100 markets run during US trading hours.',economy:'No Fed or inflation markets are open right now.',weekly:'No weekly TSA markets are open right now.',forex:'No currency markets are open right now. They run on weekdays.'};
   $('predmarkets').replaceChildren(...(qk&&list.length&&!qfresh?[el('div','The short-market odds are out of date, so new bets are paused.','small down')]:[]),...(list.length?list.map(m=>{const box=el('div',null,'inset item'),q=el('div',null,'predq');
       if(m.url){const a=el('a',m.question);a.href=m.url;a.target='_blank';a.rel='noopener noreferrer';q.append(a)}else q.append(document.createTextNode(m.question));
       box.append(q,el('div',`${Math.round(m.yes*100)}% chance of yes · YES ${cents(m.yes)} · NO ${cents(1-m.yes)} · `+(qk?`${m.kind} · closes in ${leftText(m.end)}`:`traded ${usd(m.volume24h).replace(/\.\d\d$/,'')} today · ends ${endText(m.end)}`)+(Math.abs(m.move||0)>=.005?' · '+(m.move>0?'up ':'down ')+Math.round(Math.abs(m.move)*100)+' pts today':'')+(m.held?' · you hold '+m.held:''),'small mute'));
@@ -782,7 +787,7 @@ async function loadSettings(){
       i.type='number';i.name=k;i.step='any';i.inputMode='decimal';i.required=true;i.value=+(limits[k].value*f).toFixed(4);
       i.min=+(limits[k].min*f).toFixed(4);i.max=+(limits[k].max*f).toFixed(4);l.append(i);return l}));
     $('mkts').replaceChildren(...Object.entries(o.symbols).map(([k,v])=>{const row=el('div',null,'row'),names=el('div',null,'row');names.style.flexWrap='wrap';
-      names.append(el('strong',k==='crypto'?'Crypto':'Stocks','small'));
+      names.append(el('strong',k==='crypto'?'Crypto':k==='forex'?'Forex':'Stocks','small'));
       v.forEach((x,i)=>{const b=el('button',short(x)+(i?' ✕':''),'btn');b.style.minHeight='34px';
         if(i){b.setAttribute('aria-label','Remove '+short(x));b.onclick=()=>editMarket({remove:x})}else{b.disabled=true;b.title='Benchmark'}names.append(b)});
       row.append(names);return row}))}

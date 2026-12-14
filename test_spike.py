@@ -42,7 +42,7 @@ class AgentTests(unittest.TestCase):
 
     def test_a_stock_jump_across_a_night_is_not_a_spike(self):
         c, v, t = series(jump=0.02, vol_x=5); t[-1] = t[-2] + 17 * 3600
-        self.assertIn("overnight gap", self.a(c, 0, "SPY", v, None, t)["why"]); self.assertEqual(self.a(c, 0, "BTC/USD", v, None, t)["action"], "BUY")
+        self.assertIn("gap is not a spike", self.a(c, 0, "SPY", v, None, t)["why"]); self.assertEqual(self.a(c, 0, "BTC/USD", v, None, t)["action"], "BUY")
 
     def test_out_after_an_hour_or_when_it_fades_otherwise_holds(self):
         c, v, t = series(jump=0.001)

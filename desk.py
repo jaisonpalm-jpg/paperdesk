@@ -13,6 +13,7 @@ from leaders import Leaders
 from predict import Book as PredictBook, Predict
 from positioning import Positioning
 import scoreboard
+import fx
 import spike
 import newspicks
 import tsa as tsa_mod
@@ -34,6 +35,7 @@ STOP_LOSS = 0.015          # sell everything when the position is down this much
 TAKE_PROFIT_ARM = 0.008    # once up this much, start watching for the turn
 PULLBACK = 0.003           # ...and sell when price drops this far from its high
 COOL_OFF = 3600            # seconds without new buys after an automatic exit
+FX_EXITS = {"stop_loss": 0.004, "take_arm": 0.002, "pullback": 0.001}   # starting exits for the forex desk; changeable in Settings
 # The numbers above are the defaults. These can be changed in the app, inside these bounds: name -> (default, lowest, highest).
 LIMITS = {"max_order": (MAX_ORDER, 100, 50_000), "max_symbol": (MAX_SYMBOL_EXPOSURE, 0.05, 1), "max_total": (MAX_EXPOSURE, 0.05, 1),
           "daily_loss": (DAILY_LOSS_STOP, 50, 50_000), "stop_loss": (STOP_LOSS, 0.002, 0.10), "take_arm": (TAKE_PROFIT_ARM, 0.001, 0.10),
@@ -70,7 +72,7 @@ def parse_time(s):
 
 # chart range -> (candle size, how far back, how many to show)
 RANGES = {"1H": ("1Min", timedelta(hours=3), 60), "7D": ("2Hour", timedelta(days=7), 84), "1M": ("12Hour", timedelta(days=30), 60)}
-SYMBOL_OK = re.compile(r"^(?:[A-Z]{2,5}/USD|[A-Z]{1,5})$")
+SYMBOL_OK = re.compile(r"^(?:[A-Z]{2,5}/USD|[A-Z]{1,5}|[A-Z]{3}_[A-Z]{3})$")
 
 
 def parse_symbols(text):
@@ -85,7 +87,17 @@ def is_crypto(sym):
 
 
 def fee_of(sym):
-    return FEE if is_crypto(sym) else STOCK_FEE
+    return FEE if is_crypto(sym) else fx.FEE if fx.is_fx(sym) else STOCK_FEE
+
+
+def market_open(sym, now):
+    """Crypto never closes; currencies trade Sunday 5 pm to Friday 5 pm New York time; stocks keep US market hours."""
+    return True if is_crypto(sym) else fx.is_open(now) if fx.is_fx(sym) else us_market_open(now)
+
+
+def can_price(sym):
+    """Whether this server holds what it needs to get prices for the market."""
+    return True if is_crypto(sym) else fx.ready() if fx.is_fx(sym) else stock_keys()
 
 
 def us_market_open(now):
@@ -123,6 +135,11 @@ def fetch_candles(name, sym=SYMBOL):
     if (name, sym) in _cache and time.time() - _cache[name, sym][0] < 60:
         return _cache[name, sym][1]
     size, back, count = RANGES[name]
+    if fx.is_fx(sym):
+        gran = {"1Min": "M1", "5Min": "M5", "15Min": "M15", "1Hour": "H1", "1Day": "D"}.get(size, "M15")
+        out = fx.fetch_range(get_json, sym, gran, (datetime.now(timezone.utc) - back * 2).timestamp(), count)
+        _cache[name, sym] = (time.time(), out)
+        return out
     base, extra, headers, _ = source(sym, 1)
     start = (datetime.now(timezone.utc) - (back if is_crypto(sym) else back * 2)).strftime("%Y-%m-%dT%H:%M:%SZ")
     q = urllib.parse.urlencode({"symbols": sym, "timeframe": size, "start": start, "limit": 1000, "sort": "desc", **extra})
@@ -133,6 +150,7 @@ def fetch_candles(name, sym=SYMBOL):
 
 def fetch_bars(sym, start_ts, end_ts):
     """Every 15-minute candle between two times, oldest first, for a replay. Follows Alpaca's pages."""
+    if fx.is_fx(sym): return fx.fetch_bars(get_json, sym, start_ts, end_ts)
     base, extra, headers, _ = source(sym, 1)
     iso = lambda t: datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     out, token = [], None
@@ -147,6 +165,7 @@ def fetch_bars(sym, start_ts, end_ts):
 
 
 def fetch_market(sym=SYMBOL):
+    if fx.is_fx(sym): return fx.fetch_market(get_json, sym)
     base, extra, headers, days = source(sym, 2)
     start = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
     latest = "latest/quotes" if is_crypto(sym) else "quotes/latest"  # Alpaca words the two paths differently
@@ -234,7 +253,7 @@ class Desk:
         m = self.markets[sym]
         cash, qty, equity = self.account(sym)
         if self.get("halted", False): return "desk is halted"
-        if not is_crypto(sym) and not us_market_open(now): return "stock market is closed"
+        if not market_open(sym, now): return "currency market is closed" if fx.is_fx(sym) else "stock market is closed"
         if now - m["time"] > MAX_QUOTE_AGE: return "price is stale"
         if not 0 < m["bid"] <= m["ask"] <= m["bid"] * 1.01: return "quote looks wrong"
         if not math.isfinite(usd) or usd <= 0: return "bad order size"
@@ -343,8 +362,8 @@ class Desk:
             return self.put(pos("peak", sym), None)
         if now - m["time"] > MAX_QUOTE_AGE or not 0 < m["bid"] <= m["ask"] <= m["bid"] * 1.01:
             return  # never act on a stale or broken price
-        if not is_crypto(sym) and not us_market_open(now):
-            return  # nothing can be sold while the stock market is shut
+        if not market_open(sym, now):
+            return  # nothing can be sold while the stock or currency market is shut
         peak = self.get(pos("peak", sym), None)
         why = None
         if gain <= -self.limit("stop_loss"):
@@ -430,7 +449,7 @@ class Desk:
         try:
             with self.lock:
                 m = self.markets.get(sym)
-                if (m is None or len(m.get("bars", [])) < 32 or self.get("halted", False) or not (is_crypto(sym) or us_market_open(now))
+                if (m is None or len(m.get("bars", [])) < 32 or self.get("halted", False) or not market_open(sym, now)
                         or now - m.get("time", 0) > MAX_QUOTE_AGE): return False
                 if now - self.get(pos("react_t", sym), 0) < self.REACT_GAP: return False
                 used = self.get("react_day", [day, 0])
@@ -560,9 +579,9 @@ class Desk:
             return {"thinking": self.thinking, "symbol": sym,
                     "symbols": [{"symbol": s, "bid": self.bid(s) or None, "value": self.qty(s) * self.bid(s),
                                  "gain": self.gain(s), "ready": s in self.markets,
-                                 "open": is_crypto(s) or us_market_open(now),
+                                 "open": market_open(s, now),
                                  "note": self.notes.get(s, "")} for s in self.symbols],
-                    "open": is_crypto(sym) or us_market_open(now),
+                    "open": market_open(sym, now),
                     "exits": {"stop": self.limit("stop_loss"), "arm": self.limit("take_arm"), "pullback": self.limit("pullback"), "gain": self.gain(sym),
                               "watching": bool(self.get(pos("peak", sym), None)),
                               "cooling": max(0, self.get(pos("cool_until", sym), 0) - now)},
@@ -591,12 +610,12 @@ MAX_MARKETS = 12   # per desk; every market is fetched every 15 seconds, and Alp
 def add_market(desks, text):
     """Start watching a market. Returns an error message, or "" when added."""
     sym = str(text).strip().upper()
-    if not SYMBOL_OK.match(sym): return "Use a ticker like NVDA, or a crypto pair like SOL/USD."
-    desk = desks.get("crypto") if is_crypto(sym) else desks.get("stocks")
+    if not SYMBOL_OK.match(sym): return "Use a ticker like NVDA, a crypto pair like SOL/USD, or a currency pair like EUR_USD."
+    desk = desks.get("crypto") if is_crypto(sym) else desks.get("forex") if fx.is_fx(sym) else desks.get("stocks")
     if desk is None: return "There is no desk for that kind of market."
     if sym in desk.symbols: return "Already watching " + sym + "."
     if len(desk.symbols) >= MAX_MARKETS: return f"At most {MAX_MARKETS} markets per desk. Remove one first."
-    if is_crypto(sym) or stock_keys():  # without Alpaca keys a stock can't be checked yet
+    if can_price(sym):  # without the keys a stock or currency can't be checked yet
         try:
             fetch_market(sym)
         except Exception:
@@ -730,7 +749,7 @@ def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, a
             elif urllib.parse.urlsplit(self.path).path == "/api/candles":
                 q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
                 r, sym = q.get("r", [""])[0], q.get("s", [SYMBOL])[0]
-                if r not in RANGES or not any(sym in d.symbols for d in desks.values()) or not (is_crypto(sym) or stock_keys()):
+                if r not in RANGES or not any(sym in d.symbols for d in desks.values()) or not can_price(sym):
                     return self.send(404, b"[]")  # only symbols the desks watch, so nothing else reaches the price feed
                 try:
                     self.send(200, json.dumps(fetch_candles(r, sym)).encode())
@@ -807,8 +826,8 @@ def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, a
                 if body.get("cancel"):
                     replays.cancel.set()
                     return self.send(200, b'{"error": ""}')
-                if not is_crypto(str(body["s"]).upper()) and not stock_keys():
-                    return self.send(200, json.dumps({"error": "Stock replays need your Alpaca paper keys."}).encode())
+                if not can_price(str(body["s"]).upper()):
+                    return self.send(200, json.dumps({"error": "Currency replays need OANDA_API_TOKEN." if fx.is_fx(str(body["s"]).upper()) else "Stock replays need your Alpaca paper keys."}).encode())
                 result = replays.start(str(body["d"]), str(body["s"]).upper(), int(body["days"]), str(body["who"]), int(body.get("step", 1)), bool(body.get("confirm")))
             except (ValueError, KeyError, TypeError):
                 return self.send(400, b"{}")
@@ -939,6 +958,10 @@ def main():
     crypto, stocks = parse_symbols(os.environ.get("SYMBOLS") or SYMBOLS)
     desks = {"crypto": Desk(STORE / "desk.db", team.decide, "Agent team", crypto)}
     desks["stocks"] = Desk(STORE / "stocks.db", team.decide, "Agent team", stocks or ["SPY", "QQQ"])
+    if fx.ready():                                   # the forex desk appears once the OANDA token is set in Railway
+        desks["forex"] = Desk(STORE / "forex.db", team.decide, "Agent team", list(fx.PAIRS))
+        if not desks["forex"].get("limits", {}):     # currencies move a fraction of what crypto does: start with exits sized for that
+            desks["forex"].set_limits(FX_EXITS)
     shadows = {k: Desk(STORE / f"shadow_{k}.db", momentum_agent, "Trend rule", list(d.symbols)) for k, d in desks.items()}
     spike_agent = spike.make_agent(team.news.items)
     spikes = {k: Desk(STORE / f"spike_{k}.db", spike_agent, "Spike rule", list(d.symbols)) for k, d in desks.items()}
@@ -953,8 +976,8 @@ def main():
             for desk in desks.values():
                 bad = []
                 for sym in list(desk.symbols):
-                    if not is_crypto(sym) and not stock_keys():
-                        desk.notes[sym] = "Needs your Alpaca paper keys"
+                    if not can_price(sym):
+                        desk.notes[sym] = "Needs OANDA_API_TOKEN" if fx.is_fx(sym) else "Needs your Alpaca paper keys"
                         continue
                     try:
                         m = fetch_market(sym)
@@ -1016,6 +1039,8 @@ def main():
     positioning = Positioning(get_json)
     team.extra, predict.pos = positioning.line, positioning
     predict.tsa = tsa_mod.TsaData(news_mod.http_get, time.time)
+    fxd = desks.get("forex")
+    predict.fx_bars = (lambda pair: [c for _, c in (fxd.markets.get(pair) or {}).get("bars", [])]) if fxd else None
     import movers
     missed = movers.Missed(STORE / "missed.json", get_json, keys, desks)
 

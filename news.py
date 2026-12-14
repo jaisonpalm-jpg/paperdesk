@@ -58,6 +58,10 @@ def is_crypto(symbol):
     return "/" in symbol
 
 
+def is_fx(symbol):
+    return bool(re.match(r"^[A-Z]{3}_[A-Z]{3}$", str(symbol)))
+
+
 def when(value):
     """Seconds since 1970 from an epoch number or an ISO-8601 string; None if it is neither."""
     try:
@@ -159,9 +163,9 @@ class SymbolNews:
         for name, (_, kind) in FREE.items():
             if kind == "crypto" and not crypto: continue
             rows = self.feed(name, now)
-            if kind == "crypto" or (kind == "market" and base not in INDEX_FUNDS):
+            if kind == "crypto" or (kind == "market" and base not in INDEX_FUNDS and not is_fx(symbol)):
                 rows = [r for r in rows if mentions(symbol, r[1] + " " + r[4])]      # only stories about this coin or company
-            elif kind == "market":
+            elif kind == "market":                                                # an index fund or a currency: the latest market headlines
                 rows = sorted(rows, key=lambda r: -(r[0] or 0))[:5]               # an index fund: the latest market headlines
             out += [r[:4] for r in rows]
         return out
@@ -173,8 +177,9 @@ class SymbolNews:
         if hit and now - hit[0] < FRESH:
             return hit[1]
         found, worked = [], 0
-        for name, fn, ready in (("Alpaca", self.alpaca, bool(self.alpaca_auth)),
-                                ("Finnhub", self.finnhub, bool(self.env.get("FINNHUB_API_KEY"))),
+        fx = is_fx(symbol)                                  # currencies: no company or coin news, only the market and the Fed
+        for name, fn, ready in (("Alpaca", self.alpaca, bool(self.alpaca_auth) and not fx),
+                                ("Finnhub", self.finnhub, bool(self.env.get("FINNHUB_API_KEY")) and not fx),
                                 ("CryptoPanic", self.panic, bool(self.env.get("CRYPTOPANIC_API_KEY")) and is_crypto(symbol)),
                                 ("Free feeds", self.free, bool(self.get_raw))):
             if not ready: continue

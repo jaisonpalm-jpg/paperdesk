@@ -98,7 +98,7 @@ class Replays:
         if days not in DAYS: return None, "Pick 1, 3, 7 or 14 days."
         if who not in ("rules", "team"): return None, "Pick who trades."
         if step not in STEPS: return None, "Pick how often the team looks."
-        bars = days * 96 if "/" in sym else days * 26  # stock candles only exist while the market is open: about 26 a day
+        bars = days * 96 if "/" in sym else days * 92 if "_" in sym else days * 26  # stock candles only exist while the market is open: about 26 a day
         plan = {"bars": bars, "decisions": 0, "calls": 0, "cost": 0.0, "minutes": 0, "step": step}
         if who == "team":
             t = self.team
@@ -134,9 +134,9 @@ class Replays:
         try:
             now = self.now()
             start = now - days * 86400
-            warm = 86400 if "/" in sym else 5 * 86400  # enough history for the 8-hour look-back, across weekends for stocks
+            warm = 86400 if "/" in sym else 4 * 86400 if "_" in sym else 5 * 86400  # enough history for the 8-hour look-back, across weekends for stocks
             candles = self.fetch_bars(sym, start - warm, now)
-            if len([k for k in candles if k[0] + 900 >= start]) < 8: raise ValueError("Alpaca sent too few candles for that period.")
+            if len([k for k in candles if k[0] + 900 >= start]) < 8: raise ValueError("Too few candles came back for that period.")
             live = self.desks[desk]
             fee, limits = self.fee_of(sym), live.get("limits", None)
             make = lambda agent: self.make_desk(agent, sym, limits)

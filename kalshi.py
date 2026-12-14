@@ -11,11 +11,12 @@ BASE = "https://external-api.kalshi.com/trade-api/v2/markets"
 SERIES = {"KXBTC15M": ("Bitcoin", "15 min", 2), "KXETH15M": ("Ethereum", "15 min", 2), "KXSOL15M": ("Solana", "15 min", 2),
           "KXBTC": ("Bitcoin", "1 hour", 3), "KXETH": ("Ethereum", "1 hour", 3), "KXBTCD": ("Bitcoin", "daily", 3), "KXETHD": ("Ethereum", "daily", 3),
           "KXINXHUD": ("S&P 500", "hourly index", 2), "KXNDQHUD": ("Nasdaq-100", "hourly index", 2),
-          "KXFEDDECISION": ("Fed decision", "economy", 6), "KXTSAW": ("TSA screenings", "weekly TSA", 12), "KXCPIYOY": ("CPI inflation", "economy", 6), "KXCPICORE": ("Core CPI", "economy", 6)}
+          "KXFEDDECISION": ("Fed decision", "economy", 6), "KXTSAW": ("TSA screenings", "weekly TSA", 12),
+          "KXEURUSD": ("EUR/USD", "fx range", 16), "KXUSDJPY": ("USD/JPY", "fx range", 16), "KXEURUSDAW": ("EUR/USD", "fx above", 20), "KXCPIYOY": ("CPI inflation", "economy", 6), "KXCPICORE": ("Core CPI", "economy", 6)}
 CITY = {}                                               # series -> key in weather.CITIES
 for _k, _c in weather.CITIES.items():
     SERIES[_c["series"]] = (_c["name"], "daily temp", 12); CITY[_c["series"]] = _k
-GROUP = {"15 min": "crypto", "1 hour": "crypto", "daily": "crypto", "daily temp": "temp", "hourly index": "stocks", "economy": "economy", "weekly TSA": "weekly"}
+GROUP = {"15 min": "crypto", "1 hour": "crypto", "daily": "crypto", "daily temp": "temp", "hourly index": "stocks", "economy": "economy", "weekly TSA": "weekly", "fx range": "forex", "fx above": "forex"}
 HORIZON = {"economy": 75 * 86400, "weekly": 8 * 86400}                       # how far ahead a market may close and still be listed (default 40 hours)
 PREFIX = "K:"
 SOURCE_OK = lambda ticker: bool(ticker) and all(c.isalnum() or c in "-_." for c in ticker) and len(ticker) < 80
@@ -76,7 +77,14 @@ def parse(m, series, now):
     asset, label, _ = SERIES[series]
     stype, strike, end = str(m.get("strike_type") or "greater"), num(m.get("floor_strike")), moment(m.get("close_time"))
     rng = temp_range(m) if label == "daily temp" else None
-    if label == "daily temp":
+    lo = hi = None
+    if label.startswith("fx"):                       # currencies: a range, or one open-ended side of it
+        floor_, cap = num(m.get("floor_strike")), num(m.get("cap_strike"))
+        if stype == "between": lo, hi = floor_, cap
+        elif stype.startswith("greater"): lo = floor_
+        elif stype.startswith("less"): hi = cap if cap is not None else floor_
+        if end is None or (lo is None and hi is None): return None
+    elif label == "daily temp":
         if rng is None or end is None: return None
     elif label == "economy":
         if end is None or not str(m.get("title") or m.get("yes_sub_title") or "").strip(): return None
@@ -91,9 +99,10 @@ def parse(m, series, now):
     else: return None
     if bid is None or ask is None or not 0 <= bid <= ask <= 1: bid, ask = max(0.0, yes - 0.01), min(1.0, yes + 0.01)
     vol = num(m.get("volume_24h_fp")) or num(m.get("volume_24h")) or num(m.get("volume_fp")) or num(m.get("volume")) or 0.0
-    return {"id": PREFIX + str(m["ticker"]), "token": "", "src": "kalshi", "kind": label, "group": GROUP[label], "city": CITY.get(series, ""), "asset": asset, "strike": strike if rng is None and label != "economy" else None,
+    return {"id": PREFIX + str(m["ticker"]), "token": "", "src": "kalshi", "kind": label, "group": GROUP[label], "city": CITY.get(series, ""), "asset": asset, "strike": strike if rng is None and label != "economy" and not label.startswith("fx") else None, "lo": lo, "hi": hi,
             "question": (f"{asset} high on {rng[2]}: " + (f"{rng[0]}° or above" if rng[1] is None else f"{rng[1]}° or below" if rng[0] is None else f"{rng[0]}° to {rng[1]}°") + "?" if rng is not None else
                          econ_question(m) if label == "economy" else
+                         (f"{asset} " + (f"between {lo:g} and {hi:g}" if lo is not None and hi is not None else f"at {lo:g} or above" if lo is not None else f"below {hi:g}") + f" at {'10 am' if label == 'fx range' else '5 pm'} Eastern?") if label.startswith("fx") else
                          f"Average daily TSA screenings above {strike * 1e6 if strike < 100 else strike:,.0f} for the week ending {m['ticker'].split('-')[1]}?" if label == "weekly TSA" else
                          f"{asset} above ${strike:,.2f} when this {label} market closes?" if label != "hourly index" else f"{asset} above {strike:,.2f} when the hour ends?"),
             "expires": moment(m.get("expected_expiration_time") or m.get("expiration_time") or m.get("latest_expiration_time")),
@@ -115,6 +124,7 @@ def fetch_quick(get_json, now, groups=None):
         got = [m for m in (parse(r, series, now) for r in raw) if m and not m["closed"] and 0.03 <= m["yes"] <= 0.97 and m["end"] - now <= HORIZON.get(GROUP[label], 40 * 3600)]
         if label == "daily temp": got.sort(key=lambda m: (m["end"], (m["range"][0] if m["range"][0] is not None else -999)))
         elif label == "weekly TSA": got.sort(key=lambda m: (m["end"], m["strike"] or 0))
+        elif label.startswith("fx"): got.sort(key=lambda m: (m["end"], m["lo"] if m["lo"] is not None else -1e9))
         elif label in ("1 hour", "daily", "economy"):
             soonest = min((m["end"] for m in got), default=None)
             got = sorted((m for m in got if m["end"] == soonest), key=lambda m: abs(m["yes"] - 0.5))
