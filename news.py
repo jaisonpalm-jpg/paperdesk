@@ -4,10 +4,16 @@ Sources (each optional, each fails on its own):
   Alpaca (Benzinga)  APCA_API_KEY_ID + APCA_API_SECRET_KEY   stocks and crypto, per symbol
   Finnhub            FINNHUB_API_KEY                          company news for stocks, general market news, crypto news
   CryptoPanic        CRYPTOPANIC_API_KEY                      crypto only, per coin
+  Free feeds         no key                                   public RSS: Decrypt and Cointelegraph (crypto), MarketWatch MarketPulse
+                                                              (markets and the economy), Federal Reserve monetary-policy releases
 If every configured source fails, the general Fed/SEC feeds from the Watch tab are used instead.
 """
 import html
+import os
 import re
+import urllib.request
+import xml.etree.ElementTree as ET
+from email.utils import parsedate_to_datetime
 import threading
 import time
 import urllib.parse
@@ -16,10 +22,36 @@ from datetime import datetime, timezone
 ALPACA = "https://data.alpaca.markets/v1beta1/news"
 FINNHUB = "https://finnhub.io/api/v1"
 PANIC = ("https://cryptopanic.com/api/developer/v2/posts/", "https://cryptopanic.com/api/v1/posts/")  # newer address first
+# Public RSS feeds, free and keyless. Used for this app's own reading (personal use); check each site's terms before selling the app.
+FREE = {"Decrypt": ("https://decrypt.co/feed", "crypto"),
+        "Cointelegraph": ("https://cointelegraph.com/rss", "crypto"),
+        "MarketWatch": ("https://feeds.content.dowjones.io/public/rss/mw_marketpulse", "market"),
+        "Federal Reserve": ("https://www.federalreserve.gov/feeds/press_monetary.xml", "all")}
+INDEX_FUNDS = {"SPY", "QQQ", "DIA", "IWM", "VOO", "VTI", "TLT"}   # broad funds: general market news is their news
 KEEP, DAYS, FRESH = 8, 3, 600  # headlines kept per market, days back, seconds before asking again
 COINS = {"BTC": ("bitcoin", "btc"), "ETH": ("ethereum", "ether", "eth"), "SOL": ("solana", "sol"), "XRP": ("xrp", "ripple"),
          "DOGE": ("dogecoin", "doge"), "ADA": ("cardano", "ada"), "LTC": ("litecoin", "ltc"), "AVAX": ("avalanche", "avax"),
          "LINK": ("chainlink",), "DOT": ("polkadot",), "BCH": ("bitcoin cash", "bch")}
+
+
+def http_get(url, timeout=8):
+    """Raw bytes of a feed. Short timeout: a slow site must never hold up a decision."""
+    req = urllib.request.Request(url, headers={"User-Agent": os.environ.get("WATCH_USER_AGENT", "paperdesk personal news reader"),
+                                               "Accept": "application/rss+xml, application/xml, text/xml"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.read(2_000_000)
+
+
+def rss_rows(raw, source):
+    """[(published, title, source, url, summary)] from an RSS 2.0 feed."""
+    out = []
+    for item in ET.fromstring(raw).iter("item"):
+        title = plain(item.findtext("title") or "")
+        if not title: continue
+        try: t = parsedate_to_datetime((item.findtext("pubDate") or "").strip()).timestamp()
+        except Exception: t = None
+        out.append((t, title, source, (item.findtext("link") or "").strip(), plain(item.findtext("description") or "")[:400]))
+    return out[:40]
 
 
 def is_crypto(symbol):
@@ -57,14 +89,16 @@ def mentions(symbol, text):
 
 
 class SymbolNews:
-    def __init__(self, get_json, env, alpaca_auth, fallback=None, log=print):
+    def __init__(self, get_json, env, alpaca_auth, fallback=None, log=print, get_raw=None):
         self.get_json, self.env, self.alpaca_auth, self.fallback, self.log = get_json, env, alpaca_auth, fallback, log
+        self.get_raw = get_raw                      # fetches a feed's bytes; None turns the free feeds off
         self.cache, self.warned, self.general, self.shown = {}, set(), {}, {}
+        self.feeds = {}                             # feed name -> (fetched at, rows); shared by every market
 
     def sources(self):
         """Names of the sources that have a key, for the logs and the Settings page."""
         return [n for n, on in (("Alpaca", bool(self.alpaca_auth)), ("Finnhub", bool(self.env.get("FINNHUB_API_KEY"))),
-                                ("CryptoPanic", bool(self.env.get("CRYPTOPANIC_API_KEY")))) if on]
+                                ("CryptoPanic", bool(self.env.get("CRYPTOPANIC_API_KEY")))) if on] + (list(FREE) if self.get_raw else [])
 
     # --- one function per source: each returns [(published, title, source)] or raises ---
     def alpaca(self, symbol, now):
@@ -106,6 +140,32 @@ class SymbolNews:
                 last = e
         raise last
 
+    def feed(self, name, now):
+        """One free feed's rows, fetched at most every 10 minutes whether it worked or not. A broken feed gives [] and is logged once."""
+        hit = self.feeds.get(name)
+        if hit and now - hit[0] < FRESH: return hit[1]
+        rows = []
+        try:
+            rows = rss_rows(self.get_raw(FREE[name][0]), name)
+            self.warned.discard(("feed", name))
+        except Exception as e:
+            if ("feed", name) not in self.warned:
+                self.warned.add(("feed", name)); self.log(f"News problem: free feed {name}: {type(e).__name__} {e}")
+        self.feeds[name] = (now, rows)
+        return rows
+
+    def free(self, symbol, now):
+        base, crypto, out = symbol.split("/")[0].upper(), is_crypto(symbol), []
+        for name, (_, kind) in FREE.items():
+            if kind == "crypto" and not crypto: continue
+            rows = self.feed(name, now)
+            if kind == "crypto" or (kind == "market" and base not in INDEX_FUNDS):
+                rows = [r for r in rows if mentions(symbol, r[1] + " " + r[4])]      # only stories about this coin or company
+            elif kind == "market":
+                rows = sorted(rows, key=lambda r: -(r[0] or 0))[:5]               # an index fund: the latest market headlines
+            out += [r[:4] for r in rows]
+        return out
+
     # --- put them together ---
     def __call__(self, symbol, now=None):
         now = time.time() if now is None else now
@@ -115,11 +175,13 @@ class SymbolNews:
         found, worked = [], 0
         for name, fn, ready in (("Alpaca", self.alpaca, bool(self.alpaca_auth)),
                                 ("Finnhub", self.finnhub, bool(self.env.get("FINNHUB_API_KEY"))),
-                                ("CryptoPanic", self.panic, bool(self.env.get("CRYPTOPANIC_API_KEY")) and is_crypto(symbol))):
+                                ("CryptoPanic", self.panic, bool(self.env.get("CRYPTOPANIC_API_KEY")) and is_crypto(symbol)),
+                                ("Free feeds", self.free, bool(self.get_raw))):
             if not ready: continue
             try:
-                found += fn(symbol, now)
-                worked += 1
+                got = fn(symbol, now)
+                found += got
+                if got or name != "Free feeds": worked += 1        # empty free feeds still leave room for the Fed/SEC fallback
                 self.warned.discard((name, symbol))
             except Exception as e:  # one source failing never stops the others; say so once per source and market
                 if (name, symbol) not in self.warned:
