@@ -236,7 +236,7 @@ body:not(.resultsview) .resultsonly{display:none!important}body.resultsview .mai
 <div id="calday" class="col"></div></section>
 <section class="card scroll journal journalonly" id="journal"><h2>Trade journal</h2><table><thead><tr><th>Time</th><th>Market</th><th>Side</th><th>Qty</th><th>Price</th><th>Result</th><th>Why</th></tr></thead><tbody id="rows"></tbody></table></section>
 <section class="card col resultsonly scorecard" id="scorecard" aria-label="Scoreboard"><div class="row"><h2>Scoreboard</h2><span class="small mute" id="scorenote"></span></div>
-<div class="small mute">Is the team any better than something simple? A second account trades the same live prices with the simple trend rule, under the same fees and limits. All three are measured from the same start.</div>
+<div class="small mute">Is the team any better than something simple? Separate paper accounts trade the same live prices under the same fees and limits: the trend rule rides longer moves; the spike rule buys a sudden jump on heavy trading and is out within an hour. A row with a "from" date started later, so it covers less time.</div>
 <div class="rscroll"><table class="rtable" id="scoretable"></table></div><div class="small" id="scoreverdict" role="status"></div>
 <h3 class="subh">Quick markets</h3>
 <div class="small mute">Settled Kalshi bets from the prediction account, after the 3.5% fee. "Need" is the win rate that only breaks even at the prices paid: a rule is doing better than chance when its win rate stays above it.</div>
@@ -832,7 +832,7 @@ function renderScore(b){
   const head=document.createElement('thead'),hr=document.createElement('tr');['','Return','Net','Trades','Win','Dip'].forEach(h=>{const th=document.createElement('th');th.textContent=h;hr.append(th)});head.append(hr);t.append(head);
   const body=document.createElement('tbody');
   b.rows.forEach(r=>{const tr=document.createElement('tr');
-    [r.name,scorePct(r.ret),scoreMoney(r.pnl),r.trades==null?'–':r.trades,r.win_rate==null?'–':Math.round(r.win_rate*100)+'%',r.dd==null?'–':(r.dd*100).toFixed(1)+'%'].forEach((v,i)=>{const td=document.createElement('td');td.textContent=v;if(i===1||i===2)td.className=(r.ret||0)>=0?'up':'down';if(i===2)td.style.whiteSpace='nowrap';tr.append(td)});body.append(tr)});
+    [r.name+(r.since&&r.since>b.since+3600?' (from '+new Date(r.since*1000).toLocaleDateString([],{month:'short',day:'numeric'})+')':''),scorePct(r.ret),scoreMoney(r.pnl),r.trades==null?'–':r.trades,r.win_rate==null?'–':Math.round(r.win_rate*100)+'%',r.dd==null?'–':(r.dd*100).toFixed(1)+'%'].forEach((v,i)=>{const td=document.createElement('td');td.textContent=v;if(i===1||i===2)td.className=(r.ret||0)>=0?'up':'down';if(i===2)td.style.whiteSpace='nowrap';tr.append(td)});body.append(tr)});
   t.append(body);
   set('scoreverdict',b.verdict);
 }

@@ -13,6 +13,7 @@ from leaders import Leaders
 from predict import Book as PredictBook, Predict
 from positioning import Positioning
 import scoreboard
+import spike
 from autopilot import Autopilot
 from lockin import Lock
 
@@ -151,9 +152,10 @@ def fetch_market(sym=SYMBOL):
     b = urllib.parse.urlencode({"symbols": sym, "timeframe": "15Min", "start": start, "limit": 200, "sort": "desc", **extra})
     bars = get_json(f"{base}/bars?{b}", None, headers)["bars"][sym]
     now = time.time()
-    closed = [(parse_time(x["t"]), float(x["c"])) for x in bars if parse_time(x["t"]) + 900 <= now]
+    done = sorted((parse_time(x["t"]), float(x["c"]), x.get("v")) for x in bars if parse_time(x["t"]) + 900 <= now)
     return {"symbol": sym, "bid": float(quote["bp"]), "ask": float(quote["ap"]), "time": parse_time(quote["t"]),
-            "bars": sorted(closed), "candles": sorted(candle(x) for x in bars)[-96:]}
+            "bars": [(t, c) for t, c, _ in done], "vols": [float(v) if isinstance(v, (int, float)) else None for _, _, v in done],
+            "candles": sorted(candle(x) for x in bars)[-96:]}
 
 
 # --- agents: they only PROPOSE. {"action": BUY|SELL|HOLD, "usd": n, "why": str} ---
@@ -270,6 +272,7 @@ class Desk:
                 cash, btc, _ = self.account(sym)
                 if action == "BUY":
                     price = m["ask"]
+                    if btc <= 1e-12: self.put(pos("opened", sym), now)       # when this position began, for rules with a time limit
                     cash, btc = cash - usd * (1 + fee), btc + usd / price
                     self.put(pos("cost", sym), self.get(pos("cost", sym), 0.0) + usd * (1 + fee))
                     self.put(pos("peak", sym), None)  # new average price, so watch for a new high
@@ -364,6 +367,14 @@ class Desk:
         except (TypeError, ValueError):
             names = {}
         extra = {"trigger": trigger} if trigger and "trigger" in names else {}
+        m = self.markets.get(sym) or {}
+        if "volumes" in names:                                  # trading volume per candle, lined up with the closes (None where the feed gave none)
+            v = m.get("vols") or []
+            extra["volumes"] = v[-len(closes):] if len(v) >= len(closes) else None
+        if "times" in names: extra["times"] = [t for t, _ in (m.get("bars") or [])][-len(closes):]
+        if "age" in names:
+            opened = self.get(pos("opened", sym), None)
+            extra["age"] = (m.get("time") or time.time()) - opened if opened and self.qty(sym) > 0 else None   # measured on the quote clock
         return self.agent(closes, held, symbol=sym, **extra) if "symbol" in names else self.agent(closes, held, **extra)
 
     def tick(self, market, now=None):
@@ -602,7 +613,7 @@ def remove_market(desks, text):
     return ""
 
 
-def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, alerts=None, replays=None, leaders=None, feed=None, predict=None, shadows=None, lock=None, autopilot=None):
+def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, alerts=None, replays=None, leaders=None, feed=None, predict=None, shadows=None, lock=None, autopilot=None, spikes=None):
     desks = desks if isinstance(desks, dict) else {"crypto": desks}  # name -> Desk; the first is the default page
     secret = hashlib.sha256(("desk|" + (os.environ.get("SESSION_SECRET") or password or "")).encode()).digest()
     fails = {}  # client address -> times of recent wrong passwords
@@ -680,7 +691,7 @@ def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, a
             elif self.path.startswith("/api/scoreboard") and shadows:
                 name = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("d", ["crypto"])[0]
                 if name not in desks or name not in shadows: return self.send(404, b"{}")
-                self.send(200, json.dumps(scoreboard.board(desks[name], shadows[name], time.time())).encode())
+                self.send(200, json.dumps(scoreboard.board(desks[name], shadows[name], time.time(), (spikes or {}).get(name))).encode())
             elif self.path == "/api/quickscore":
                 self.send(200, json.dumps(predict.quick_score() if predict else {"rows": [], "total": None, "verdict": ""}).encode())
             elif urllib.parse.urlsplit(self.path).path == "/api/calendar":
@@ -925,6 +936,8 @@ def main():
     desks = {"crypto": Desk(STORE / "desk.db", team.decide, "Agent team", crypto)}
     desks["stocks"] = Desk(STORE / "stocks.db", team.decide, "Agent team", stocks or ["SPY", "QQQ"])
     shadows = {k: Desk(STORE / f"shadow_{k}.db", momentum_agent, "Trend rule", list(d.symbols)) for k, d in desks.items()}
+    spike_agent = spike.make_agent(team.news.items)
+    spikes = {k: Desk(STORE / f"spike_{k}.db", spike_agent, "Spike rule", list(d.symbols)) for k, d in desks.items()}
     alerts = Alerts(STORE / "alerts.db", os.environ)
     replays = Replays(STORE / "replays.json", desks, team, fetch_bars,
                       lambda agent, sym, limits: new_replay_desk(agent, sym, limits), fee_of)
@@ -943,9 +956,14 @@ def main():
                         m = fetch_market(sym)
                         desk.tick(m); desk.notes.pop(sym, None)
                         try:
-                            scoreboard.follow(desk, shadows[next(k for k, v in desks.items() if v is desk)], m)  # the trend-rule twin sees the same tick
+                            k = next(k for k, v in desks.items() if v is desk)
+                            scoreboard.follow(desk, shadows[k], m)  # the trend-rule twin sees the same tick
                         except Exception as e:
                             print("Shadow desk problem:", sym, type(e).__name__, e)
+                        try:
+                            scoreboard.follow(desk, spikes[k], m)   # and so does the spike rule
+                        except Exception as e:
+                            print("Spike desk problem:", sym, type(e).__name__, e)
                     except Exception as e:
                         bad.append(sym)
                         why = e.read()[:200].decode("utf-8", "replace") if isinstance(e, urllib.error.HTTPError) else ""
@@ -1012,7 +1030,7 @@ def main():
             time.sleep(60)
 
     threading.Thread(target=autopilot_loop, daemon=True).start()
-    serve(desks, port, watch, password, host, team, alerts, replays, Leaders(STORE / "leaders.json"), feed, predict, shadows, Lock(STORE / "lockin.json"), autopilot).serve_forever()
+    serve(desks, port, watch, password, host, team, alerts, replays, Leaders(STORE / "leaders.json"), feed, predict, shadows, Lock(STORE / "lockin.json"), autopilot, spikes).serve_forever()
 
 
 if __name__ == "__main__":
