@@ -126,6 +126,8 @@ body:not(.resultsview) .resultsonly{display:none!important}body.resultsview .mai
 /* compact floor on phones */
 @media (max-width:900px){#floorsvg{max-height:300px}}
 @media (max-width:600px){.floorcard #activity{display:none}.floorcard{padding-bottom:14px}#team .agent{order:12!important}.strip a{white-space:nowrap}#stripline{font-size:13px}}
+#qscoretable{table-layout:auto}#qscoretable th,#qscoretable td{white-space:nowrap!important;padding-left:5px;padding-right:5px}#qscoretable td:first-child{white-space:normal!important;width:auto;min-width:6.5em}
+@media (max-width:520px){#qscoretable th:nth-child(6),#qscoretable td:nth-child(6){display:none}}
 </style></head><body><div class="wrap" id="top">
 <header class="card row" style="padding:10px 18px">
 <div class="row"><h1>Agent Desk</h1><nav aria-label="Main"><a href="#top">Desk</a><a href="#agents">Agents</a><a href="#predict">Predict</a><a href="#watch">Watchlist</a><a href="#headlines">News</a><a href="#journal">Journal</a><a href="#results">Results</a><a href="#calendar">Calendar</a><a href="#settings">Settings</a></nav></div>
@@ -235,7 +237,10 @@ body:not(.resultsview) .resultsonly{display:none!important}body.resultsview .mai
 <section class="card scroll journal journalonly" id="journal"><h2>Trade journal</h2><table><thead><tr><th>Time</th><th>Market</th><th>Side</th><th>Qty</th><th>Price</th><th>Result</th><th>Why</th></tr></thead><tbody id="rows"></tbody></table></section>
 <section class="card col resultsonly scorecard" id="scorecard" aria-label="Scoreboard"><div class="row"><h2>Scoreboard</h2><span class="small mute" id="scorenote"></span></div>
 <div class="small mute">Is the team any better than something simple? A second account trades the same live prices with the simple trend rule, under the same fees and limits. All three are measured from the same start.</div>
-<div class="rscroll"><table class="rtable" id="scoretable"></table></div><div class="small" id="scoreverdict" role="status"></div></section>
+<div class="rscroll"><table class="rtable" id="scoretable"></table></div><div class="small" id="scoreverdict" role="status"></div>
+<h3 class="subh">Quick markets</h3>
+<div class="small mute">Settled Kalshi bets from the prediction account, after the 3.5% fee. "Need" is the win rate that only breaks even at the prices paid: a rule is doing better than chance when its win rate stays above it.</div>
+<div class="rscroll"><table class="rtable" id="qscoretable"></table></div><div class="small" id="qscoreverdict" role="status"></div></section>
 <section class="card col resultsonly perfcard" id="perfcard" aria-label="Performance"><div class="row"><h2>Performance</h2><span class="small mute" id="perfnote"></span></div>
 <div class="ptiles" id="ptiles"></div><div class="small tip" id="ptip" hidden></div><div class="small mute">Tap any number to see what it means. A round trip is a buy followed by selling all of it.</div>
 <svg id="curve" viewBox="0 0 300 90" preserveAspectRatio="none" role="img" aria-label="Account value over time, with what holding would have been worth" hidden></svg>
@@ -898,7 +903,16 @@ function renderAuto(o){
 async function loadAuto(){try{const r=await fetch('api/autopilot');if(r.ok)renderAuto(await r.json())}catch(e){}}
 async function autoPost(b){try{const r=await fetch('api/autopilot',{method:'POST',headers:{'X-Desk':'1','Content-Type':'application/json'},body:JSON.stringify(b)});const o=await r.json();set('recapmsg',o.error||'');if(r.ok&&o.settings)renderAuto(o)}catch(e){set('recapmsg','That did not go through.')}}
 $('recapbtn').onclick=async()=>{const b=$('recapbtn');b.disabled=true;b.textContent='Writing…';await autoPost({recap:true});b.disabled=false;b.textContent='Write one now'};
-async function loadScore(){try{const r=await fetch('api/scoreboard?d='+encodeURIComponent(deskName));if(!r.ok)throw 0;renderScore(await r.json())}catch(e){}}
+async function loadScore(){try{const r=await fetch('api/scoreboard?d='+encodeURIComponent(deskName));if(!r.ok)throw 0;renderScore(await r.json())}catch(e){}
+  try{const r=await fetch('api/quickscore');if(r.ok)renderQScore(await r.json())}catch(e){}}
+function renderQScore(o){const t=$('qscoretable');t.replaceChildren();if(!o.total){set('qscoreverdict','');return}
+  const pc=v=>v==null?'–':Math.round(v*100)+'%',head=document.createElement('thead'),hr=document.createElement('tr');
+  ['','Bets','Win','Need','Net','Return','7d'].forEach(h=>{const th=document.createElement('th');th.textContent=h;hr.append(th)});head.append(hr);t.append(head);
+  const body=document.createElement('tbody');
+  [...o.rows,o.total].forEach((r,j)=>{const tr=document.createElement('tr');if(j===o.rows.length)tr.style.fontWeight='600';
+    [r.name,r.n,pc(r.win_rate),pc(r.need),scoreMoney(r.n?r.pnl:null),r.ret==null?'–':scorePct(r.ret),scoreMoney(r.n?r.week:null)].forEach((v,i)=>{const td=document.createElement('td');td.textContent=v;
+      if(i===2&&r.win_rate!=null&&r.need!=null)td.className=r.win_rate>=r.need?'up':'down';if((i===4||i===5)&&r.n)td.className=r.pnl>=0?'up':'down';if(i===6&&r.n)td.className=r.week>=0?'up':'down';if(i>=4)td.style.whiteSpace='nowrap';tr.append(td)});body.append(tr)});
+  t.append(body);set('qscoreverdict',o.verdict)}
 async function loadStats(){
   let o;try{const r=await fetch('api/stats?d='+deskName);if(!r.ok)throw 0;o=await r.json()}catch(e){return}
   const m=o.summary,tiles=[['Closed trades',m.trades],['Win rate',pct(m.win_rate)],['Profit factor',m.profit_factor==null?'–':m.profit_factor.toFixed(2)],

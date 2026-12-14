@@ -682,6 +682,36 @@ class Predict:
                           ("Ahead on paper so far, after a 3.5% fee. Keep watching: this is a small sample." if pnl > 0 else "Not making money on paper. Not worth trusting yet."))
         return out
 
+    def quick_score(self, now=None):
+        """Scoreboard rows for settled quick-market bets: each rule, your own bets, and the total."""
+        now = now or self.now()
+        names = [("Rule", "Crypto rule"), ("Index", "Stock rule"), ("Weather", "Temperature rule")]
+        groups = {label: [] for _, label in names}; groups["Your bets"] = []
+        for b in self.book.bets("done"):
+            if not b["market"].startswith(kalshi.PREFIX) or b["status"] not in ("won", "lost", "sold"): continue
+            why = str(b.get("why") or "")
+            groups[next((label for pre, label in names if why.startswith(pre + ":") or why.startswith(pre + " ")), "Your bets")].append(b)
+
+        def row(name, bs):
+            n, won = len(bs), sum((b["payout"] or 0) > b["cost"] for b in bs)
+            staked, pnl = sum(b["cost"] for b in bs), sum((b["payout"] or 0) - b["cost"] for b in bs)
+            week = sum((b["payout"] or 0) - b["cost"] for b in bs if (b.get("closed") or 0) >= now - 7 * 86400)
+            paid = [(b["entry"], b["cost"]) for b in bs if b.get("entry")]
+            need = sum(e * c for e, c in paid) / sum(c for _, c in paid) / (1 - QFEE) if paid else None   # win rate that only breaks even at these prices
+            return {"name": name, "n": n, "won": won, "win_rate": won / n if n else None, "need": min(need, 1.0) if need else None,
+                    "pnl": round(pnl, 2), "week": round(week, 2), "staked": round(staked, 2), "ret": pnl / staked if staked else None}
+
+        rows = [row(k, v) for k, v in groups.items() if v or k != "Your bets"]
+        total = row("All quick bets", [b for v in groups.values() for b in v])
+        n = total["n"]
+        if n < MIN_RECORD: verdict = f"Too early to judge: {n} of {MIN_RECORD} quick bets have settled. Each rule needs its own {MIN_RECORD} before its row means much."
+        else:
+            ahead = [r["name"] for r in rows if r["n"] >= MIN_RECORD and r["pnl"] > 0]
+            verdict = ("Ahead on paper after Kalshi's fee" if total["pnl"] > 0 else "Behind on paper after Kalshi's fee") + \
+                      (f"; making money: {', '.join(ahead)}." if ahead else "; no rule with enough bets is making money yet.") + \
+                      " A rule beats chance when its win rate stays above the 'needed' rate."
+        return {"rows": rows, "total": total, "verdict": verdict}
+
     # --- keeping the rules honest: settings, automatic pause, and the team's review ---
     def params(self, kind):
         return tuning.merged(kind, self.book.get("params", {}).get(kind))

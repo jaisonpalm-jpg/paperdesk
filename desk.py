@@ -681,6 +681,8 @@ def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, a
                 name = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("d", ["crypto"])[0]
                 if name not in desks or name not in shadows: return self.send(404, b"{}")
                 self.send(200, json.dumps(scoreboard.board(desks[name], shadows[name], time.time())).encode())
+            elif self.path == "/api/quickscore":
+                self.send(200, json.dumps(predict.quick_score() if predict else {"rows": [], "total": None, "verdict": ""}).encode())
             elif urllib.parse.urlsplit(self.path).path == "/api/calendar":
                 name = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("d", [next(iter(desks))])[0]
                 if name not in desks: return self.send(404, b"{}")
