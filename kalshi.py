@@ -11,12 +11,12 @@ BASE = "https://external-api.kalshi.com/trade-api/v2/markets"
 SERIES = {"KXBTC15M": ("Bitcoin", "15 min", 2), "KXETH15M": ("Ethereum", "15 min", 2), "KXSOL15M": ("Solana", "15 min", 2),
           "KXBTC": ("Bitcoin", "1 hour", 3), "KXETH": ("Ethereum", "1 hour", 3), "KXBTCD": ("Bitcoin", "daily", 3), "KXETHD": ("Ethereum", "daily", 3),
           "KXINXHUD": ("S&P 500", "hourly index", 2), "KXNDQHUD": ("Nasdaq-100", "hourly index", 2),
-          "KXFEDDECISION": ("Fed decision", "economy", 6), "KXCPIYOY": ("CPI inflation", "economy", 6), "KXCPICORE": ("Core CPI", "economy", 6)}
+          "KXFEDDECISION": ("Fed decision", "economy", 6), "KXTSAW": ("TSA screenings", "weekly TSA", 12), "KXCPIYOY": ("CPI inflation", "economy", 6), "KXCPICORE": ("Core CPI", "economy", 6)}
 CITY = {}                                               # series -> key in weather.CITIES
 for _k, _c in weather.CITIES.items():
     SERIES[_c["series"]] = (_c["name"], "daily temp", 12); CITY[_c["series"]] = _k
-GROUP = {"15 min": "crypto", "1 hour": "crypto", "daily": "crypto", "daily temp": "temp", "hourly index": "stocks", "economy": "economy"}
-HORIZON = {"economy": 75 * 86400}                       # how far ahead a market may close and still be listed (default 40 hours)
+GROUP = {"15 min": "crypto", "1 hour": "crypto", "daily": "crypto", "daily temp": "temp", "hourly index": "stocks", "economy": "economy", "weekly TSA": "weekly"}
+HORIZON = {"economy": 75 * 86400, "weekly": 8 * 86400}                       # how far ahead a market may close and still be listed (default 40 hours)
 PREFIX = "K:"
 SOURCE_OK = lambda ticker: bool(ticker) and all(c.isalnum() or c in "-_." for c in ticker) and len(ticker) < 80
 
@@ -94,7 +94,9 @@ def parse(m, series, now):
     return {"id": PREFIX + str(m["ticker"]), "token": "", "src": "kalshi", "kind": label, "group": GROUP[label], "city": CITY.get(series, ""), "asset": asset, "strike": strike if rng is None and label != "economy" else None,
             "question": (f"{asset} high on {rng[2]}: " + (f"{rng[0]}° or above" if rng[1] is None else f"{rng[1]}° or below" if rng[0] is None else f"{rng[0]}° to {rng[1]}°") + "?" if rng is not None else
                          econ_question(m) if label == "economy" else
+                         f"Average daily TSA screenings above {strike * 1e6 if strike < 100 else strike:,.0f} for the week ending {m['ticker'].split('-')[1]}?" if label == "weekly TSA" else
                          f"{asset} above ${strike:,.2f} when this {label} market closes?" if label != "hourly index" else f"{asset} above {strike:,.2f} when the hour ends?"),
+            "expires": moment(m.get("expected_expiration_time") or m.get("expiration_time") or m.get("latest_expiration_time")),
             "range": rng,
             "yes": yes, "bid": bid, "ask": ask, "volume24h": vol, "move": 0.0, "liquidity": num(m.get("open_interest_fp")) or num(m.get("open_interest")) or 0.0,
             "end": end, "closed": closed, "active": status in ("active", "open", ""), "accepting": not closed,
@@ -112,6 +114,7 @@ def fetch_quick(get_json, now, groups=None):
             continue                                     # one series being down must not hide the others
         got = [m for m in (parse(r, series, now) for r in raw) if m and not m["closed"] and 0.03 <= m["yes"] <= 0.97 and m["end"] - now <= HORIZON.get(GROUP[label], 40 * 3600)]
         if label == "daily temp": got.sort(key=lambda m: (m["end"], (m["range"][0] if m["range"][0] is not None else -999)))
+        elif label == "weekly TSA": got.sort(key=lambda m: (m["end"], m["strike"] or 0))
         elif label in ("1 hour", "daily", "economy"):
             soonest = min((m["end"] for m in got), default=None)
             got = sorted((m for m in got if m["end"] == soonest), key=lambda m: abs(m["yes"] - 0.5))

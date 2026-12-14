@@ -128,9 +128,10 @@ body:not(.resultsview) .resultsonly{display:none!important}body.resultsview .mai
 @media (max-width:600px){.floorcard #activity{display:none}.floorcard{padding-bottom:14px}#team .agent{order:12!important}.strip a{white-space:nowrap}#stripline{font-size:13px}}
 #qscoretable{table-layout:auto}#qscoretable th,#qscoretable td{white-space:nowrap!important;padding-left:5px;padding-right:5px}#qscoretable td:first-child{white-space:normal!important;width:auto;min-width:6.5em}
 @media (max-width:520px){#qscoretable th:nth-child(6),#qscoretable td:nth-child(6){display:none}}
-#predbetchips{overflow-x:auto;max-width:100%;scrollbar-width:none}.betrow{padding:8px 12px}.betrow>summary{display:flex;align-items:center;gap:10px;cursor:pointer;list-style:none;min-height:32px}.betrow>summary::-webkit-details-marker{display:none}
+#predbetchips,#predgroup,#predcity{overflow-x:auto;max-width:100%;scrollbar-width:none}#predbetchips button,#predgroup button,#predcity button{flex:none}.betrow{padding:8px 12px}.betrow>summary{display:flex;align-items:center;gap:10px;cursor:pointer;list-style:none;min-height:32px}.betrow>summary::-webkit-details-marker{display:none}
 .betrow .bq{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}.betrow .bs{font-weight:600;font-size:12px;flex:none}.betrow .bp{flex:none;font-size:13px;font-variant-numeric:tabular-nums}
 .betrow[open] .bq{white-space:normal}.betrow .bd{display:flex;flex-direction:column;gap:6px;padding-top:6px}
+#missedtable th,#missedtable td{white-space:nowrap!important;padding-left:5px;padding-right:5px}
 </style></head><body><div class="wrap" id="top">
 <header class="card row" style="padding:10px 18px">
 <div class="row"><h1>Agent Desk</h1><nav aria-label="Main"><a href="#top">Desk</a><a href="#agents">Agents</a><a href="#predict">Predict</a><a href="#watch">Watchlist</a><a href="#headlines">News</a><a href="#journal">Journal</a><a href="#results">Results</a><a href="#calendar">Calendar</a><a href="#settings">Settings</a></nav></div>
@@ -174,6 +175,7 @@ body:not(.resultsview) .resultsonly{display:none!important}body.resultsview .mai
 <div id="predrulecrypto" class="col"><div class="small" id="predruletext"></div><div class="row" id="predrulerow"></div><div id="predruletune" class="col"></div></div>
 <div id="predrulewx" class="col"><div class="small" id="predwxtext"></div><div class="row" id="predwxrow"></div><div id="predwxtune" class="col"></div></div>
 <div id="predrulestock" class="col"><div class="small" id="predstext"></div><div class="row" id="predsrow"></div><div id="predstune" class="col"></div></div>
+<div id="predruletsa" class="col"><div class="small" id="predtsatext"></div><div class="row" id="predtsarow"></div></div>
 <div id="predruleeco" class="small mute"></div></div>
 <div class="predbar"><div class="group" id="predsort" role="group" aria-label="Sort markets"></div>
 <label class="small predstake">Stake $<input id="prstake" oninput="updatePay()" type="number" min="1" max="250" step="1" value="50" inputmode="decimal" aria-label="Stake per bet, dollars"></label></div>
@@ -243,7 +245,10 @@ body:not(.resultsview) .resultsonly{display:none!important}body.resultsview .mai
 <div class="rscroll"><table class="rtable" id="scoretable"></table></div><div class="small" id="scoreverdict" role="status"></div>
 <h3 class="subh">Quick markets</h3>
 <div class="small mute">Settled Kalshi bets from the prediction account, after the 3.5% fee. "Need" is the win rate that only breaks even at the prices paid: a rule is doing better than chance when its win rate stays above it.</div>
-<div class="rscroll"><table class="rtable" id="qscoretable"></table></div><div class="small" id="qscoreverdict" role="status"></div></section>
+<div class="rscroll"><table class="rtable" id="qscoretable"></table></div><div class="small" id="qscoreverdict" role="status"></div>
+<h3 class="subh">Missed movers</h3>
+<div class="small mute" id="missednote">After each session: the day's biggest gainers at $5 and up, and what the trend rule and spike rule would have made on them, deciding only on candles they could have seen, $2,000 a trade, out by the close.</div>
+<div class="rscroll"><table class="rtable" id="missedtable"></table></div><div class="small" id="missedverdict" role="status"></div></section>
 <section class="card col resultsonly perfcard" id="perfcard" aria-label="Performance"><div class="row"><h2>Performance</h2><span class="small mute" id="perfnote"></span></div>
 <div class="ptiles" id="ptiles"></div><div class="small tip" id="ptip" hidden></div><div class="small mute">Tap any number to see what it means. A round trip is a buy followed by selling all of it.</div>
 <svg id="curve" viewBox="0 0 300 90" preserveAspectRatio="none" role="img" aria-label="Account value over time, with what holding would have been worth" hidden></svg>
@@ -580,7 +585,7 @@ function oddsPanel(m){
   box.style.display=predOpen.has(m.id)?'':'none';
   box.append(chips,host);return {btn,box}}
 let predSort='vol',predMode='pop',predGroup='crypto',predCity='';
-const PGROUPS=[['crypto','Crypto'],['temp','Temperature'],['stocks','Stocks'],['economy','Economy']],gOf=m=>m.group||'crypto';
+const PGROUPS=[['crypto','Crypto'],['temp','Temperature'],['stocks','Stocks'],['weekly','Weekly'],['economy','Economy']],gOf=m=>m.group||'crypto';
 const leftText=t=>{const s=Math.round(t-Date.now()/1000);return s<=0?'closing now':s<90?s+' sec':s<5400?Math.round(s/60)+' min':s<172800?Math.round(s/3600)+' h':Math.round(s/86400)+' days'};
 const PSORT=[['vol','Most traded'],['move','Biggest move today'],['soon','Ending soon'],['gap','Team disagrees most']];
 function predSorted(list){const a=[...list],e=m=>m.est?Math.abs(m.est.edge):-1;
@@ -606,7 +611,7 @@ function tuneBlock(kind,r){
   return box}
 function renderRule(d){
   const box=$('predrule'),r=d.rule,q=predMode==='quick';box.style.display=q&&r?'':'none';if(!r||!q)return;
-  ['crypto:rulecrypto','temp:rulewx','stocks:rulestock'].forEach(x=>{const[g,id]=x.split(':');$('pred'+id).style.display=predGroup===g?'':'none'});
+  ['crypto:rulecrypto','temp:rulewx','stocks:rulestock','weekly:ruletsa'].forEach(x=>{const[g,id]=x.split(':');$('pred'+id).style.display=predGroup===g?'':'none'});
   $('predruleeco').style.display=predGroup==='economy'?'':'none';
   const ps=d.pos,pbox=$('predpos');pbox.style.display=ps&&predGroup==='crypto'?'':'none';
   if(ps){const pc=x=>x==null?'–':(x>=0?'+':'−')+Math.abs(x*100).toFixed(1)+'%',bil=x=>x>=1e9?'$'+(x/1e9).toFixed(1)+'B':'$'+Math.round(x/1e6)+'M',rows=Object.values(ps.rows||{});
@@ -626,6 +631,10 @@ function renderRule(d){
   const wb=el('button',w.on?'Temperature rule off':'Temperature rule on','btn');wb.style.minHeight='36px';wb.onclick=async()=>{await predPost({a:'weather_on',on:!w.on});loadPredict()};$('predwxrow').replaceChildren(wb);$('predwxtune').replaceChildren(tuneBlock('weather',w));
   const s=d.stocks;if(!s)return;const sc=s.record;
   set('predstext','Stock rule '+(s.on?'on':'off')+' · $'+s.stake+' a bet, '+s.n+' of '+s.max+' today. For the hourly S&P 500 and Nasdaq-100 markets it takes the SPY or QQQ fund, lines its price up with the market\'s own strike at the start of the hour, and compares how far and how fast it has moved with the market\'s price. The fund stands in for the index, so it can be a little off. No AI, paper money only. '+(s.ready?'':'Warming up: it needs about an hour of fund quotes during trading hours. ')+(sc.n?'Settled '+sc.n+', won '+sc.won+', '+money(sc.pnl)+' on '+usd(sc.staked)+' staked. ':'')+sc.verdict);
+  const ts=d.tsa;if(ts){const tc=ts.record||{n:0};
+    set('predtsatext','TSA rule '+(ts.on?'on':'off')+' · $'+ts.stake+' a bet, '+ts.n+' of '+ts.max+' today. For Kalshi\'s weekly "average TSA screenings above X" markets, it uses the days TSA has already published (public government data, out weekday mornings) and estimates the rest from the same weekday a year earlier, scaled by how this year compares. Kalshi averages only the days published before the market expires, so it works the chance out both ways and bets only when both beat the price. Waits until at least 2 days of the week are known. No AI, paper money only. '+
+      (ts.latest?'Latest TSA count: '+Number(ts.latest.count).toLocaleString()+' on '+ts.latest.date+'. ':(ts.error?'TSA numbers could not be loaded ('+ts.error+'). ':'Loading TSA numbers… '))+(tc.n?'Settled '+tc.n+', won '+tc.won+', '+sgn(tc.pnl)+'. ':''));
+    const tb=el('button',ts.on?'TSA rule off':'TSA rule on','btn');tb.style.minHeight='36px';tb.onclick=async()=>{await predPost({a:'tsa_on',on:!ts.on});loadPredict()};$('predtsarow').replaceChildren(tb)}
   const sb=el('button',s.on?'Stock rule off':'Stock rule on','btn');sb.style.minHeight='36px';sb.onclick=async()=>{await predPost({a:'stocks_on',on:!s.on});loadPredict()};$('predsrow').replaceChildren(sb);$('predstune').replaceChildren(tuneBlock('stocks',s))}
 function renderScan(d){
   const sc=d.scan;if(!sc)return;
@@ -648,8 +657,8 @@ function renderPredict(){
   const rbs=[d.rule,d.weather,d.stocks].map(x=>x&&x.record).filter(Boolean),rbn=rbs.reduce((a,x)=>a+x.n,0),rbp=rbs.reduce((a,x)=>a+x.pnl,0);
   const sum=$('predsum');sum.replaceChildren(...[['Account value',usd(d.equity)],['Since start',sgn(d.pnl),d.pnl>=0?'up':'down'],['Cash',usd(d.cash)],['Rule bets settled',rbn?rbn+' · '+sgn(rbp):'0',rbn?(rbp>=0?'up':'down'):''],['Team estimates',d.record?d.record.n+' of '+d.record.need:'–']].map(([k,v,c])=>{const x=el('div');x.append(el('span',k,'small mute'),el('b',v,c||''));return x}));
   set('predwarn',d.error||(!d.at?'Loading the odds…':!d.fresh?'The odds are out of date, so new bets are paused.':''));
-  const who=b=>{const w=b.why||'';return /^Rule[: ]/.test(w)?'crypto':/^Weather[: ]/.test(w)?'temp':/^Index[: ]/.test(w)?'stocks':'yours'},
-    WHO=[['all','All'],['crypto','Crypto'],['temp','Temp'],['stocks','Stocks'],['yours','Yours']],
+  const who=b=>{const w=b.why||'';return /^Rule[: ]/.test(w)?'crypto':/^Weather[: ]/.test(w)?'temp':/^Index[: ]/.test(w)?'stocks':/^TSA:/.test(w)?'tsa':'yours'},
+    WHO=[['all','All'],['crypto','Crypto'],['temp','Temp'],['stocks','Stocks'],['tsa','TSA'],['yours','Yours']],
     counts={};d.open.forEach(b=>{counts[who(b)]=(counts[who(b)]||0)+1});
   if(predBetWho!=='all'&&!counts[predBetWho])predBetWho='all';
   const tot=d.open.reduce((a,b)=>a+b.cost,0),tp=d.open.reduce((a,b)=>a+(b.known?b.pnl:0),0);
@@ -928,7 +937,15 @@ async function loadAuto(){try{const r=await fetch('api/autopilot');if(r.ok)rende
 async function autoPost(b){try{const r=await fetch('api/autopilot',{method:'POST',headers:{'X-Desk':'1','Content-Type':'application/json'},body:JSON.stringify(b)});const o=await r.json();set('recapmsg',o.error||'');if(r.ok&&o.settings)renderAuto(o)}catch(e){set('recapmsg','That did not go through.')}}
 $('recapbtn').onclick=async()=>{const b=$('recapbtn');b.disabled=true;b.textContent='Writing…';await autoPost({recap:true});b.disabled=false;b.textContent='Write one now'};
 async function loadScore(){try{const r=await fetch('api/scoreboard?d='+encodeURIComponent(deskName));if(!r.ok)throw 0;renderScore(await r.json())}catch(e){}
-  try{const r=await fetch('api/quickscore');if(r.ok)renderQScore(await r.json())}catch(e){}}
+  try{const r=await fetch('api/quickscore');if(r.ok)renderQScore(await r.json())}catch(e){}
+  try{const r=await fetch('api/missed');if(r.ok)renderMissed(await r.json())}catch(e){}}
+function renderMissed(o){const t=$('missedtable');t.replaceChildren();const L=o.latest;
+  if(!L){set('missedverdict','First check runs after today\'s close (about 4:15 pm Eastern).');return}
+  const head=document.createElement('thead'),hr=document.createElement('tr');['Stock','Day','Watched','Trend','Spike'].forEach(h=>{const th=document.createElement('th');th.textContent=h;hr.append(th)});head.append(hr);t.append(head);
+  const body=document.createElement('tbody'),cell=r=>r.trades?sgn(r.pnl):'no trade';
+  L.rows.forEach(r=>{const tr=document.createElement('tr');[r.symbol,'+'+(r.change*100).toFixed(1)+'%',r.watched?'yes':'no',cell(r.trend),cell(r.spike)].forEach((v,i)=>{const td=document.createElement('td');td.textContent=v;
+    if(i===1)td.className='up';if(i>=3&&(i===3?r.trend:r.spike).trades)td.className=(i===3?r.trend:r.spike).pnl>=0?'up':'down';tr.append(td)});body.append(tr)});t.append(body);
+  const ten=o.ten;set('missedverdict',L.date+': on these '+L.rows.length+' stocks the trend rule would have made '+sgn(L.trend)+' and the spike rule '+sgn(L.spike)+'.'+(ten&&ten.days>1?' Last '+ten.days+' sessions: trend '+sgn(ten.trend)+', spike '+sgn(ten.spike)+'.':'')+' If these stay positive over a few weeks, the team is missing real money and should watch more movers; if not, the big gainers were mostly moves that had already happened.')}
 function renderQScore(o){const t=$('qscoretable');t.replaceChildren();if(!o.total){set('qscoreverdict','');return}
   const pc=v=>v==null?'–':Math.round(v*100)+'%',head=document.createElement('thead'),hr=document.createElement('tr');
   ['','Bets','Win','Need','Net','Return','7d'].forEach(h=>{const th=document.createElement('th');th.textContent=h;hr.append(th)});head.append(hr);t.append(head);

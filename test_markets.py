@@ -191,7 +191,7 @@ class SlowKindsTests(RigBase, unittest.TestCase):
         self.p.quick_tick(); first = slow(); self.assertGreater(first, 0)
         self.t[0] += 15; self.p.quick_tick(); self.assertEqual(slow(), first)                      # 15 s later: temperatures and economy are not asked again
         self.t[0] += 60; self.p.quick_tick(); self.assertGreater(slow(), first)                    # a minute on, temperatures are due again
-        self.assertEqual(set(self.p.snapshot()["qfresh"]), {"crypto", "stocks", "temp", "economy"})
+        self.assertEqual(set(self.p.snapshot()["qfresh"]), {"crypto", "stocks", "temp", "economy", "weekly"})
 
 
 class EconomyTests(RigBase, unittest.TestCase):

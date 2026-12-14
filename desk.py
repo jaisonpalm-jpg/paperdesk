@@ -15,6 +15,7 @@ from positioning import Positioning
 import scoreboard
 import spike
 import newspicks
+import tsa as tsa_mod
 from autopilot import Autopilot
 from lockin import Lock
 
@@ -614,7 +615,7 @@ def remove_market(desks, text):
     return ""
 
 
-def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, alerts=None, replays=None, leaders=None, feed=None, predict=None, shadows=None, lock=None, autopilot=None, spikes=None):
+def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, alerts=None, replays=None, leaders=None, feed=None, predict=None, shadows=None, lock=None, autopilot=None, spikes=None, missed=None):
     desks = desks if isinstance(desks, dict) else {"crypto": desks}  # name -> Desk; the first is the default page
     secret = hashlib.sha256(("desk|" + (os.environ.get("SESSION_SECRET") or password or "")).encode()).digest()
     fails = {}  # client address -> times of recent wrong passwords
@@ -693,6 +694,8 @@ def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, a
                 name = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("d", ["crypto"])[0]
                 if name not in desks or name not in shadows: return self.send(404, b"{}")
                 self.send(200, json.dumps(scoreboard.board(desks[name], shadows[name], time.time(), (spikes or {}).get(name))).encode())
+            elif self.path == "/api/missed":
+                self.send(200, json.dumps(missed.view() if missed else {"latest": None, "ten": None}).encode())
             elif self.path == "/api/quickscore":
                 self.send(200, json.dumps(predict.quick_score() if predict else {"rows": [], "total": None, "verdict": ""}).encode())
             elif urllib.parse.urlsplit(self.path).path == "/api/calendar":
@@ -1012,11 +1015,14 @@ def main():
     predict.start()
     positioning = Positioning(get_json)
     team.extra, predict.pos = positioning.line, positioning
+    predict.tsa = tsa_mod.TsaData(news_mod.http_get, time.time)
+    import movers
+    missed = movers.Missed(STORE / "missed.json", get_json, keys, desks)
 
     def extras_loop():
         """Slow, optional data fetched away from the betting loop: forecast-model runs and futures positioning."""
         while True:
-            for job in (predict.ens_tick, positioning.refresh):
+            for job in (predict.ens_tick, positioning.refresh, predict.tsa.refresh, missed.step):
                 try: job(time.time())
                 except Exception as e: print("Extra data problem:", job.__name__, type(e).__name__, e)
             time.sleep(30)
@@ -1031,7 +1037,7 @@ def main():
             time.sleep(60)
 
     threading.Thread(target=autopilot_loop, daemon=True).start()
-    serve(desks, port, watch, password, host, team, alerts, replays, Leaders(STORE / "leaders.json"), feed, predict, shadows, Lock(STORE / "lockin.json"), autopilot, spikes).serve_forever()
+    serve(desks, port, watch, password, host, team, alerts, replays, Leaders(STORE / "leaders.json"), feed, predict, shadows, Lock(STORE / "lockin.json"), autopilot, spikes, missed).serve_forever()
 
 
 if __name__ == "__main__":

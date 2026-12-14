@@ -12,6 +12,7 @@ import time
 import urllib.parse
 import kalshi
 import quickrule
+import tsa
 import tuning
 import weather
 from datetime import datetime, timezone
@@ -27,8 +28,8 @@ QFEE = 0.035        # short Kalshi markets: Kalshi's real fee is a few percent o
 FEE = 0.01          # paper cost, as a share of the stake, on top of the spread: thin books cost more than the screen price
 HALF = 0.01         # half the spread to assume when a market shows no bid and ask
 QSTALE = 60          # short Kalshi markets: odds older than this cannot be traded on
-QSTALE_BY = {"crypto": 60, "stocks": 60, "temp": 150, "economy": 600}      # the same, by kind of market: slower markets are refreshed less often
-QEVERY_BY = {"crypto": 0, "stocks": 0, "temp": 45, "economy": 120}         # seconds between refreshes of each kind (0: every round, which is every QEVERY seconds)
+QSTALE_BY = {"crypto": 60, "stocks": 60, "temp": 150, "economy": 600, "weekly": 3600}      # the same, by kind of market: slower markets are refreshed less often
+QEVERY_BY = {"crypto": 0, "stocks": 0, "temp": 45, "economy": 120, "weekly": 900}         # seconds between refreshes of each kind (0: every round, which is every QEVERY seconds)
 QEVERY = 15         # seconds between rounds of the short-market loop
 PREFIX_OF = {"crypto": "Rule", "weather": "Weather", "stocks": "Index"}   # how each rule's bets are labelled
 NAME_OF = {"crypto": "Crypto rule", "weather": "Temperature rule", "stocks": "Stock rule"}
@@ -163,7 +164,7 @@ class Book:
         for b in self.bets("done"):
             if not str(b["market"]).startswith(kalshi.PREFIX) or not b["closed"]: continue
             why = str(b.get("why") or "")
-            label = "Crypto rule" if why.startswith("Rule") else "Temperature rule" if why.startswith("Weather") else "Stock rule" if why.startswith("Index") else "Your bet"
+            label = "Crypto rule" if why.startswith("Rule") else "Temperature rule" if why.startswith("Weather") else "Stock rule" if why.startswith("Index") else "TSA rule" if why.startswith("TSA:") else "Your bet"
             out.append({"t": b["closed"], "q": b["question"], "side": b["side"], "pnl": round((b["payout"] or 0) - b["cost"], 2), "exit": label + (" · sold early" if b["status"] == "sold" else "")})
         return sorted(out, key=lambda x: x["t"])[-3000:]
 
@@ -271,6 +272,7 @@ class Predict:
         self.qgroups, self.qat = {}, {}
         self.veto_cache, self.veto_at = {}, 0
         self.pos = None   # a positioning.Positioning, set by main(); read only
+        self.tsa = None   # a tsa.TsaData, set by main()
         self.lock = threading.RLock()
         self.feed, self.feed_at, self.marks, self.marks_at, self.error, self.warned = [], 0.0, {}, 0.0, "", False
         self.hist = {}
@@ -313,6 +315,7 @@ class Predict:
             self.rule_step(now)
             self.weather_step(now)
             self.index_step(now)
+            self.tsa_step(now)
             self.daily_review(now)
             self.veto_resolve(now)
         except Exception as e:
@@ -685,7 +688,7 @@ class Predict:
     def quick_score(self, now=None):
         """Scoreboard rows for settled quick-market bets: each rule, your own bets, and the total."""
         now = now or self.now()
-        names = [("Rule", "Crypto rule"), ("Index", "Stock rule"), ("Weather", "Temperature rule")]
+        names = [("Rule", "Crypto rule"), ("Index", "Stock rule"), ("Weather", "Temperature rule"), ("TSA", "TSA rule")]
         groups = {label: [] for _, label in names}; groups["Your bets"] = []
         for b in self.book.bets("done"):
             if not b["market"].startswith(kalshi.PREFIX) or b["status"] not in ("won", "lost", "sold"): continue
@@ -887,6 +890,40 @@ class Predict:
         self.book.put("idx", st)
         return placed
 
+    def tsa_state(self):
+        st = self.book.get("tsarule", {})
+        day = datetime.fromtimestamp(self.now(), timezone.utc).strftime("%Y-%m-%d")
+        return {"on": st.get("on", True), "day": day, "n": st.get("n", 0) if st.get("day") == day else 0, "seen": st.get("seen", [])[-300:]}
+
+    def set_tsa(self, on):
+        st = self.tsa_state(); st["on"] = bool(on); self.book.put("tsarule", st)
+        return {"error": "", "on": st["on"]}
+
+    def tsa_step(self, now):
+        """Weekly TSA markets: bet when the days already published plus estimates for the rest beat the price in both readings of the rules."""
+        st = self.tsa_state()
+        if not st["on"] or st["n"] >= tsa.PER_DAY or not self.tsa or not self.tsa.counts: return 0
+        with self.lock: quick = [m for m in self.qfeed if m.get("group") == "weekly"]
+        if not quick or now - self.qat.get("weekly", 0) > QSTALE_BY["weekly"]: return 0
+        opened = self.book.bets("open")
+        mine, held, placed = [b for b in opened if str(b.get("why", "")).startswith("TSA:")], {b["market"] for b in opened}, 0
+        for m in quick:
+            if len(mine) + placed >= tsa.MAX_OPEN or st["n"] >= tsa.PER_DAY: break
+            if m["id"] in held or m["id"] in st["seen"]: continue
+            call = tsa.decide(m, self.tsa.counts, QFEE)
+            if not call: continue
+            side, fair, edge, known = call
+            r = self.book.buy(m, side, tsa.STAKE, now, True, f"TSA: {known} of 7 days published; {fair:.0%} chance of {side.lower()} in both readings of which days count, vs {m['yes']:.0%} yes in the market")
+            st["seen"].append(m["id"])
+            if r.get("verdict") == "Filled on paper": st["n"] += 1; placed += 1; self.detail(r["id"], side, fair, edge, m["end"] - now)
+        self.book.put("tsarule", st)
+        return placed
+
+    def tsa_status(self):
+        st, d = self.tsa_state(), self.tsa
+        return {"on": st["on"], "n": st["n"], "max": tsa.PER_DAY, "stake": tsa.STAKE, "ready": bool(d and d.counts), "latest": d.latest() if d else None,
+                "error": d.error if d else "", "record": self.rule_record("TSA")}
+
     def index_status(self):
         st = self.index_state()
         with self.lock: ready = {a: len(self.samples.get(a, [])) >= quickrule.MIN_SAMPLES for a in quickrule.INDEX}
@@ -955,7 +992,7 @@ class Predict:
                 "markets": [{**m, "est": ests.get(m["id"]), "held": held.get(m["id"])} for m in feed],
                 "quick": [{**m, "held": held.get(m["id"]), "est": ests.get(m["id"]) if m.get("group") == "economy" else None} for m in quick],
                 "quick_fresh": all(now - self.qat.get(g, quick_at) <= QSTALE_BY.get(g, QSTALE) for g in ({m.get("group", "crypto") for m in quick} or {"crypto"})), "quick_error": qerror, "now": now,
-                "record": self.record(), "limits": LIMITS, "fee": FEE, "qfee": QFEE, "rule": self.rule_status(), "weather": self.weather_status(), "stocks": self.index_status(), "veto": self.veto_status(), "pos": self.pos.view() if self.pos else None, "qfresh": {g: now - self.qat.get(g, 0) <= QSTALE_BY[g] for g in QSTALE_BY}, "scan": {k: v for k, v in self.scan_state().items() if k in ("on", "last", "n", "found")} | {"max": SCAN_DAY}, "team_ready": bool(t and t.configured() and t.is_on("lead"))}
+                "record": self.record(), "limits": LIMITS, "fee": FEE, "qfee": QFEE, "rule": self.rule_status(), "weather": self.weather_status(), "stocks": self.index_status(), "tsa": self.tsa_status(), "veto": self.veto_status(), "pos": self.pos.view() if self.pos else None, "qfresh": {g: now - self.qat.get(g, 0) <= QSTALE_BY[g] for g in QSTALE_BY}, "scan": {k: v for k, v in self.scan_state().items() if k in ("on", "last", "n", "found")} | {"max": SCAN_DAY}, "team_ready": bool(t and t.configured() and t.is_on("lead"))}
 
     def act(self, body):
         now, a = self.now(), body.get("a")
@@ -966,6 +1003,7 @@ class Predict:
         if a == "rule_on": return self.set_rule(body.get("on"))
         if a == "weather_on": return self.set_weather(body.get("on"))
         if a == "stocks_on": return self.set_index(body.get("on"))
+        if a == "tsa_on": return self.set_tsa(body.get("on"))
         if a == "veto_on": return self.set_veto(body.get("on"))
         if a == "scan_now": return self.scan(force=True)
         if a == "buy":
