@@ -1059,6 +1059,7 @@ def main():
     predict.start()
     positioning = Positioning(get_json)
     team.extra, predict.pos = positioning.line, positioning
+    team.trust = decisions.Trust(desks).for_symbol      # the team's earned trust per desk: sizes and its own report card
     predict.tsa = tsa_mod.TsaData(news_mod.http_get, time.time)
     fxd = desks.get("forex")
     predict.fx_bars = (lambda pair: [c for _, c in (fxd.markets.get(pair) or {}).get("bars", [])]) if fxd else None

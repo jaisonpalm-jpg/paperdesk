@@ -28,6 +28,9 @@ ROLES = [
                  'and the record over many trades is what counts. Give your confidence from 0 to 100 that a BUY now gains more than fees '
                  'over the next few hours (or, when holding, that a SELL avoids a loss). Below 60 the desk will not buy; from 60 it buys '
                  'a small amount sized by your confidence. A Skeptic strength of 4 or 5 should lower your confidence; 1 to 3 is normal risk. '
+                 'You are scored on your record: buys that rise past fees earn you larger sizes, buys that fall cost you them, and holding '
+                 'through a move you could have caught counts against you too. When the evidence is strong, say so with a high confidence; '
+                 'when it is not, say that. Honest confidence is what earns trust. '
                  'Reply with JSON only: {"action":"BUY"|"SELL"|"HOLD","confidence":number,"usd":number,"why":"one sentence"}.')),
     dict(id="gate", name="Risk gate", job="Code that blocks unsafe orders", on=True, kind="code", prompt=""),
     dict(id="riskai", name="AI risk adviser", job="Flags concerns. Can never approve a trade", on=False, kind="model",
@@ -44,16 +47,30 @@ MODEL_OK = re.compile(r"^[A-Za-z0-9._:/\-]{0,80}$")
 CONF_MIN, SIZE_MIN, SIZE_MAX = 60, 250.0, 1000.0   # buy only at 60+ confidence; $250 at 60 up to $1,000 at 100
 
 
-def sized(proposal, conf, held):
-    """Code, not the model, turns confidence into an order: a buy needs CONF_MIN and is sized between SIZE_MIN and SIZE_MAX."""
+SIZE_CAP = 5000.0                                   # never above the desk's own largest order
+
+
+def sized(proposal, conf, held, trust=None):
+    """Code, not the model, turns confidence into an order: a buy needs CONF_MIN and is sized between SIZE_MIN and SIZE_MAX,
+    then multiplied by the trust the team has earned (see decisions.trust), with a boost at very high confidence once trust is earned."""
     conf = max(0.0, min(100.0, conf))
     tag = f" (confidence {conf:.0f})"
     if proposal["action"] == "BUY":
         if conf < CONF_MIN: return {**proposal, "action": "HOLD", "usd": 0.0, "why": (proposal["why"] + tag + f": under {CONF_MIN}, so no buy.")[:300]}
         usd = SIZE_MIN + (conf - CONF_MIN) / (100 - CONF_MIN) * (SIZE_MAX - SIZE_MIN)
-        return {**proposal, "usd": round(usd, 2), "why": (proposal["why"] + tag)[:300]}
+        note = ""
+        if trust:
+            mult = trust.get("mult", 1.0) * (trust_boost(trust) if conf >= BOOST_AT else 1.0)
+            if mult != 1.0: usd, note = usd * mult, f", trust {trust['level']} x{mult:g}"
+        return {**proposal, "usd": round(min(usd, SIZE_CAP), 2), "why": (proposal["why"] + tag[:-1] + note + ")")[:300]}
     if proposal["action"] == "SELL" and held > 0 and proposal["usd"] <= 0: proposal = {**proposal, "usd": held}
     return {**proposal, "why": (proposal["why"] + tag)[:300]}
+
+
+BOOST_AT = 85
+
+
+def trust_boost(trust): return 1.5 if trust.get("boost") else 1.0
 
 
 def number(text, default):
@@ -92,6 +109,7 @@ class Team:
         self.call, self.env, self.fallback, self.news = call, env, fallback, news
         self.alert = None  # set to Alerts.add by main(); called as alert(kind, title, body)
         self.extra = None  # set by main(): extra(symbol) -> one line of read-only context for the lead, or ''.
+        self.trust = None  # set by main(): trust(symbol) -> the team's earned trust on that desk (decisions.Trust.for_symbol), or None.
         self.lock = threading.RLock()
         self.busy = set()  # roles with a model call in flight, so the floor can show who is working
         self.db = sqlite3.connect(path, check_same_thread=False)
@@ -225,6 +243,15 @@ class Team:
                  f"{[float(f'{c:.6g}') for c in closes[-32:]]}</data>"
                  + (f"\n<data>Why you are being asked now, between the usual 15-minute checks: a headline just broke: {clean(trigger, 160)}. "
                     "Decide whether it changes anything. Most headlines do not; HOLD is a fine answer.</data>" if trigger else ""))
+        tr = None
+        if self.trust:
+            try:
+                tr = self.trust(symbol or "BTC/USD")
+                if tr:
+                    import decisions
+                    facts += "\n<data>" + clean(decisions.report(tr), 600) + "</data>"
+            except Exception:
+                tr = None
         if self.extra:
             try:
                 ctx = self.extra(symbol or 'BTC/USD')
@@ -252,7 +279,7 @@ class Team:
             proposal = {"action": action if action in ("BUY", "SELL", "HOLD") else "HOLD",
                         "usd": number(d.get("usd"), 0.0), "why": clean(d.get("why", ""), 300)}
             if d.get("confidence") is not None:
-                proposal = sized(proposal, number(d.get("confidence"), 0.0), held)
+                proposal = sized(proposal, number(d.get("confidence"), 0.0), held, tr)
                 proposal["confidence"] = max(0.0, min(100.0, number(d.get("confidence"), 0.0)))
         except Exception as e:
             why = explain(e)

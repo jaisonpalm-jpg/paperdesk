@@ -246,7 +246,7 @@ body:not(.resultsview) .resultsonly{display:none!important}body.resultsview .mai
 <div class="rscroll"><table class="rtable" id="scoretable"></table></div><div class="small" id="scoreverdict" role="status"></div>
 <h3 class="subh">Team decisions, scored</h3>
 <div class="small mute">Every decision on this desk, holds included, checked against what the price did one and four hours later. A move counts only when it is bigger than a round trip of fees (about 0.6% for crypto, 0.3% for stocks, 0.12% for currencies).</div>
-<div class="rscroll"><table class="rtable" id="dectable"></table></div><div class="small" id="decverdict" role="status"></div><div class="col" id="decmisses"></div>
+<div class="rscroll"><table class="rtable" id="dectable"></table></div><div class="small" id="decverdict" role="status"></div><div class="small" id="dectrust"></div><div class="col" id="decmisses"></div>
 <h3 class="subh">Quick markets</h3>
 <div class="small mute">Settled Kalshi bets from the prediction account, after the 3.5% fee. "Need" is the win rate that only breaks even at the prices paid: a rule is doing better than chance when its win rate stays above it.</div>
 <div class="rscroll"><table class="rtable" id="qscoretable"></table></div><div class="small" id="qscoreverdict" role="status"></div>
@@ -958,6 +958,9 @@ function renderDecisions(o){const t=$('dectable');t.replaceChildren();
     const tr=document.createElement('tr');tr.append(Object.assign(document.createElement('td'),{textContent:label}));
     ['1h','4h'].forEach(k=>{const n=H[k][a][g],td=document.createElement('td');td.textContent=tot(k)?n+' ('+Math.round(100*n/tot(k))+'%)':'–';if(n&&c)td.className=c;tr.append(td)});body.append(tr)});
   t.append(body);set('decverdict',o.verdict||'');
+  const tr=o.trust,pc=x=>x==null?'–':Math.round(x*100)+'%';
+  if(tr)set('dectrust','Team trust: '+tr.level+' (sizes ×'+tr.mult+(tr.boost?', ×1.5 more at 85+ confidence':'')+'). Earned from its own buys, scored four hours on: '+tr.good+' rose past fees, '+tr.bad+' fell past them'+(tr.rate!=null?' ('+pc(tr.rate)+' hit rate)':'')+'. '+
+    ({new:'It needs '+Math.max(0,15-tr.n)+' more scored buys before trust can change.',cold:'Its buys have been missing, so sizes are halved until the hit rate is back over 40%.',earned:'Over 60% with 10+ calls at 80+ confidence makes it proven (×2.5).',proven:'Its record has earned the largest sizes, up to the $5,000 order limit.'}[tr.level]));
   $('decmisses').replaceChildren(...(o.misses.length?[el('div','Biggest moves it held through (four hours):','small')].concat(o.misses.map(m=>el('div',m.symbol+' +'+(m.move*100).toFixed(1)+'% after '+new Date(m.t*1000).toLocaleString([],{weekday:'short',hour:'numeric',minute:'2-digit'})+'. It said: '+m.why,'small mute'))):[]))}
 function renderMissed(o){const t=$('missedtable');t.replaceChildren();const L=o.latest;
   if(!L){set('missedverdict','First check runs after today\'s close (about 4:15 pm Eastern).');return}
