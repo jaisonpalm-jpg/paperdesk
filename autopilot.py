@@ -133,10 +133,16 @@ class Autopilot:
         added = 0
         for p in [p for p in self.team.picks() if p.get("status") == "new"]:
             sym = p["symbol"]
-            if now - p.get("t", 0) > PICK_FRESH: continue
+            if now - p.get("t", 0) > PICK_FRESH:                    # too old to act on: closed by the team, never left for the person
+                self.team.set_pick(sym, "dismissed", by="Team")
+                self.event("dismiss", f"Let {sym} go: the Scout's pick was over {PICK_FRESH // 3600} hours old.", now)
+                continue
             if now - self.get("tried", {}).get(sym, 0) < RETRY: continue
+            if sum(1 for m in self.get("team_markets", []) if now - m["t"] < 86400) >= MAX_ADDS_DAY:
+                self.team.set_pick(sym, "dismissed", by="Team")
+                self.event("dismiss", f"Let {sym} go: the team already added {MAX_ADDS_DAY} markets today.", now)
+                continue
             mine = [m for m in self.get("team_markets", []) if self.watching(m["symbol"])]
-            if len(mine) >= MAX_TEAM_MARKETS or sum(1 for m in self.get("team_markets", []) if now - m["t"] < 86400) >= MAX_ADDS_DAY: break
             tried = dict(self.get("tried", {})); tried[sym] = now; self.put("tried", {k: v for k, v in tried.items() if now - v < 86400})
             watched = sorted({s for d in self.desks.values() for s in d.symbols})
             user = (f"<data>Candidate: {sym} ({p.get('kind', '')}), moved {p.get('pct', 0):+.1f}% today, last price {p.get('price', 0)}. Scout's reason: {p.get('why', '')}. "
@@ -153,16 +159,46 @@ class Autopilot:
                 self.team.set_pick(sym, "dismissed", by="Team")
                 self.event("dismiss", f"Turned down {sym}. {why}", now)
                 continue
+            if len(mine) >= MAX_TEAM_MARKETS and not self.make_room(now):
+                self.team.set_pick(sym, "dismissed", by="Team")
+                self.event("dismiss", f"Approved {sym}, but all {MAX_TEAM_MARKETS} team-added markets hold positions, so there was no room.", now)
+                continue
             err = self.add_market(self.desks, sym)
             if err:
+                self.team.set_pick(sym, "dismissed", by="Team")
                 self.event("skip", f"Could not add {sym}: {err}", now)
                 continue
             self.team.set_pick(sym, "added", by="Team")
+            fl = dict(self.get("first_look", {})); fl[sym] = {"t": now, "why": why}; self.put("first_look", fl)
             tm = self.get("team_markets", []); tm.append({"symbol": sym, "t": now, "why": why}); self.put("team_markets", tm[-20:])
             self.event("add", f"Added {sym}. {why}", now)
             self.say("Team added " + sym, why or "The Desk Lead approved the Scout's pick.", now)
             added += 1
         return added
+
+    def make_room(self, now):
+        """Drop the oldest team-added market that holds no position, to fit a newly approved one. True if one went."""
+        for m in sorted(self.get("team_markets", []), key=lambda m: m["t"]):
+            sym = m["symbol"]
+            if not self.watching(sym) or any(d.qty(sym) > 0 for d in self.desks.values() if sym in d.symbols): continue
+            if self.remove_market(self.desks, sym): continue                 # an error message means it could not go
+            self.put("team_markets", [x for x in self.get("team_markets", []) if x["symbol"] != sym])
+            self.event("drop", f"Stopped watching {sym} to make room for a newer pick.", now)
+            return True
+        return False
+
+    def first_look(self, now=None):
+        """A market the team just added gets a buy-or-hold decision as soon as its candles are in, not at the next 15-minute mark."""
+        now = now or time.time()
+        pending, done = dict(self.get("first_look", {})), []
+        for sym, info in pending.items():
+            if now - info["t"] > 3600: done.append(sym); continue          # never had enough data in an hour: leave it to the usual checks
+            desk = next((d for d in self.desks.values() if sym in d.symbols), None)
+            if desk is None: done.append(sym); continue
+            if desk.react(sym, f"The team just added this market. Scout's reason: {info.get('why', '')[:100]}", now):
+                done.append(sym); self.event("react", f"{sym}: first decision right after adding it.", now)
+        if done: self.put("first_look", {k: v for k, v in pending.items() if k not in done})
+        return len(done)
 
     def prune(self, now=None):
         """Drop team-added markets that have sat flat for a week."""
@@ -325,6 +361,6 @@ class Autopilot:
 
     def step(self, now=None):
         """One pass of everything; the background loop calls this every minute. A failure in one part never stops the others."""
-        for part in (self.seed_core, self.review_picks, self.prune, self.news_pick, self.react, self.recap):
+        for part in (self.seed_core, self.review_picks, self.first_look, self.prune, self.news_pick, self.react, self.recap):
             try: part(now)
             except Exception as e: self.log(f"Autopilot problem: {part.__name__}: {type(e).__name__} {e}")

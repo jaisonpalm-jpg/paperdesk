@@ -931,6 +931,7 @@ const when=t=>new Date(t*1000).toLocaleString([],{month:'short',day:'numeric',ho
 function recapNode(r){const d=el('div',null,'col');d.append(el('div',when(r.t)+' · '+(r.net>=0?'+':'−')+'$'+Math.abs(Math.round(r.net)).toLocaleString()+' account change','small mute'));
   const ul=document.createElement('ul');r.lines.forEach(l=>ul.append(el('li',l,'small')));d.append(ul);if(r.comment)d.append(el('div',r.comment));return d}
 function renderAuto(o){
+  window.apState={on:Object.fromEntries(o.settings.map(x=>[x.key,x.on&&o.ready]))};if(crew)renderPicks();
   set('apnote',o.ready?'Lead is on':'Needs a model and the Desk Lead on');
   $('aptoggles').replaceChildren(...o.settings.map(x=>{const r=el('div',null,'aprow'),g=el('div',null,'group');g.setAttribute('role','group');g.setAttribute('aria-label',x.label);
     ['On','Off'].forEach(w=>{const b=el('button',w);b.setAttribute('aria-pressed',String((w==='On')===x.on));b.onclick=()=>autoPost({key:x.key,on:w==='On'});g.append(b)});r.append(el('span',x.label),g);return r}));
@@ -1108,12 +1109,13 @@ function renderPicks(){
   const t=crew,sc=t.agents.find(a=>a.id==='scout'),show=sc&&(sc.state==='on');
   $('pickscard').hidden=!show;if(!show)return;
   set('scanned',t.scanned?'Scanned '+time(t.scanned):'Scans every 30 minutes');
+  const auto=window.apState&&apState.on&&apState.on.add;
   $('picks').replaceChildren(...(t.picks.length?t.picks.map(p=>{
     const c=el('div',null,'pick'),top=el('div',null,'ptop'),pc=(p.pct>=0?'+':'−')+Math.abs(p.pct).toFixed(1)+'%';
     const name=el('strong',p.symbol);name.append(el('span',' '+(p.kind==='crypto'?'crypto':'stock')+' · '+px(p.price)+' · '+pc,'small mute'));
     const add=el('button','Add','btn'),no=el('button','Dismiss','btn');add.setAttribute('aria-label','Add '+p.symbol+' to the desk');no.setAttribute('aria-label','Dismiss '+p.symbol);
     add.onclick=()=>postPick({add:p.symbol});no.onclick=()=>postPick({dismiss:p.symbol});
-    const b=el('div',null,'pbtns');b.append(add,no);top.append(name,b);c.append(top,el('div',p.why,'small note'));return c}):[el('div','Nothing waiting. The Scout looks at the day\'s movers and brings back the few worth a look.','small mute')]));
+    const b=el('div',null,'pbtns');if(!auto)b.append(add,no);else b.append(el('span','Desk Lead deciding…','small mute'));top.append(name,b);c.append(top,el('div',p.why,'small note'));return c}):[el('div',auto?'Nothing waiting. The Desk Lead reviews each pick within a minute, adds the good ones and makes a first buy-or-hold call right away. What it did is in the Autopilot list on the Agents tab.':'Nothing waiting. The Scout looks at the day\'s movers and brings back the few worth a look.','small mute')]));
 }
 async function postPick(body){
   try{const r=await fetch('api/picks',{method:'POST',headers:{'X-Desk':'1'},body:JSON.stringify(body)});if(!r.ok)throw 0;const o=await r.json();

@@ -111,7 +111,7 @@ class PickTests(unittest.TestCase):
         self.assertLessEqual(len([m for m in ap.get("team_markets", []) if ap.watching(m["symbol"])]), autopilot.MAX_TEAM_MARKETS)
 
     def test_a_market_the_desk_cannot_add_is_skipped_and_the_pick_is_not_marked_added(self):
-        ap, team, *_ = make(['{"approve": true}'], [pick("BAD!!")]); self.assertEqual(ap.review_picks(T), 0); self.assertNotIn("BAD!!", team.status); self.assertIn("Could not add", ap.snapshot(T)["events"][0]["text"])
+        ap, team, *_ = make(['{"approve": true}'], [pick("BAD!!")]); self.assertEqual(ap.review_picks(T), 0); self.assertEqual(team.status["BAD!!"], "dismissed"); self.assertIn("Could not add", ap.snapshot(T)["events"][0]["text"])
 
     def test_prune_drops_idle_team_markets_after_a_week_but_keeps_ones_with_a_position(self):
         ap, team, news, crypto, _ = make(['{"approve": true}'] * 2, [pick("AAA/USD"), pick("BBB/USD")]); ap.review_picks(T)
@@ -191,3 +191,44 @@ class RecapTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class HandsFreeTests(unittest.TestCase):
+
+    def test_a_stale_pick_is_closed_by_the_team_not_left_for_the_person(self):
+        ap, team, *_ = make([], [pick(t=T - autopilot.PICK_FRESH - 60)])
+        self.assertEqual(ap.review_picks(T), 0); self.assertEqual(team.status["SOL/USD"], "dismissed"); self.assertEqual(team.by, "Team")
+        self.assertIn("hours old", ap.snapshot(T)["events"][0]["text"]); self.assertEqual(team.asked, [])
+
+    def test_past_the_daily_limit_picks_are_let_go_with_a_reason(self):
+        ap, team, *_ = make([], [pick("NEW/USD")])
+        ap.put("team_markets", [{"symbol": f"X{i}/USD", "t": T - 60, "why": ""} for i in range(autopilot.MAX_ADDS_DAY)])
+        ap.review_picks(T); self.assertEqual(team.status["NEW/USD"], "dismissed"); self.assertIn("already added", ap.snapshot(T)["events"][0]["text"])
+
+    def test_a_full_list_makes_room_by_dropping_the_oldest_idle_market(self):
+        ap, team, news, crypto, _ = make(['{"approve": true, "why": "Strong."}'], [pick("NEW/USD")])
+        olds = [f"O{chr(65 + i)}O/USD" for i in range(autopilot.MAX_TEAM_MARKETS)]
+        for i, s in enumerate(olds): crypto.add_symbol(s)
+        ap.put("team_markets", [{"symbol": s, "t": T - 3 * 86400 + i, "why": ""} for i, s in enumerate(olds)])
+        crypto.put("btc|OAO/USD", 1.0)                                         # the oldest holds a position, so it stays
+        self.assertEqual(ap.review_picks(T), 1)
+        self.assertIn("OAO/USD", crypto.symbols); self.assertNotIn("OBO/USD", crypto.symbols); self.assertIn("NEW/USD", crypto.symbols)
+        self.assertTrue(any("make room" in e["text"] for e in ap.snapshot(T)["events"]))
+
+    def test_when_every_team_market_holds_a_position_the_pick_is_let_go(self):
+        ap, team, news, crypto, _ = make(['{"approve": true}'], [pick("NEW/USD")])
+        olds = [f"O{chr(65 + i)}O/USD" for i in range(autopilot.MAX_TEAM_MARKETS)]
+        for s in olds: crypto.add_symbol(s); crypto.put("btc|" + s, 1.0)
+        ap.put("team_markets", [{"symbol": s, "t": T - 3 * 86400, "why": ""} for s in olds])
+        self.assertEqual(ap.review_picks(T), 0); self.assertEqual(team.status["NEW/USD"], "dismissed"); self.assertNotIn("NEW/USD", crypto.symbols)
+
+    def test_an_added_market_gets_a_decision_as_soon_as_it_can(self):
+        ap, team, news, crypto, _ = make(['{"approve": true, "why": "Strong."}'], [pick()])
+        ap.review_picks(T); self.assertIn("SOL/USD", ap.get("first_look", {}))
+        calls = []
+        crypto.react = lambda sym, headline, now: calls.append((sym, headline)) or False   # no candles yet
+        self.assertEqual(ap.first_look(T + 60), 0); self.assertIn("SOL/USD", ap.get("first_look", {}))
+        crypto.react = lambda sym, headline, now: calls.append((sym, headline)) or True
+        self.assertEqual(ap.first_look(T + 120), 1); self.assertNotIn("SOL/USD", ap.get("first_look", {})); self.assertIn("just added", calls[-1][1])
+        ap.put("first_look", {"SOL/USD": {"t": T, "why": ""}}); crypto.react = lambda *a: False
+        ap.first_look(T + 4000); self.assertEqual(ap.get("first_look", {}), {})          # gives up after an hour
