@@ -33,6 +33,23 @@ def wallet_rows(raw):
              "px": float(f["px"]), "usd": float(f["px"]) * float(f["sz"]), "pnl": float(f.get("closedPnl") or 0)} for f in fills]
 
 
+def position_rows(raw):
+    """Open positions from Hyperliquid's clearinghouseState: coin, long or short, size in dollars, entry, unrealized profit, leverage."""
+    d = json.loads(raw) if isinstance(raw, (str, bytes)) else raw
+    out = []
+    for a in (d or {}).get("assetPositions") or []:
+        p = a.get("position") or {}
+        try:
+            size = float(p["szi"])
+            if not size: continue
+            out.append({"coin": p["coin"], "side": "long" if size > 0 else "short", "usd": abs(float(p.get("positionValue") or 0)),
+                        "entry": float(p.get("entryPx") or 0), "pnl": float(p.get("unrealizedPnl") or 0),
+                        "lev": float((p.get("leverage") or {}).get("value") or 0)})
+        except (KeyError, TypeError, ValueError):
+            continue
+    return sorted(out, key=lambda r: -r["usd"])[:12]
+
+
 def news_rows(raw, source):
     out = []
     for item in ET.fromstring(raw).iter("item"):
@@ -151,7 +168,9 @@ class Watch:
             self.cached("c:" + name.lower(), every, congress({"member": name, "limit": 10}))
         for w in self.wallets():
             body = {"type": "userFills", "user": w["address"], "aggregateByTime": True}
-            self.cached("w:" + w["address"].lower(), 300, lambda b=body: wallet_rows(self.fetch(HYPER, b)))
+            self.cached("w:" + w["address"].lower(), 120, lambda b=body: wallet_rows(self.fetch(HYPER, b)))
+            pos_body = {"type": "clearinghouseState", "user": w["address"]}
+            self.cached("p:" + w["address"].lower(), 300, lambda b=pos_body: position_rows(self.fetch(HYPER, b)))
         for source, url in FEEDS.items():
             self.cached("n:" + source, 900, lambda u=url, s=source: news_rows(self.fetch(u), s))
         self.copy_test()
@@ -228,7 +247,7 @@ class Watch:
             return b
         return {"members": [{"name": n, **newest(self.block("c:" + n.lower()))} for n in self.members()],
                 "latest": newest(self.block("c:")),
-                "wallets": [{**w, **self.block("w:" + w["address"].lower())} for w in self.wallets()],
+                "wallets": [{**w, **self.block("w:" + w["address"].lower()), "positions": self.block("p:" + w["address"].lower())["rows"]} for w in self.wallets()],
                 "news": [{**n, "take": self.get("a:" + n["link"])} for n in self.news()],
                 "news_errors": [f"{s}: {self.block('n:' + s)['error']}" for s in FEEDS if self.block("n:" + s)["error"]],
                 "analyst": bool(self.analyst), "copy": self.block("copy"),

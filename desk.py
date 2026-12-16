@@ -18,6 +18,7 @@ import fx
 import spike
 import dip
 import short
+import copytrade
 import newspicks
 import tsa as tsa_mod
 from autopilot import Autopilot
@@ -640,7 +641,7 @@ def remove_market(desks, text):
     return ""
 
 
-def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, alerts=None, replays=None, leaders=None, feed=None, predict=None, shadows=None, lock=None, autopilot=None, spikes=None, missed=None, dips=None, shorts=None):
+def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, alerts=None, replays=None, leaders=None, feed=None, predict=None, shadows=None, lock=None, autopilot=None, spikes=None, missed=None, dips=None, shorts=None, copier=None):
     desks = desks if isinstance(desks, dict) else {"crypto": desks}  # name -> Desk; the first is the default page
     secret = hashlib.sha256(("desk|" + (os.environ.get("SESSION_SECRET") or password or "")).encode()).digest()
     fails = {}  # client address -> times of recent wrong passwords
@@ -718,7 +719,8 @@ def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, a
             elif self.path.startswith("/api/scoreboard") and shadows:
                 name = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("d", ["crypto"])[0]
                 if name not in desks or name not in shadows: return self.send(404, b"{}")
-                self.send(200, json.dumps(scoreboard.board(desks[name], shadows[name], time.time(), (spikes or {}).get(name), (dips or {}).get(name), (shorts or {}).get(name))).encode())
+                self.send(200, json.dumps(scoreboard.board(desks[name], shadows[name], time.time(), (spikes or {}).get(name), (dips or {}).get(name), (shorts or {}).get(name),
+                                     [("Copy longs", copier.desks["long"]), ("Copy shorts", copier.desks["short"])] if copier and name == "crypto" else None)).encode())
             elif self.path.startswith("/api/decisions"):
                 name = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("d", ["crypto"])[0]
                 if name not in desks: return self.send(404, b"{}")
@@ -755,7 +757,7 @@ def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, a
                 first = next(iter(desks.values()))
                 self.send(200, json.dumps({"limits": first.limits(), "symbols": {k: d.symbols for k, d in desks.items()}}).encode())
             elif self.path == "/api/watch" and watch:
-                self.send(200, json.dumps(watch.snapshot()).encode())
+                self.send(200, json.dumps({**watch.snapshot(), "copy_rule": copier.view() if copier else None}).encode())
             elif urllib.parse.urlsplit(self.path).path == "/api/candles":
                 q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
                 r, sym = q.get("r", [""])[0], q.get("s", [SYMBOL])[0]
@@ -978,6 +980,9 @@ def main():
     dip_agent = dip.make_agent(team.news.items)
     dips = {k: Desk(STORE / f"dip_{k}.db", dip_agent, "Dip rule", list(d.symbols)) for k, d in desks.items()}
     shorts = {k: Desk(STORE / f"short_{k}.db", short.make_agent(), "Short rule", list(d.symbols)) for k, d in desks.items()}
+    copies = {"long": Desk(STORE / "copy_long.db", copytrade.agent, "Copy longs", list(desks["crypto"].symbols)),
+              "short": Desk(STORE / "copy_short.db", copytrade.agent, "Copy shorts", list(desks["crypto"].symbols))}
+    for c in copies.values(): copytrade.fund(c)
     alerts = Alerts(STORE / "alerts.db", os.environ)
     replays = Replays(STORE / "replays.json", desks, team, fetch_bars,
                       lambda agent, sym, limits: new_replay_desk(agent, sym, limits), fee_of)
@@ -1012,6 +1017,11 @@ def main():
                             scoreboard.follow(desk, shorts[k], short.flip(m))   # the short rule sees every price flipped (see short.py)
                         except Exception as e:
                             print("Short desk problem:", sym, type(e).__name__, e)
+                        if k == "crypto":
+                            try:
+                                scoreboard.follow(desk, copies["long"], m); scoreboard.follow(desk, copies["short"], short.flip(m))
+                            except Exception as e:
+                                print("Copy desk problem:", sym, type(e).__name__, e)
                     except Exception as e:
                         bad.append(sym)
                         why = e.read()[:200].decode("utf-8", "replace") if isinstance(e, urllib.error.HTTPError) else ""
@@ -1023,6 +1033,8 @@ def main():
                 print("Team daily problem:", e)
             time.sleep(15)
 
+    copier = copytrade.Copier(watch, copies["long"], copies["short"], alerts.add)
+
     def watch_loop():
         while True:
             refresh_now.clear()
@@ -1030,6 +1042,10 @@ def main():
                 watch.refresh()
             except Exception as e:
                 print("Watchlist problem:", e)
+            try:
+                copier.step()
+            except Exception as e:
+                print("Copy rule problem:", type(e).__name__, e)
             refresh_now.wait(60)
 
     def scout_loop():
@@ -1084,7 +1100,7 @@ def main():
             time.sleep(60)
 
     threading.Thread(target=autopilot_loop, daemon=True).start()
-    serve(desks, port, watch, password, host, team, alerts, replays, Leaders(STORE / "leaders.json"), feed, predict, shadows, Lock(STORE / "lockin.json"), autopilot, spikes, missed, dips, shorts).serve_forever()
+    serve(desks, port, watch, password, host, team, alerts, replays, Leaders(STORE / "leaders.json"), feed, predict, shadows, Lock(STORE / "lockin.json"), autopilot, spikes, missed, dips, shorts, copier).serve_forever()
 
 
 if __name__ == "__main__":

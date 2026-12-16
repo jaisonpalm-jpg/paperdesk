@@ -149,7 +149,8 @@ body:not(.resultsview) .resultsonly{display:none!important}body.resultsview .mai
 <section class="card"><h2>Trader wallets</h2><div class="small mute">Public Hyperliquid trades, including Invo traders if you have their wallet. Many are leveraged.</div>
 <form id="addwallet"><input name="label" placeholder="Nickname" aria-label="Nickname" maxlength="40"><input name="value" placeholder="0x wallet address" aria-label="Wallet address" maxlength="42" required><button class="btn">Follow</button></form>
 <div class="row"><label class="small">Paper-copy amount, dollars<input id="copyusd" type="number" min="1" step="1" value="500" inputmode="decimal" style="width:110px;min-width:0"></label></div><div class="small" id="copymsg" role="status">A copy button appears on BTC and ETH trades. It places a paper order on the Crypto desk, through the same risk gate. Short trades can't be copied here.</div>
-<div id="wallets" class="col"></div></section>
+<div id="wallets" class="col"></div>
+<div class="col" id="copyrule"></div></section>
 <section class="card" id="copycard"><h2>Copy test</h2><div class="small mute">What if you had bought each disclosed purchase at the next market open after it was filed? Compared with SPY (the S&amp;P 500 fund) over the same days. Equal amounts, 0.2% assumed cost. Past results don't predict future ones.</div><div id="copy" class="col"></div></section>
 <section class="card" id="newscard"><h2>Official news</h2><div class="small mute" id="newsnote"></div><div id="news" class="col scroll"></div></section>
 <div id="werr" class="down" role="status"></div>
@@ -754,8 +755,14 @@ async function loadWatch(){
     g.append(head(m.name,'member',m.name),el('div',checked(m),'small mute'),...m.rows.slice(0,5).map(r=>trade(r,false)));
     if(m.at&&!m.rows.length)g.append(el('div','No recent filings found.','mute'));return g}));
   $('latest').replaceChildren(el('div',checked(w.latest),'small mute'),...w.latest.rows.slice(0,25).map(r=>trade(r,true)));
+  const cr=w.copy_rule;if(cr)$('copyrule').replaceChildren(el('strong','Copy rule','small'),el('div','Two paper accounts ($10,000 each) copy the wallets above: when one opens a long on a coin your Crypto desk watches, the copy-longs account buys $1,000; a short goes to the copy-shorts account. The copy closes when that trader closes, or after 24 hours. Only trades seen within 20 minutes are copied. Results are on the Scoreboard (Crypto desk).','small mute'),
+    ...(cr.last.length?cr.last.map(e=>el('div',time(e.t)+': '+e.text,'small')):[el('div','Nothing copied yet. It starts with the next trade a followed wallet makes; their older trades are not copied.','small mute')]));
   $('wallets').replaceChildren(...(w.wallets.length?w.wallets.map(x=>{const g=el('div',null,'col');
-    g.append(head(x.label,'wallet',x.address),el('div',checked(x),'small mute'),...x.rows.slice(0,8).map(r=>{const box=el('div',null,'inset item');
+    const P=x.positions||[];
+    g.append(head(x.label,'wallet',x.address),el('div',checked(x),'small mute'));
+    if(P.length)g.append(el('div','Holding now: '+P.map(p=>p.coin+' '+p.side+' '+money(p.usd)+' from '+p.entry.toLocaleString()+(p.lev?' at '+p.lev+'x':'')+', '+(p.pnl>=0?'+':'−')+money(Math.abs(p.pnl))).join(' · '),'small'));
+    else if(x.at)g.append(el('div','No open positions right now.','small mute'));
+    g.append(...x.rows.slice(0,8).map(r=>{const box=el('div',null,'inset item');
       box.append(el('strong',`${r.dir} ${r.coin}`),el('div',`${money(r.usd)} at ${r.px.toLocaleString()} · ${time(r.t)}${r.pnl?' · closed '+(r.pnl>0?'+':'−')+money(Math.abs(r.pnl)):''}`,'small mute'));
       const cb=copyButton(r,'w'+(copySeq++));if(cb)box.append(cb);return box}));
     return g}):[el('div','No wallets followed yet.','mute')]));

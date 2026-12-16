@@ -38,7 +38,7 @@ def row(name, r, summary=None, scale=None):
     return out
 
 
-def board(live, shadow, now, spike=None, dip=None, short=None):
+def board(live, shadow, now, spike=None, dip=None, short=None, more=None):
     t0 = shadow.get("born", None)
     if t0 is None: return {"started": False}
     a, b = live.window(t0), shadow.window(t0)
@@ -61,6 +61,12 @@ def board(live, shadow, now, spike=None, dip=None, short=None):
         s = short.window(t0)
         r = row("Short rule", returns(s["eq"], 1), s["summary"])
         r["since"] = short.get("born", None)
+        rows.insert(len(rows) - 1, r)
+    for label, extra in more or []:                            # e.g. the copy rule's two accounts
+        if extra.get("born", None) is None: continue
+        s = extra.window(t0)
+        r = row(label, returns(s["eq"], 1), s["summary"])
+        r["since"] = extra.get("born", None)
         rows.insert(len(rows) - 1, r)
     n = a["summary"]["trades"]
     enough = days >= MIN_DAYS and n >= MIN_TRADES
