@@ -79,7 +79,9 @@ class WeatherBettorTests(unittest.TestCase):
         def get(url, body=None, headers=None):
             if "kalshi" in url: return {"markets": self.rows if "series_ticker=KXHIGHNY" in url else []}
             return fake(url, body, headers)
-        self.p = Predict(Book(os.path.join(tempfile.mkdtemp(), "p.db")), get, None, now=lambda: self.t[0], log=lambda *a, **k: None); self.p.quick_tick()
+        self.p = Predict(Book(os.path.join(tempfile.mkdtemp(), "p.db")), get, None, now=lambda: self.t[0], log=lambda *a, **k: None)
+        self.p.book.put("params", {"weather": {"agree": 0, "blend": 0}})       # these tests cover the Weather Service maths alone
+        self.p.quick_tick()
 
     def test_bets_a_cheap_bucket_the_forecast_likes_once_and_only_for_today(self):
         s = self.p.snapshot(); bets = s["open"]

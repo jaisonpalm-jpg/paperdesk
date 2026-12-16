@@ -59,11 +59,11 @@ svg{display:block;width:100%}
 #chart{height:260px}#lwc{height:300px;width:100%;border-radius:14px;overflow:hidden}#lwc[hidden]{display:none}.lwcredit{margin-top:6px}.lwcredit a{color:inherit}
 #err{color:var(--down);font-weight:600}#err:empty{display:none}
 .tabbar{display:none}
-#watch,#settings,#newspage,#predictpage{display:none;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;align-items:start}
-body.watching #watch,body.settingsview #settings,body.newsview #newspage,body.predictview #predictpage{display:grid}body.watching .layout,body.settingsview .layout,body.newsview .layout,body.predictview .layout{display:none}
+#aboutpage,#watch,#settings,#newspage,#predictpage{display:none;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;align-items:start}
+body.aboutview #aboutpage,body.watching #watch,body.settingsview #settings,body.newsview #newspage,body.predictview #predictpage{display:grid}body.aboutview .layout,body.watching .layout,body.settingsview .layout,body.newsview .layout,body.predictview .layout{display:none}
 #deskbar{display:flex;gap:12px;flex-wrap:wrap;align-items:center}#symbols button{flex-direction:column;align-items:flex-start;gap:0;min-height:48px;padding:4px 16px}
 #symbols button small{font-weight:500;color:var(--mute)}#deskbar>*{min-width:0;max-width:100%}#symbols{overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch}#symbols::-webkit-scrollbar{display:none}#symbols button{flex:none}
-body.watching #deskbar,body.settingsview #deskbar,body.newsview #deskbar,body.predictview #deskbar{display:none}
+body.aboutview #deskbar,body.watching #deskbar,body.settingsview #deskbar,body.newsview #deskbar,body.predictview #deskbar{display:none}
 #settings .card{display:flex;flex-direction:column;gap:12px}#settings label{display:flex;flex-direction:column;gap:4px;font-size:13px}#settings .fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}#settings input{width:100%}#settings a{color:var(--accent)}#settings a.btn{color:var(--ink);text-decoration:none}#capform2{display:flex;gap:8px;align-items:flex-end}#capform2 label{flex:1}
 #chat .msg{margin-top:6px;font-size:14px;line-height:1.4;overflow-wrap:anywhere}.tag.bad{border-color:var(--down);color:var(--down)}
 #newspage .card,#predictpage .card{display:flex;flex-direction:column;gap:12px;grid-column:1/-1}#newspage .headline a{color:var(--ink);font-weight:600;text-decoration:none}#newspage .headline a:hover{text-decoration:underline}.tag{display:inline-block;padding:1px 8px;border-radius:999px;background:var(--soft);border:1px solid var(--line);font-size:11px;font-weight:600}
@@ -114,7 +114,7 @@ body:not(.journalview) .journalonly,body:not(.calview) .calonly{display:none!imp
 .stats{grid-template-columns:repeat(5,minmax(0,1fr));gap:14px}.floorcard #halt{margin-top:4px}
 @media (max-width:900px){.stats{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media (max-width:600px){.stats{display:grid!important;grid-template-columns:1fr;order:3!important}.stats .card:not(.statbal){display:none}}
-#topband{display:grid;gap:18px;margin-bottom:18px}body.watching #topband,body.settingsview #topband,body.newsview #topband,body.predictview #topband,body.teamview #topband,body.journalview #topband,body.calview #topband{display:none}
+#topband{display:grid;gap:18px;margin-bottom:18px}body.aboutview #topband,body.watching #topband,body.settingsview #topband,body.newsview #topband,body.predictview #topband,body.teamview #topband,body.journalview #topband,body.calview #topband{display:none}
 .strip a{color:var(--accent)}
 body:not(.resultsview) .resultsonly{display:none!important}body.resultsview .main>:not(.resultsonly):not(#deskbar),body.resultsview .side>:not(.resultsonly),body.resultsview #topband{display:none!important}
 /* slim top band */
@@ -132,6 +132,7 @@ body:not(.resultsview) .resultsonly{display:none!important}body.resultsview .mai
 .betrow .bq{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}.betrow .bs{font-weight:600;font-size:12px;flex:none}.betrow .bp{flex:none;font-size:13px;font-variant-numeric:tabular-nums}
 .betrow[open] .bq{white-space:normal}.betrow .bd{display:flex;flex-direction:column;gap:6px;padding-top:6px}
 #dectable td:not(:first-child),#dectable th{white-space:nowrap}#missedtable th,#missedtable td{white-space:nowrap!important;padding-left:5px;padding-right:5px}
+#aboutpage .card{grid-column:1/-1;display:flex;flex-direction:column;gap:10px}
 </style></head><body><div class="wrap" id="top">
 <header class="card row" style="padding:10px 18px">
 <div class="row"><h1>Agent Desk</h1><nav aria-label="Main"><a href="#top">Desk</a><a href="#agents">Agents</a><a href="#predict">Predict</a><a href="#watch">Watchlist</a><a href="#headlines">News</a><a href="#journal">Journal</a><a href="#results">Results</a><a href="#calendar">Calendar</a><a href="#settings">Settings</a></nav></div>
@@ -184,6 +185,12 @@ body:not(.resultsview) .resultsonly{display:none!important}body.resultsview .mai
 <div class="small" id="prmsg" role="status"></div><div id="predmarkets" class="col"></div></section>
 <section class="card" id="predrecbox"><details id="predrecdet"><summary id="predrecsum">Team track record</summary><div class="col"><div class="predsum" id="predrec"></div><div class="small" id="predrecwords"></div></div></details></section>
 </main>
+<main id="aboutpage" aria-label="About"><section class="card"><h2>About</h2>
+<div>An Echelon 21 Systems product.</div>
+<div class="small mute">Paper trading only: no real money is ever placed or moved.</div>
+<div class="small mute">Data credits: forecast-model runs from Open-Meteo.com (CC BY 4.0); futures positioning from Hyperliquid; currency prices from OANDA; market data and news from Alpaca; prediction markets from Kalshi and Polymarket; weather from the National Weather Service; airport screening numbers from the TSA; news feeds from Decrypt, Cointelegraph, MarketWatch and the Federal Reserve.</div>
+<div class="small mute">© 2026 Echelon 21 LLC. All rights reserved.</div>
+</section></main>
 <main id="settings" aria-label="Settings">
 <section class="card"><h2>AI team</h2><div class="small mute" id="aistatus">–</div>
 <div class="kv"><span>Spent this month (estimate)</span><span id="aispent">–</span></div>
@@ -249,7 +256,7 @@ body:not(.resultsview) .resultsonly{display:none!important}body.resultsview .mai
 <div class="rscroll"><table class="rtable" id="dectable"></table></div><div class="small" id="decverdict" role="status"></div><div class="small" id="dectrust"></div><div class="col" id="decmisses"></div>
 <h3 class="subh">Quick markets</h3>
 <div class="small mute">Settled Kalshi bets from the prediction account, after the 3.5% fee. "Need" is the win rate that only breaks even at the prices paid: a rule is doing better than chance when its win rate stays above it.</div>
-<div class="rscroll"><table class="rtable" id="qscoretable"></table></div><div class="small" id="qscoreverdict" role="status"></div>
+<div class="rscroll"><table class="rtable" id="qscoretable"></table></div><div class="small" id="qscoreverdict" role="status"></div><details id="qbuckets" hidden><summary class="small">Where each rule wins and loses</summary><div class="col" id="qbucketrows"></div></details>
 <h3 class="subh">Missed movers</h3>
 <div class="small mute" id="missednote">After each session: the day's biggest gainers at $5 and up, and what the trend rule and spike rule would have made on them, deciding only on candles they could have seen, $2,000 a trade, out by the close.</div>
 <div class="rscroll"><table class="rtable" id="missedtable"></table></div><div class="small" id="missedverdict" role="status"></div></section>
@@ -294,7 +301,7 @@ body:not(.resultsview) .resultsonly{display:none!important}body.resultsview .mai
 </aside>
 </div></div>
 <nav class="tabbar" aria-label="Sections"><a href="#top">Desk</a><a href="#agents">Agents</a><a href="#predict">Predict</a><a href="#watch">Watch</a><button id="morebtn" aria-expanded="false" aria-controls="moremenu">More</button>
-<div id="moremenu" hidden><a href="#headlines">News</a><a href="#results">Results</a><a href="#journal">Journal</a><a href="#calendar">Calendar</a><a href="#settings">Settings</a></div></nav>
+<div id="moremenu" hidden><a href="#headlines">News</a><a href="#results">Results</a><a href="#journal">Journal</a><a href="#calendar">Calendar</a><a href="#settings">Settings</a><a href="#about">About</a></div></nav>
 <script src="lightweight-charts.js"></script>
 <script>
 const $=id=>document.getElementById(id);
@@ -811,7 +818,7 @@ async function saveLimits(values){
 $('limitform').onsubmit=e=>{e.preventDefault();const v={};for(const [k,[,,f]] of Object.entries(LABELS))v[k]=Number(e.target.elements[k].value)/f;saveLimits(v)};
 $('limitdef').onclick=()=>{if(limits)saveLimits(Object.fromEntries(Object.entries(limits).map(([k,x])=>[k,x.default])))};
 $('capform2').onsubmit=async e=>{e.preventDefault();await postTeam({cap:Number(e.target.elements.cap.value)});set('capmsg','Saved.');loadSettings()};
-function view(){const h=location.hash,on=h==='#watch',cfg=h==='#settings',nw=h==='#headlines',pr=h==='#predict',ag=h==='#agents',jr=h==='#journal',ca=h==='#calendar',rs=h==='#results';document.body.classList.toggle('resultsview',rs);document.body.classList.toggle('teamview',ag);document.body.classList.toggle('journalview',jr);document.body.classList.toggle('calview',ca);document.body.classList.toggle('watching',on);document.body.classList.toggle('settingsview',cfg);document.body.classList.toggle('newsview',nw);document.body.classList.toggle('predictview',pr);
+function view(){const h=location.hash,on=h==='#watch',cfg=h==='#settings',nw=h==='#headlines',pr=h==='#predict',ag=h==='#agents',jr=h==='#journal',ca=h==='#calendar',rs=h==='#results';document.body.classList.toggle('resultsview',rs);document.body.classList.toggle('aboutview',h==='#about');document.body.classList.toggle('teamview',ag);document.body.classList.toggle('journalview',jr);document.body.classList.toggle('calview',ca);document.body.classList.toggle('watching',on);document.body.classList.toggle('settingsview',cfg);document.body.classList.toggle('newsview',nw);document.body.classList.toggle('predictview',pr);
   document.querySelectorAll('.tabbar a').forEach(a=>a.getAttribute('href')===h?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current'));
   const inMore=!!document.querySelector('#moremenu a[href="'+h+'"]');$('morebtn').toggleAttribute('aria-current',inMore);$('moremenu').hidden=true;$('morebtn').setAttribute('aria-expanded','false');
   if(cfg){scrollTo(0,0);loadSettings()}
@@ -976,7 +983,10 @@ function renderQScore(o){const t=$('qscoretable');t.replaceChildren();if(!o.tota
   [...o.rows,o.total].forEach((r,j)=>{const tr=document.createElement('tr');if(j===o.rows.length)tr.style.fontWeight='600';
     [r.name,r.n,pc(r.win_rate),pc(r.need),scoreMoney(r.n?r.pnl:null),r.ret==null?'–':scorePct(r.ret),scoreMoney(r.n?r.week:null)].forEach((v,i)=>{const td=document.createElement('td');td.textContent=v;
       if(i===2&&r.win_rate!=null&&r.need!=null)td.className=r.win_rate>=r.need?'up':'down';if((i===4||i===5)&&r.n)td.className=r.pnl>=0?'up':'down';if(i===6&&r.n)td.className=r.week>=0?'up':'down';if(i>=4)td.style.whiteSpace='nowrap';tr.append(td)});body.append(tr)});
-  t.append(body);set('qscoreverdict',o.verdict)}
+  t.append(body);set('qscoreverdict',o.verdict);
+  const B=o.buckets||{},names=Object.keys(B);$('qbuckets').hidden=!names.length;
+  $('qbucketrows').replaceChildren(el('div','Settled bets grouped by the conditions when each was placed. A group that keeps losing over 20+ bets is one to cut; the daily review sees the same numbers.','small mute'),...names.map(n=>{const box=el('div',null,'col');box.append(el('strong',n,'small'));
+    B[n].forEach(g=>box.append(el('div',g.title+': '+g.rows.map(r=>r.label+' '+r.n+' bets, won '+Math.round(r.won*100)+'%, '+sgn(r.pnl)).join(' · '),'small mute')));return box}))}
 async function loadStats(){
   let o;try{const r=await fetch('api/stats?d='+deskName);if(!r.ok)throw 0;o=await r.json()}catch(e){return}
   const m=o.summary,tiles=[['Closed trades',m.trades],['Win rate',pct(m.win_rate)],['Profit factor',m.profit_factor==null?'–':m.profit_factor.toFixed(2)],

@@ -181,7 +181,7 @@ class CityTemp:
         floor = round(seen) if seen is not None else None
         d = distribution(mu, sigma, floor)
         if not d: return None
-        ens = None
+        ens, parts = None, None
         highs = self.ens_highs(now) if ens_weight > 0 and rest else []
         if len(highs) >= ENS_MIN:
             mean = sum(highs) / len(highs)
@@ -189,10 +189,11 @@ class CityTemp:
                 shift = ENS_BIAS * (mu - mean)
                 e = mixture([h + shift for h in highs], max(ENS_KERNEL_MIN, 0.5 * sigma), floor)
                 if e:
+                    parts = [d, e]
                     d = blend(d, e, min(1.0, ens_weight))
                     hs = sorted(highs)
                     ens = {"n": len(hs), "lo": hs[int(0.1 * (len(hs) - 1))] + shift, "hi": hs[int(0.9 * (len(hs) - 1))] + shift, "mean": mean + shift}
-        return {"date": today.isoformat(), "mu": mu, "sigma": sigma, "seen": seen, "dist": d, "ens": ens}
+        return {"date": today.isoformat(), "mu": mu, "sigma": sigma, "seen": seen, "dist": d, "ens": ens, "parts": parts}
 
 
 class NYTemp(CityTemp):
@@ -204,14 +205,32 @@ MIN_PRICE = 0.10
 STAKE, MIN_EDGE, MAX_GAP, PER_DAY, MAX_OPEN = 25.0, 0.08, 0.35, 12, 10
 
 
+BLEND = 0.5     # share of the market's own price mixed into the rule's chance before it looks for an edge
+
+
 def decide(m, exp, fee, p=None):
-    """(side, fair chance of yes, edge) for one temperature market, or None. exp comes from NYTemp.expected()."""
+    """(side, fair chance of yes, edge) for one temperature market, or None. exp comes from NYTemp.expected().
+    With the forecast-model runs loaded, the Weather Service curve and the runs' curve must each show an edge on the same side."""
     if not exp or not m.get("range"): return None
+    p = p or {}
+    call = decide_one(m, exp, exp["dist"], fee, p)
+    if not call: return None
+    if p.get("agree", 1) >= 0.5:
+        parts = exp.get("parts")
+        if not parts: return None                            # one source alone has not been good enough: wait for both
+        for d in parts:
+            other = decide_one(m, exp, d, fee, p)
+            if not other or other[0] != call[0]: return None
+    return call
+
+
+def decide_one(m, exp, dist, fee, p):
     lo, hi, day = m["range"]
     if day != exp["date"]: return None                       # only today's high: tomorrow's forecast is too loose to trade
-    fair = bucket_prob(exp["dist"], lo, hi)
-    p = p or {}
-    if abs(fair - m["yes"]) > p.get("max_gap", MAX_GAP): return None           # this far apart is more likely a mistake than a bargain
+    raw = bucket_prob(dist, lo, hi)
+    if abs(raw - m["yes"]) > p.get("max_gap", MAX_GAP): return None            # this far apart is more likely a mistake than a bargain
+    b = p.get("blend", BLEND)
+    fair = (1 - b) * raw + b * m["yes"]                      # lean toward the market: a real mispricing survives this, a model error mostly does not
     ey, en = fair - m["ask"] / (1 - fee), (1 - fair) - (1 - m["bid"]) / (1 - fee)
     side, edge = ("YES", ey) if ey >= en else ("NO", en)
     if (m["ask"] if side == "YES" else 1 - m["bid"]) < p.get("min_price", MIN_PRICE): return None      # cheap long shots lose more often than their price says

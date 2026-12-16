@@ -25,7 +25,9 @@ SPEC = {
                "min_edge": (0.08, 0.04, 0.25, "how much better than the price the rule's chance must be before it bets"),
                 "max_gap": (0.35, 0.10, 0.50, "skip a market when the rule's chance is this far from the market's"),
                 "sigma_scale": (1.0, 0.7, 2.5, "multiplier on how far the forecast high may be off; above 1 makes it less sure"),
-                "ens_weight": (0.5, 0.0, 1.0, "how much the roughly 80 forecast-model runs count against the single Weather Service forecast; 0 ignores the runs")},
+                "ens_weight": (0.5, 0.0, 1.0, "how much the roughly 80 forecast-model runs count against the single Weather Service forecast; 0 ignores the runs"),
+                "blend": (0.5, 0.0, 0.8, "share of the market's own price mixed into the rule's chance before looking for an edge; higher bets less often"),
+                "agree": (1.0, 0.0, 1.0, "1: the Weather Service curve and the model runs must each show the edge; 0: the blend alone is enough")},
 }
 REVIEW = ("You review a small paper-trading rule that bets on short crypto, stock index or daily temperature markets using plain math, no AI. "
           "You are given statistics of its settled bets: how often it won against what its own chance said, by size of edge and by time left. "
@@ -90,7 +92,27 @@ def stats(rows):
         table("By the price it paid per dollar of payout:", lambda r: r.get("price") or 0, [0, .1, .2, .35, .5, .65, .8, .9, 1.01], lambda a, b: f"{a:.0%} to {min(b, 1):.0%}")
     if any(r.get("left") for r in rows):
         table("By minutes left when it bet:", lambda r: (r.get("left") or 0) / 60, [0, 5, 10, 20, 40, 10 ** 6], lambda a, b: f"{a:.0f} to {b:.0f} min" if b < 10 ** 5 else f"over {a:.0f} min")
+    if any(r.get("hour") is not None for r in rows):
+        table("By hour it bet (New York time):", lambda r: r.get("hour", -1), [0, 6, 10, 14, 18, 24], lambda a, b: f"{a:.0f}:00 to {b:.0f}:00")
     return "\n".join(lines)
+
+
+BUCKETS = [("Edge when it bet", "edge", [0, .10, .15, .25, 1.01], lambda a, b: f"{a:.0%}–{min(b, 1):.0%}"),
+           ("Price paid", "price", [0, .2, .35, .5, .65, .85, 1.01], lambda a, b: f"{a * 100:.0f}–{min(b, 1) * 100:.0f}¢"),
+           ("Time left", "left", [0, 300, 600, 1200, 2400, 10 ** 9], lambda a, b: f"{a / 60:.0f}–{b / 60:.0f} min" if b < 10 ** 8 else f"over {a / 60:.0f} min"),
+           ("Hour (New York)", "hour", [0, 6, 10, 14, 18, 24], lambda a, b: f"{a:.0f}:00–{b:.0f}:00")]
+
+
+def buckets(rows):
+    """Where a rule wins and loses: [{title, rows: [{label, n, won, pnl}]}] for each grouping that has data."""
+    out = []
+    for title, key, edges, fmt in BUCKETS:
+        got = []
+        for lo, hi in zip(edges, edges[1:]):
+            g = [r for r in rows if r.get(key) is not None and lo <= r[key] < hi]
+            if g: got.append({"label": fmt(lo, hi), "n": len(g), "won": sum(1 for r in g if r["won"]) / len(g), "pnl": round(sum(r["pnl"] for r in g), 2)})
+        if got: out.append({"title": title, "rows": got})
+    return out
 
 
 def parse_review(text, kind):

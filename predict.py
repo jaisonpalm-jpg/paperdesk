@@ -14,6 +14,7 @@ import kalshi
 import quickrule
 import tsa
 import fxrule
+import fx as fx_mod
 import tuning
 import weather
 from datetime import datetime, timezone
@@ -716,7 +717,8 @@ class Predict:
             verdict = ("Ahead on paper after Kalshi's fee" if total["pnl"] > 0 else "Behind on paper after Kalshi's fee") + \
                       (f"; making money: {', '.join(ahead)}." if ahead else "; no rule with enough bets is making money yet.") + \
                       " A rule beats chance when its win rate stays above the 'needed' rate."
-        return {"rows": rows, "total": total, "verdict": verdict}
+        where = {label: tuning.buckets(self.rule_rows(pre + ":")) for pre, label in names}
+        return {"rows": rows, "total": total, "verdict": verdict, "buckets": {k: v for k, v in where.items() if v}}
 
     # --- keeping the rules honest: settings, automatic pause, and the team's review ---
     def params(self, kind):
@@ -735,7 +737,8 @@ class Predict:
         for b in self.book.bets("done", 500):
             d = log.get(str(b["id"]))
             if d and b["market"].startswith(kalshi.PREFIX) and str(b.get("why", "")).startswith(prefix) and b["status"] in ("won", "lost"):
-                rows.append({"won": b["status"] == "won", "pnl": (b["payout"] or 0) - b["cost"], "cost": b["cost"], "price": b.get("entry"), **d})
+                hour = fx_mod.eastern(datetime.fromtimestamp(b["opened"], timezone.utc)).hour if b.get("opened") else None
+                rows.append({"won": b["status"] == "won", "pnl": (b["payout"] or 0) - b["cost"], "cost": b["cost"], "price": b.get("entry"), "hour": hour, **d})
         return rows
 
     def check_pause(self, kind, key, prefix, st, now):

@@ -18,6 +18,7 @@ EVERY, YEAR_EVERY = 2 * 3600, 24 * 3600
 DAY_ERR, GROWTH_ERR = 0.045, 0.02      # how far one estimated day, and the growth factor, tend to miss
 STAKE, PER_DAY, MAX_OPEN = 25, 4, 4
 MIN_EDGE, MIN_PRICE = 0.08, 0.10
+BLEND = 0.5
 ROW = re.compile(r"<td[^>]*>\s*(\d{1,2})/(\d{1,2})/(\d{4})\s*</td>\s*<td[^>]*>\s*([\d,]+)\s*</td>", re.I)
 MONTHS = {m: i + 1 for i, m in enumerate("JAN FEB MAR APR MAY JUN JUL AUG SEP OCT NOV DEC".split())}
 
@@ -92,6 +93,8 @@ def decide(m, counts, fee, params=None):
     if not c: return None
     lo, hi, known = c
     if known < 2: return None                              # too early in the week for an edge
+    b = p.get("blend", BLEND)                              # lean toward the market's price, as the temperature rule does
+    lo, hi = (1 - b) * lo + b * m["yes"], (1 - b) * hi + b * m["yes"]
     edge_need, floor = p.get("min_edge", MIN_EDGE), p.get("min_price", MIN_PRICE)
     yes_cost, no_cost = m["ask"] / (1 - fee), (1 - m["bid"]) / (1 - fee)
     if lo - yes_cost >= edge_need and m["ask"] >= floor: return "YES", lo, lo - yes_cost, known

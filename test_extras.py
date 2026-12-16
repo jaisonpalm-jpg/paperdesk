@@ -91,13 +91,16 @@ class PredictWiringTests(RigBase, unittest.TestCase):
 
     def test_one_tick_loads_every_city_once_and_the_bets_say_when_the_runs_were_used(self):
         self.assertEqual(self.p.ens_tick(NOW), 8); self.assertEqual(self.p.ens_tick(NOW + 30), 0); self.assertEqual(len(self.ens_urls), 8)
+        self.p.book.put("params", {"weather": {"blend": 0}})       # both sources must still agree; the market blend is tested on its own
         self.p.quick_tick(); s = self.p.snapshot()
         self.assertTrue(s["open"]); self.assertIn("forecast-model runs", s["open"][0]["why"])
         w = s["weather"]; self.assertEqual(w["ens_live"], 1); self.assertIn("model runs", w["now"]); self.assertIn("ens_weight", {x["name"] for x in w["params"]})
 
-    def test_when_the_runs_cannot_be_had_the_rule_carries_on_with_the_weather_service_alone(self):
+    def test_when_the_runs_cannot_be_had_the_rule_waits_instead_of_betting_on_one_source(self):
         self.fail = True; self.assertEqual(self.p.ens_tick(NOW), 0); self.p.quick_tick(); s = self.p.snapshot()
-        self.assertTrue(s["open"]); self.assertNotIn("forecast-model", s["open"][0]["why"]); self.assertEqual(s["weather"]["ens_live"], 0); self.assertIn("no route", s["weather"]["ens_error"])
+        self.assertFalse(s["open"]); self.assertEqual(s["weather"]["ens_live"], 0); self.assertIn("no route", s["weather"]["ens_error"])
+        self.p.book.put("params", {"weather": {"agree": 0}}); self.p.quick_tick()                          # with the check turned off it may bet on one
+        self.assertNotIn("forecast-model", (self.p.snapshot()["open"] or [{"why": ""}])[0]["why"])
 
     def test_the_weight_is_a_tunable_setting_inside_its_limits(self):
         self.assertEqual(tuning.merged("weather", {"ens_weight": 0.0})["ens_weight"], 0.0)

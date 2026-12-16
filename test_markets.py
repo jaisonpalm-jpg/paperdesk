@@ -117,7 +117,8 @@ class LongShotTests(unittest.TestCase):
         self.assertIsNotNone(quickrule.decide(m, 100400.0, samples, NOW, 0.035, {"min_price": 0.03, "max_gap": 0.95}))
         e = {"date": "2026-12-14", "dist": {40: 0.60, 41: 0.25, 42: 0.15}}
         cheap = kalshi.parse(wm("41° to 42°", "KXHIGHNY-26DEC14-B41", NOW + 40000, .05, .07), "KXHIGHNY", NOW)
-        self.assertIsNone(weather.decide(cheap, e, 0.035)); self.assertIsNotNone(weather.decide(cheap, e, 0.035, {"min_price": 0.03}))
+        old = {"agree": 0, "blend": 0}                                                                       # the floor on its own, without the newer checks
+        self.assertIsNone(weather.decide(cheap, e, 0.035, old)); self.assertIsNotNone(weather.decide(cheap, e, 0.035, {**old, "min_price": 0.03}))
 
 
 class VetoTests(RigBase, unittest.TestCase):
@@ -176,6 +177,7 @@ class CityTests(RigBase, unittest.TestCase):
     def test_bets_in_two_cities_and_labels_each_with_its_name(self):
         self.rows["KXHIGHNY"] = [wm("41° to 42°", "KXHIGHNY-26DEC14-B41", NOW + 40000, .16, .20)]
         self.rows["KXHIGHCHI"] = [wm("40° to 41°", "KXHIGHCHI-26DEC14-B40", NOW + 40000, .16, .20)]
+        self.p.book.put("params", {"weather": {"agree": 0, "blend": 0}})                                      # labels only: without the newer checks
         self.p.quick_tick(); s = self.p.snapshot(); names = " ".join(b["why"] for b in s["open"])
         self.assertTrue(s["open"]); self.assertTrue(all(b["why"].startswith("Weather: ") for b in s["open"])); self.assertTrue("NYC" in names or "Chicago" in names)
         self.assertTrue({"NYC", "CHI"} >= set(self.p.wx_last))
