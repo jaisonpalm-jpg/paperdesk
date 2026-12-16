@@ -131,7 +131,7 @@ body:not(.resultsview) .resultsonly{display:none!important}body.resultsview .mai
 #predbetchips,#predgroup,#predcity{overflow-x:auto;max-width:100%;scrollbar-width:none}#predbetchips button,#predgroup button,#predcity button{flex:none}.betrow{padding:8px 12px}.betrow>summary{display:flex;align-items:center;gap:10px;cursor:pointer;list-style:none;min-height:32px}.betrow>summary::-webkit-details-marker{display:none}
 .betrow .bq{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}.betrow .bs{font-weight:600;font-size:12px;flex:none}.betrow .bp{flex:none;font-size:13px;font-variant-numeric:tabular-nums}
 .betrow[open] .bq{white-space:normal}.betrow .bd{display:flex;flex-direction:column;gap:6px;padding-top:6px}
-#missedtable th,#missedtable td{white-space:nowrap!important;padding-left:5px;padding-right:5px}
+#dectable td:not(:first-child),#dectable th{white-space:nowrap}#missedtable th,#missedtable td{white-space:nowrap!important;padding-left:5px;padding-right:5px}
 </style></head><body><div class="wrap" id="top">
 <header class="card row" style="padding:10px 18px">
 <div class="row"><h1>Agent Desk</h1><nav aria-label="Main"><a href="#top">Desk</a><a href="#agents">Agents</a><a href="#predict">Predict</a><a href="#watch">Watchlist</a><a href="#headlines">News</a><a href="#journal">Journal</a><a href="#results">Results</a><a href="#calendar">Calendar</a><a href="#settings">Settings</a></nav></div>
@@ -244,6 +244,9 @@ body:not(.resultsview) .resultsonly{display:none!important}body.resultsview .mai
 <section class="card col resultsonly scorecard" id="scorecard" aria-label="Scoreboard"><div class="row"><h2>Scoreboard</h2><span class="small mute" id="scorenote"></span></div>
 <div class="small mute">Is the team any better than something simple? Separate paper accounts trade the same live prices under the same fees and limits: the trend rule rides longer moves; the spike rule buys a sudden jump on heavy trading and is out within an hour. A row with a "from" date started later, so it covers less time.</div>
 <div class="rscroll"><table class="rtable" id="scoretable"></table></div><div class="small" id="scoreverdict" role="status"></div>
+<h3 class="subh">Team decisions, scored</h3>
+<div class="small mute">Every decision on this desk, holds included, checked against what the price did one and four hours later. A move counts only when it is bigger than a round trip of fees (about 0.6% for crypto, 0.3% for stocks, 0.12% for currencies).</div>
+<div class="rscroll"><table class="rtable" id="dectable"></table></div><div class="small" id="decverdict" role="status"></div><div class="col" id="decmisses"></div>
 <h3 class="subh">Quick markets</h3>
 <div class="small mute">Settled Kalshi bets from the prediction account, after the 3.5% fee. "Need" is the win rate that only breaks even at the prices paid: a rule is doing better than chance when its win rate stays above it.</div>
 <div class="rscroll"><table class="rtable" id="qscoretable"></table></div><div class="small" id="qscoreverdict" role="status"></div>
@@ -942,8 +945,19 @@ async function loadAuto(){try{const r=await fetch('api/autopilot');if(r.ok)rende
 async function autoPost(b){try{const r=await fetch('api/autopilot',{method:'POST',headers:{'X-Desk':'1','Content-Type':'application/json'},body:JSON.stringify(b)});const o=await r.json();set('recapmsg',o.error||'');if(r.ok&&o.settings)renderAuto(o)}catch(e){set('recapmsg','That did not go through.')}}
 $('recapbtn').onclick=async()=>{const b=$('recapbtn');b.disabled=true;b.textContent='Writing…';await autoPost({recap:true});b.disabled=false;b.textContent='Write one now'};
 async function loadScore(){try{const r=await fetch('api/scoreboard?d='+encodeURIComponent(deskName));if(!r.ok)throw 0;renderScore(await r.json())}catch(e){}
+  try{const r=await fetch('api/decisions?d='+encodeURIComponent(deskName));if(r.ok)renderDecisions(await r.json())}catch(e){}
   try{const r=await fetch('api/quickscore');if(r.ok)renderQScore(await r.json())}catch(e){}
   try{const r=await fetch('api/missed');if(r.ok)renderMissed(await r.json())}catch(e){}}
+function renderDecisions(o){const t=$('dectable');t.replaceChildren();
+  const head=document.createElement('thead'),hr=document.createElement('tr');['','1 hour later','4 hours later'].forEach(x=>{const th=document.createElement('th');th.textContent=x;hr.append(th)});head.append(hr);t.append(head);
+  const body=document.createElement('tbody'),H=o.horizons;
+  [['Holds before a rise (missed)','HOLD','missed','down'],['Holds before a drop (dodged)','HOLD','dodged','up'],['Holds before nothing much','HOLD','flat',''],
+   ['Buys that rose','BUY','good','up'],['Buys that fell','BUY','bad','down'],['Sells that dodged a drop','SELL','good','up'],['Sells before a rise','SELL','bad','down']].forEach(([label,a,g,c])=>{
+    const tot=k=>Object.values(H[k][a]).reduce((x,y)=>x+y,0);if(!tot('1h')&&!tot('4h'))return;
+    const tr=document.createElement('tr');tr.append(Object.assign(document.createElement('td'),{textContent:label}));
+    ['1h','4h'].forEach(k=>{const n=H[k][a][g],td=document.createElement('td');td.textContent=tot(k)?n+' ('+Math.round(100*n/tot(k))+'%)':'–';if(n&&c)td.className=c;tr.append(td)});body.append(tr)});
+  t.append(body);set('decverdict',o.verdict||'');
+  $('decmisses').replaceChildren(...(o.misses.length?[el('div','Biggest moves it held through (four hours):','small')].concat(o.misses.map(m=>el('div',m.symbol+' +'+(m.move*100).toFixed(1)+'% after '+new Date(m.t*1000).toLocaleString([],{weekday:'short',hour:'numeric',minute:'2-digit'})+'. It said: '+m.why,'small mute'))):[]))}
 function renderMissed(o){const t=$('missedtable');t.replaceChildren();const L=o.latest;
   if(!L){set('missedverdict','First check runs after today\'s close (about 4:15 pm Eastern).');return}
   const head=document.createElement('thead'),hr=document.createElement('tr');['Stock','Day','Watched','Trend','Spike'].forEach(h=>{const th=document.createElement('th');th.textContent=h;hr.append(th)});head.append(hr);t.append(head);

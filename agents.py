@@ -19,11 +19,16 @@ ROLES = [
     dict(id="chart", name="Chart and Setup Analyst", job="Reads the chart and names the setup", on=True, kind="model",
          prompt="You are the Chart and Setup Analyst. From the 15-minute closes, name the setup (trend, range, breakout, reversal) and say which side it favors, or that it favors neither."),
     dict(id="skeptic", name="Skeptic and Research Reviewer", job="Argues against the trade", on=True, kind="model",
-         prompt="You are the Skeptic. Argue against the trade the chart read points to, or against sitting still if it points to none. Name the strongest way it could be wrong."),
+         prompt="You are the Skeptic. Name the strongest way the chart read could be wrong, whether it points to a trade or to sitting still. "
+                "Then rate how serious that risk is, from 1 (minor, normal noise) to 5 (a clear reason not to act), as 'Strength: N'. "
+                "Most risks are 2 or 3: every trade can lose, and a stop-loss limits the damage."),
     dict(id="lead", name="Desk Lead", job="Weighs the team and makes the call", on=True, kind="model",
-         prompt=('You are the Desk Lead. Weigh your team\'s notes and make one call. Reply with JSON only: '
-                 '{"action":"BUY"|"SELL"|"HOLD","usd":number,"why":"one sentence"}. '
-                 'Prefer HOLD when the Skeptic\'s point is stronger than the chart\'s.')),
+         prompt=('You are the Desk Lead of a paper day-trading desk. Weigh your team\'s notes and make one call. '
+                 'Day traders act on setups that are better than even, not on certainty: positions are small, a stop-loss cuts losers, '
+                 'and the record over many trades is what counts. Give your confidence from 0 to 100 that a BUY now gains more than fees '
+                 'over the next few hours (or, when holding, that a SELL avoids a loss). Below 60 the desk will not buy; from 60 it buys '
+                 'a small amount sized by your confidence. A Skeptic strength of 4 or 5 should lower your confidence; 1 to 3 is normal risk. '
+                 'Reply with JSON only: {"action":"BUY"|"SELL"|"HOLD","confidence":number,"usd":number,"why":"one sentence"}.')),
     dict(id="gate", name="Risk gate", job="Code that blocks unsafe orders", on=True, kind="code", prompt=""),
     dict(id="riskai", name="AI risk adviser", job="Flags concerns. Can never approve a trade", on=False, kind="model",
          prompt="You are the AI risk adviser. Look at the proposed order. Reply exactly NO CONCERN, or one sentence naming the single biggest risk."),
@@ -34,6 +39,21 @@ ROLES = [
 ]
 BY_ID = {r["id"]: r for r in ROLES}
 MODEL_OK = re.compile(r"^[A-Za-z0-9._:/\-]{0,80}$")
+
+
+CONF_MIN, SIZE_MIN, SIZE_MAX = 60, 250.0, 1000.0   # buy only at 60+ confidence; $250 at 60 up to $1,000 at 100
+
+
+def sized(proposal, conf, held):
+    """Code, not the model, turns confidence into an order: a buy needs CONF_MIN and is sized between SIZE_MIN and SIZE_MAX."""
+    conf = max(0.0, min(100.0, conf))
+    tag = f" (confidence {conf:.0f})"
+    if proposal["action"] == "BUY":
+        if conf < CONF_MIN: return {**proposal, "action": "HOLD", "usd": 0.0, "why": (proposal["why"] + tag + f": under {CONF_MIN}, so no buy.")[:300]}
+        usd = SIZE_MIN + (conf - CONF_MIN) / (100 - CONF_MIN) * (SIZE_MAX - SIZE_MIN)
+        return {**proposal, "usd": round(usd, 2), "why": (proposal["why"] + tag)[:300]}
+    if proposal["action"] == "SELL" and held > 0 and proposal["usd"] <= 0: proposal = {**proposal, "usd": held}
+    return {**proposal, "why": (proposal["why"] + tag)[:300]}
 
 
 def number(text, default):
@@ -231,6 +251,9 @@ class Team:
             action = str(d["action"]).upper()
             proposal = {"action": action if action in ("BUY", "SELL", "HOLD") else "HOLD",
                         "usd": number(d.get("usd"), 0.0), "why": clean(d.get("why", ""), 300)}
+            if d.get("confidence") is not None:
+                proposal = sized(proposal, number(d.get("confidence"), 0.0), held)
+                proposal["confidence"] = max(0.0, min(100.0, number(d.get("confidence"), 0.0)))
         except Exception as e:
             why = explain(e)
             print(f"Model call problem: lead {why}", flush=True)

@@ -13,6 +13,7 @@ from leaders import Leaders
 from predict import Book as PredictBook, Predict
 from positioning import Positioning
 import scoreboard
+import decisions
 import fx
 import spike
 import newspicks
@@ -713,6 +714,10 @@ def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, a
                 name = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("d", ["crypto"])[0]
                 if name not in desks or name not in shadows: return self.send(404, b"{}")
                 self.send(200, json.dumps(scoreboard.board(desks[name], shadows[name], time.time(), (spikes or {}).get(name))).encode())
+            elif self.path.startswith("/api/decisions"):
+                name = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("d", ["crypto"])[0]
+                if name not in desks: return self.send(404, b"{}")
+                self.send(200, json.dumps(decisions.card(desks[name], time.time())).encode())
             elif self.path == "/api/missed":
                 self.send(200, json.dumps(missed.view() if missed else {"latest": None, "ten": None}).encode())
             elif self.path == "/api/quickscore":
