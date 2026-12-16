@@ -202,7 +202,7 @@ class Team:
                 self.alert("budget", "Agent budget reached", f"${self.spent(now):.2f} of ${self.cap():.2f} spent. The bots are paused; exit rules and the risk gate still run.")
             return {"action": "HOLD", "usd": 0, "why": "Agents paused: monthly spend cap reached."}
         facts = (f"<data>Market: {clean(symbol or 'BTC/USD', 12)}. Position value: {held:.0f} USD. Last 32 closes of 15 minutes, oldest first: "
-                 f"{[round(c, 1) for c in closes[-32:]]}</data>"
+                 f"{[float(f'{c:.6g}') for c in closes[-32:]]}</data>"
                  + (f"\n<data>Why you are being asked now, between the usual 15-minute checks: a headline just broke: {clean(trigger, 160)}. "
                     "Decide whether it changes anything. Most headlines do not; HOLD is a fine answer.</data>" if trigger else ""))
         if self.extra:
