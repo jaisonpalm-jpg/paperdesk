@@ -38,7 +38,7 @@ def row(name, r, summary=None, scale=None):
     return out
 
 
-def board(live, shadow, now, spike=None):
+def board(live, shadow, now, spike=None, dip=None):
     t0 = shadow.get("born", None)
     if t0 is None: return {"started": False}
     a, b = live.window(t0), shadow.window(t0)
@@ -52,6 +52,11 @@ def board(live, shadow, now, spike=None):
         r = row("Spike rule", returns(s["eq"], 1), s["summary"])
         r["since"] = spike.get("born", None)                  # it started later than the others, so its return covers a shorter time
         rows.insert(2, r)
+    if dip is not None and dip.get("born", None) is not None:
+        s = dip.window(t0)
+        r = row("Dip rule", returns(s["eq"], 1), s["summary"])
+        r["since"] = dip.get("born", None)
+        rows.insert(len(rows) - 1, r)                         # just before "Just hold"
     n = a["summary"]["trades"]
     enough = days >= MIN_DAYS and n >= MIN_TRADES
     return {"started": True, "since": t0, "days": days, "enough": enough, "rows": rows, "verdict": verdict(team, trend, hold, days, n, enough),
