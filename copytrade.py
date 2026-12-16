@@ -38,6 +38,7 @@ def moves(direction):
 class Copier:
     def __init__(self, watch, longs, shorts, alert=None, log=print, now=time.time):
         self.watch, self.desks, self.alert, self.log, self.now = watch, {"long": longs, "short": shorts}, alert, log, now
+        self.adder = None   # (symbol, why, now) -> "added" or why not; the autopilot sets it so a followed trader's coin can go on the desk
 
     def state(self): return self.desks["long"].get("copy_state", {"seen": {}, "owner": {}, "last": []})
 
@@ -68,7 +69,10 @@ class Copier:
         if self.alert and what == "open": self.alert("watch", f"{label} {verb} on {r['coin']}", f"${r['usd']:,.0f} at {r['px']:,.4g}.")
         note = lambda why: st["last"].insert(0, {"t": now, "text": why}) or st.__setitem__("last", st["last"][:30])
         if sym not in desk.symbols:
-            note(f"{label} {verb} on {r['coin']}: not copied, {r['coin']} is not on your Crypto desk."); return 0
+            got = self.adder(sym, f"{label} traded it", now) if self.adder and what == "open" else ""
+            if got == "added": note(f"{label} {verb} on {r['coin']}: not copied this time; {r['coin']} was just added to your Crypto desk, so their next {r['coin']} trade is copied.")
+            else: note(f"{label} {verb} on {r['coin']}: not copied, {r['coin']} is not on your Crypto desk" + (f" ({got})." if got else "."))
+            return 0
         if now - r["t"] > FRESH:
             note(f"{label} {verb} on {r['coin']}: not copied, seen {(now - r['t']) / 60:.0f} minutes late."); return 0
         key = f"{side}|{sym}"

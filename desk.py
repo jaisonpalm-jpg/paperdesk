@@ -22,6 +22,7 @@ import copytrade
 import newspicks
 import tsa as tsa_mod
 from autopilot import Autopilot
+import coins
 from lockin import Lock
 
 SYMBOL = "BTC/USD"  # Bitcoin is always watched; it also keeps the original saved-state names
@@ -1091,7 +1092,8 @@ def main():
             time.sleep(30)
 
     threading.Thread(target=extras_loop, daemon=True).start()
-    autopilot = Autopilot(STORE / "autopilot.json", team, desks, team.news, add_market, remove_market, shadows, alerts.add, stocks=newspicks.Source(get_json, keys))
+    autopilot = Autopilot(STORE / "autopilot.json", team, desks, team.news, add_market, remove_market, shadows, alerts.add, stocks=newspicks.Source(get_json, keys), popular=lambda: coins.popular(get_json))
+    autopilot.copy_desks = list(copier.desks.values()); copier.adder = autopilot.add_coin
 
     def autopilot_loop():
         time.sleep(90)

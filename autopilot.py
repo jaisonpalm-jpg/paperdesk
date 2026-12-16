@@ -29,9 +29,13 @@ PICK_AFTER = 15 * 3600  # UTC: news picks happen after 15:00, which is 10 am Eas
 PICK_FRESH = 6 * 3600   # a pick older than this is stale; the person's dismiss/add still works
 RETRY = 1800            # after a failed approval, wait this long before trying the same pick again
 KEEP_DAYS = 7           # a team-added market with no position goes after this long
+MAX_COINS = 4           # coins the autopilot adds to the Crypto desk at once (followed traders' coins and the busiest coins)
+POPULAR_N = 2           # busiest coins added a day at most
+POPULAR_HOUR = 14       # UTC; the daily volume check
 RECAP_HOUR = 2          # UTC; 9 pm US Eastern in winter
-DEFAULTS = {"add": True, "react": True, "recap": True, "newspick": True}
-LABELS = {"add": "Approve Scout picks", "react": "Decide on breaking news", "recap": "Write a daily recap", "newspick": "Rotate in stocks from the news"}
+DEFAULTS = {"add": True, "react": True, "recap": True, "newspick": True, "coins": True}
+LABELS = {"add": "Approve Scout picks", "react": "Decide on breaking news", "recap": "Write a daily recap", "newspick": "Rotate in stocks from the news",
+          "coins": "Add coins that followed traders and the market trade most"}
 
 BIG = re.compile(r"\b(hack(ed|s)?|exploit(ed)?|breach|stolen|sec\b|lawsuit|sues?|sued|ban(s|ned)?|approv(e|es|ed|al)|reject(s|ed)?|etf|fed\b|fomc|cpi|inflation|rate (cut|hike)|"
                  r"crash(es|ed)?|plunge[sd]?|surge[sd]?|soar(s|ed)?|tumble[sd]?|record high|all-time|bankrupt(cy)?|insolven\w+|halt(s|ed)?|delist(s|ed|ing)?|list(s|ed|ing) on|"
@@ -61,8 +65,10 @@ def money(v):
 
 
 class Autopilot:
-    def __init__(self, path, team, desks, news, add_market, remove_market, shadows=None, alert=None, log=print, stocks=None):
+    def __init__(self, path, team, desks, news, add_market, remove_market, shadows=None, alert=None, log=print, stocks=None, popular=None):
         self.path, self.team, self.desks, self.news, self.stocks = Path(path), team, desks, news, stocks   # stocks: a newspicks.Source
+        self.popular = popular   # () -> busiest coin names, e.g. coins.popular
+        self.copy_desks = []     # the copy-rule accounts; a coin one of them holds is never dropped
         self.add_market, self.remove_market, self.shadows, self.alert, self.log = add_market, remove_market, shadows or {}, alert, log
         self.mutex = threading.RLock()
         try: d = json.loads(self.path.read_text())
@@ -110,9 +116,9 @@ class Autopilot:
         now = now or time.time()
         return {"settings": [{"key": k, "label": LABELS[k], "on": self.on(k)} for k in DEFAULTS],
                 "events": list(reversed(self.get("events", [])))[:12], "recaps": list(reversed(self.get("recaps", [])))[:7],
-                "team_markets": [m for m in self.get("team_markets", []) if self.watching(m["symbol"])],
+                "team_markets": [m for m in self.get("team_markets", []) + self.get("coin_markets", []) if self.watching(m["symbol"])],
                 "core": self.core(), "core_size": len(CORE),
-                "limits": {"adds_day": MAX_ADDS_DAY, "team_markets": MAX_TEAM_MARKETS, "keep_days": KEEP_DAYS,
+                "limits": {"coins": MAX_COINS, "popular_day": POPULAR_N, "adds_day": MAX_ADDS_DAY, "team_markets": MAX_TEAM_MARKETS, "keep_days": KEEP_DAYS,
                            "react_gap_min": int(self.desks_react_gap() / 60), "react_day": self.desks_react_day()},
                 "ready": bool(self.team.configured() and self.team.is_on("lead"))}
 
@@ -212,6 +218,70 @@ class Autopilot:
             else:
                 keep.append(m)
         if gone or len(keep) != len(self.get("team_markets", [])): self.put("team_markets", keep)
+        return gone
+
+    # --- 5. coins ---
+    def add_coin(self, sym, why, now=None):
+        """Put a crypto coin on the Crypto desk. Called by the copy rule and the daily volume check. Returns "added" or why not.
+        Plain code decides: the setting is on, the price feed carries the coin, and at most MAX_COINS added coins at once;
+        when full, the oldest added coin that holds no position makes room."""
+        now = now or time.time()
+        if not self.on("coins"): return "the coin setting is off"
+        if "crypto" not in self.desks: return "there is no Crypto desk"
+        if self.watching(sym): return "added"
+        if now - self.get("no_price", {}).get(sym, 0) < 86400: return "the price feed does not carry it"
+        with self.mutex:
+            mine = [m for m in self.get("coin_markets", []) if self.watching(m["symbol"])]
+            full = len(mine) >= MAX_COINS or len(self.desks["crypto"].symbols) >= 12
+            if full and not self.drop_coin(mine, now): return f"all {MAX_COINS} added coins hold positions"
+            err = self.add_market(self.desks, sym)
+            if err:
+                if "prices" in err:
+                    bad = {k: v for k, v in self.get("no_price", {}).items() if now - v < 86400}; bad[sym] = now; self.put("no_price", bad)
+                    return "the price feed does not carry it"
+                return err.rstrip(".")
+            self.put("coin_markets", (self.get("coin_markets", []) + [{"symbol": sym, "t": now, "why": why}])[-20:])
+        self.event("add", f"Added {sym}: {why}.", now)
+        return "added"
+
+    def drop_coin(self, mine, now):
+        for m in sorted(mine, key=lambda m: m["t"]):
+            sym = m["symbol"]
+            if any(d.qty(sym) > 0 for d in self.desks.values() if sym in d.symbols): continue
+            if self.copy_holds(sym) or self.remove_market(self.desks, sym): continue
+            self.put("coin_markets", [x for x in self.get("coin_markets", []) if x["symbol"] != sym])
+            self.event("drop", f"Stopped watching {sym} to make room for a newer coin.", now)
+            return True
+        return False
+
+    def copy_holds(self, sym):
+        return any(d.qty(sym) > 0 for d in self.copy_desks if sym in d.symbols)
+
+    def popular_coins(self, now=None):
+        """Once a day: the busiest coins on Hyperliquid that the price feed carries go on the Crypto desk, at most POPULAR_N a day."""
+        now = now or time.time()
+        day = datetime.fromtimestamp(now, timezone.utc)
+        if not self.popular or not self.on("coins") or "crypto" not in self.desks: return 0
+        if day.hour < POPULAR_HOUR or self.get("popular_day", "") == day.strftime("%Y-%m-%d"): return 0
+        self.put("popular_day", day.strftime("%Y-%m-%d"))
+        names, added = self.popular(), 0
+        for rank, name in enumerate(names, 1):
+            if added >= POPULAR_N: break
+            sym = name + "/USD"
+            if self.watching(sym): continue
+            if self.add_coin(sym, f"number {rank} by 24-hour trading volume on Hyperliquid", now) == "added": added += 1
+        if not added: self.event("dismiss", "Busiest coins: the top ones are already watched or the price feed does not carry them.", now)
+        return added
+
+    def prune_coins(self, now=None):
+        """An added coin with no position for KEEP_DAYS goes again, so the desk does not fill with idle coins."""
+        now = now or time.time(); keep, gone = [], 0
+        for m in self.get("coin_markets", []):
+            if not self.watching(m["symbol"]): continue
+            if now - m["t"] >= KEEP_DAYS * 86400 and not self.copy_holds(m["symbol"]) and not self.remove_market(self.desks, m["symbol"]):
+                self.event("remove", f"Dropped {m['symbol']} after {KEEP_DAYS} days with no position.", now); gone += 1
+            else: keep.append(m)
+        if len(keep) != len(self.get("coin_markets", [])): self.put("coin_markets", keep)
         return gone
 
     # --- 4. core stocks and news picks ---
@@ -361,6 +431,6 @@ class Autopilot:
 
     def step(self, now=None):
         """One pass of everything; the background loop calls this every minute. A failure in one part never stops the others."""
-        for part in (self.seed_core, self.review_picks, self.first_look, self.prune, self.news_pick, self.react, self.recap):
+        for part in (self.seed_core, self.review_picks, self.first_look, self.prune, self.prune_coins, self.popular_coins, self.news_pick, self.react, self.recap):
             try: part(now)
             except Exception as e: self.log(f"Autopilot problem: {part.__name__}: {type(e).__name__} {e}")
