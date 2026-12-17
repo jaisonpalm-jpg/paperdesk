@@ -190,6 +190,16 @@ def fetch_bars(sym, start_ts, end_ts):
     return out
 
 
+def market_from(sym, quote, bars):
+    """One market's price and candles from an Alpaca quote and its 15-minute bars (any order; the last 200 are used)."""
+    bars = sorted(bars, key=lambda x: parse_time(x["t"]))[-200:]
+    now = time.time()
+    done = sorted((parse_time(x["t"]), float(x["c"]), x.get("v")) for x in bars if parse_time(x["t"]) + 900 <= now)
+    return {"symbol": sym, "bid": float(quote["bp"]), "ask": float(quote["ap"]), "time": parse_time(quote["t"]),
+            "bars": [(t, c) for t, c, _ in done], "vols": [float(v) if isinstance(v, (int, float)) else None for _, _, v in done],
+            "candles": sorted(candle(x) for x in bars)[-96:]}
+
+
 def fetch_market(sym=SYMBOL):
     if fx.is_fx(sym): return fx.fetch_market(get_json, sym)
     base, extra, headers, days = source(sym, 2)
@@ -197,12 +207,31 @@ def fetch_market(sym=SYMBOL):
     latest = "latest/quotes" if is_crypto(sym) else "quotes/latest"  # Alpaca words the two paths differently
     quote = get_json(f"{base}/{latest}?" + urllib.parse.urlencode({"symbols": sym, **extra}), None, headers)["quotes"][sym]
     b = urllib.parse.urlencode({"symbols": sym, "timeframe": "15Min", "start": start, "limit": 200, "sort": "desc", **extra})
-    bars = get_json(f"{base}/bars?{b}", None, headers)["bars"][sym]
-    now = time.time()
-    done = sorted((parse_time(x["t"]), float(x["c"]), x.get("v")) for x in bars if parse_time(x["t"]) + 900 <= now)
-    return {"symbol": sym, "bid": float(quote["bp"]), "ask": float(quote["ap"]), "time": parse_time(quote["t"]),
-            "bars": [(t, c) for t, c, _ in done], "vols": [float(v) if isinstance(v, (int, float)) else None for _, _, v in done],
-            "candles": sorted(candle(x) for x in bars)[-96:]}
+    return market_from(sym, quote, get_json(f"{base}/bars?{b}", None, headers)["bars"][sym])
+
+
+def fetch_markets(syms):
+    """Many Alpaca markets in a few calls: one quote call and one or two candle calls per kind (stocks, crypto), whatever the count.
+    Returns {symbol: market}; a symbol Alpaca gave no quote or candles for is left out. Currencies go through fetch_market (OANDA)."""
+    out, groups = {}, {}
+    for s in syms:
+        if not fx.is_fx(s): groups.setdefault(is_crypto(s), []).append(s)
+    for crypto, group in groups.items():
+        base, extra, headers, days = source(group[0], 2)
+        start = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        latest = "latest/quotes" if crypto else "quotes/latest"
+        quotes = (get_json(f"{base}/{latest}?" + urllib.parse.urlencode({"symbols": ",".join(group), **extra}), None, headers) or {}).get("quotes") or {}
+        bars, token = {}, None
+        for _ in range(8):
+            q = {"symbols": ",".join(group), "timeframe": "15Min", "start": start, "limit": 10000, **extra}
+            if token: q["page_token"] = token
+            r = get_json(f"{base}/bars?{urllib.parse.urlencode(q)}", None, headers) or {}
+            for s, b in (r.get("bars") or {}).items(): bars.setdefault(s, []).extend(b)
+            token = r.get("next_page_token")
+            if not token: break
+        for s in group:
+            if quotes.get(s) and bars.get(s): out[s] = market_from(s, quotes[s], bars[s])
+    return out
 
 
 # --- agents: they only PROPOSE. {"action": BUY|SELL|HOLD, "usd": n, "why": str} ---
@@ -641,7 +670,7 @@ class Desk:
 refresh_now = threading.Event()
 
 
-MAX_MARKETS = 12   # per desk; every market is fetched every 15 seconds, and Alpaca's free data allows about 200 requests a minute
+MAX_MARKETS = 25   # per desk; prices come in one batch per desk every 15 seconds (fetch_markets), well inside Alpaca's free 200 requests a minute
 
 
 def add_market(desks, text):
@@ -1077,12 +1106,16 @@ def main():
         while True:
             for desk in desks.values():
                 bad = []
+                priced = [s for s in desk.symbols if can_price(s)]
+                try: batch = fetch_markets(priced)          # every Alpaca market on the desk in a few calls
+                except Exception as e:
+                    batch = {}; print("Market data problem (batch):", type(e).__name__, e)
                 for sym in list(desk.symbols):
                     if not can_price(sym):
                         desk.notes[sym] = "Needs OANDA_API_TOKEN" if fx.is_fx(sym) else "Needs your Alpaca paper keys"
                         continue
                     try:
-                        m = fetch_market(sym)
+                        m = batch.get(sym) or fetch_market(sym)   # one-by-one only for currencies or a market the batch missed
                         desk.tick(m); desk.notes.pop(sym, None)
                         try:
                             k = next(k for k, v in desks.items() if v is desk)

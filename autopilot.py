@@ -32,7 +32,7 @@ def pos_key(name, sym):
     return name if sym == "BTC/USD" else f"{name}|{sym}"
 
 MAX_ADDS_DAY = 4        # markets the team may add in 24 hours
-MAX_TEAM_MARKETS = 8    # team-added markets watched at once
+MAX_TEAM_MARKETS = 15   # team-added markets watched at once (each desk holds up to 25)
 CORE = ["NVDA", "TSLA", "AMD", "AAPL", "META"]   # stocks always watched; news picks can rotate in
 STILL = 0.015           # a core stock averaging under 1.5% high-to-low a day over five days counts as not moving
 PICK_AFTER = 15 * 3600  # UTC: news picks happen after 15:00, which is 10 am Eastern in winter and 11 am in summer
@@ -354,7 +354,7 @@ class Autopilot:
         if now - self.get("no_price", {}).get(sym, 0) < 86400: return "the price feed does not carry it"
         with self.mutex:
             mine = [m for m in self.get("coin_markets", []) if self.watching(m["symbol"])]
-            full = len(mine) >= MAX_COINS or len(self.desks["crypto"].symbols) >= 12
+            full = len(mine) >= MAX_COINS or len(self.desks["crypto"].symbols) >= 25
             if full and not self.drop_coin(mine, now): return f"all {MAX_COINS} added coins hold positions"
             err = self.add_market(self.desks, sym)
             if err:
