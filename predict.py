@@ -824,7 +824,7 @@ class Predict:
     def ens_tick(self, now=None):
         """Refresh the forecast-model runs for every city (each one waits its own 30 minutes). Called from a background loop."""
         now = now or self.now()
-        return sum(1 for key in weather.CITIES if self.provider(key).refresh_ens(now))
+        return sum(1 for key in weather.CITIES if self.provider(key).refresh_ens(now)) + sum(1 for key in weather.CITIES if self.provider(key).refresh_vc(now))
 
     def weather_step(self, now):
         st = self.weather_state()
@@ -846,7 +846,7 @@ class Predict:
                 call = weather.decide(m, exp, QFEE, params)
                 if not call: continue
                 side, fair, edge = call
-                r = self.book.buy(m, side, weather.STAKE, now, True, f"Weather: {weather.CITIES[key]['name']} forecast high {exp['mu']:.0f}°F gives {fair:.0%} for this range vs {m['yes']:.0%} in the market" + (f" (blended with {exp['ens']['n']} forecast-model runs)" if exp.get("ens") else ""))
+                r = self.book.buy(m, side, weather.STAKE, now, True, f"Weather: {weather.CITIES[key]['name']} forecast high {exp['mu']:.0f}°F gives {fair:.0%} for this range vs {m['yes']:.0%} in the market" + (f" (blended with {exp['ens']['n']} forecast-model runs)" if exp.get("ens") else "") + (f"; Visual Crossing says {exp['vc']['high']:.0f}°F" if exp.get("vc") else ""))
                 st["seen"].append(m["id"])
                 if r.get("verdict") == "Filled on paper": st["n"] += 1; placed += 1; self.detail(r["id"], side, fair, edge, m["end"] - now)
         self.wx_last = last
@@ -859,7 +859,9 @@ class Predict:
         err = next((p.error for p in [self.wx, *self.wxs.values()] if p.error), "")
         text = ("; ".join(bits) + ".") if bits else ("The weather data could not be loaded right now." if err else "")
         live = sum(1 for e in last.values() if e and e.get("ens"))
-        return {"on": st["on"], "n": st["n"], "max": weather.PER_DAY, "stake": weather.STAKE, "now": text, "ens_live": live, "ens_cities": len(last), "ens_error": next((p.ens_error for p in [self.wx, *self.wxs.values()] if p.ens_error), ""), "record": self.rule_record("Weather"), **self.tuning_view("weather", st)}
+        return {"on": st["on"], "n": st["n"], "max": weather.PER_DAY, "stake": weather.STAKE, "now": text, "ens_live": live, "ens_cities": len(last), "ens_error": next((p.ens_error for p in [self.wx, *self.wxs.values()] if p.ens_error), ""),
+                "vc_cities": sum(1 for p in [self.wx, *self.wxs.values()] if p.vc and time.time() - p.vc_at <= weather.VC_MAX_AGE),
+                "vc_error": next((p.vc_error for p in [self.wx, *self.wxs.values()] if p.vc_error), ""), "record": self.rule_record("Weather"), **self.tuning_view("weather", st)}
 
     # --- the stock index bettor ---
     def index_state(self):

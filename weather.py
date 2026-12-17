@@ -23,6 +23,11 @@ FORECAST_EVERY, OBS_EVERY, GRID_EVERY = 600, 300, 86400
 ENS_URL, ENS_MODELS = "https://ensemble-api.open-meteo.com/v1/ensemble", "gfs_seamless,ecmwf_ifs025"
 ENS_EVERY, ENS_RETRY, ENS_MAX_AGE = 1800, 600, 4 * 3600
 ENS_MIN, ENS_BIAS, ENS_MAX_OFF, ENS_KERNEL_MIN, ENS_WEIGHT = 20, 0.7, 8.0, 0.8, 0.5
+# Visual Crossing's free no-key weather API: today's forecast high for the city, a third, independent source. No key or account;
+# use is counted per server address and the allowance is not published, so it is asked once an hour per city and backs off when refused.
+# Its terms ask for "Weather data provided by Visual Crossing" next to the weather it informs (shown under the temperature rule).
+VC_URL = "https://weather.visualcrossing.com/VisualCrossingWebServices/rest/services/timeline/{lat},{lon}/today"
+VC_EVERY, VC_RETRY, VC_BACKOFF_MAX, VC_MAX_AGE, VC_BIAS, VC_WEIGHT = 3600, 900, 6 * 3600, 3 * 3600, 0.5, 1 / 3
 
 
 def is_dst(utc):
@@ -104,6 +109,24 @@ class CityTemp:
         self.hourly_url, self.grid_at, self.fc, self.fc_at, self.ob, self.ob_at = None, 0.0, [], 0.0, [], 0.0
         self.error = ""
         self.ens, self.ens_at, self.ens_try, self.ens_error = None, 0.0, 0.0, ""
+        self.vc, self.vc_at, self.vc_try, self.vc_wait, self.vc_error = None, 0.0, 0.0, VC_RETRY, ""
+
+    def refresh_vc(self, now=None):
+        """Fetch Visual Crossing's forecast high for today if due. Never raises. True when a new one arrived."""
+        now = now or self.now()
+        if (self.vc and now - self.vc_at < VC_EVERY) or now - self.vc_try < self.vc_wait: return False
+        self.vc_try, c = now, self.city
+        q = urllib.parse.urlencode({"unitGroup": "us", "include": "days", "elements": "datetime,tempmax", "contentType": "json"})
+        try:
+            day = (self.get_json(VC_URL.format(lat=c["lat"], lon=c["lon"]) + "?" + q, None, {"User-Agent": UA}).get("days") or [{}])[0]
+            high = float(day["tempmax"]); date = str(day["datetime"])[:10]
+            if not -60 < high < 140: raise ValueError(f"odd high {high}")
+            self.vc, self.vc_at, self.vc_wait, self.vc_error = (date, high), now, VC_RETRY, ""
+            return True
+        except Exception as e:
+            self.vc_error = f"{type(e).__name__} {e}"
+            if getattr(e, "code", None) == 429: self.vc_wait = min(VC_BACKOFF_MAX, self.vc_wait * 2)   # refused: ask less often
+            return False
 
     def refresh_ens(self, now=None):
         """Fetch the forecast-model ensemble if it is due. Never raises. True when new runs arrived."""
@@ -193,7 +216,15 @@ class CityTemp:
                     d = blend(d, e, min(1.0, ens_weight))
                     hs = sorted(highs)
                     ens = {"n": len(hs), "lo": hs[int(0.1 * (len(hs) - 1))] + shift, "hi": hs[int(0.9 * (len(hs) - 1))] + shift, "mean": mean + shift}
-        return {"date": today.isoformat(), "mu": mu, "sigma": sigma, "seen": seen, "dist": d, "ens": ens, "parts": parts}
+        vc = None
+        if rest and self.vc and now - self.vc_at <= VC_MAX_AGE and self.vc[0] == today.isoformat() and abs(self.vc[1] - mu) <= ENS_MAX_OFF:
+            centre = self.vc[1] + VC_BIAS * (mu - self.vc[1])       # nudged toward the station-corrected Weather Service number, like the runs
+            v = distribution(centre, sigma, floor)
+            if v:
+                parts = (parts or [distribution(mu, sigma, floor)]) + [v]
+                d = blend(d, v, VC_WEIGHT)
+                vc = {"high": self.vc[1], "centre": centre}
+        return {"date": today.isoformat(), "mu": mu, "sigma": sigma, "seen": seen, "dist": d, "ens": ens, "parts": parts, "vc": vc}
 
 
 class NYTemp(CityTemp):
@@ -210,7 +241,8 @@ BLEND = 0.5     # share of the market's own price mixed into the rule's chance b
 
 def decide(m, exp, fee, p=None):
     """(side, fair chance of yes, edge) for one temperature market, or None. exp comes from NYTemp.expected().
-    With the forecast-model runs loaded, the Weather Service curve and the runs' curve must each show an edge on the same side."""
+    Every source loaded (the Weather Service curve, the forecast-model runs, Visual Crossing) must show an edge on the same side,
+    and at least two are needed."""
     if not exp or not m.get("range"): return None
     p = p or {}
     call = decide_one(m, exp, exp["dist"], fee, p)
