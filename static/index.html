@@ -161,8 +161,11 @@ body:not(.resultsview) .resultsonly{display:none!important}body.resultsview .mai
 </main>
 <main id="newspage" aria-label="Headlines">
 <section class="card"><h2>Headlines</h2><div class="small mute" id="nbnote">Loading…</div><div class="group" id="nbchips" role="group" aria-label="Market"></div></section>
-<section class="card" id="nacard"><h2>News filter report</h2><div class="small mute" id="nasum"></div><div id="namoves" class="col"></div>
-<details id="nareview"><summary id="narevsum">Daily second look</summary><div id="narevrows" class="col"></div></details></section>
+<section class="card" id="nacard"><h2>News filter report</h2><div class="small mute" id="nasum"></div>
+<div class="row" style="gap:8px;flex-wrap:wrap"><input id="nasym" placeholder="SOL/USD or NVDA" aria-label="Market to ask about" style="flex:1;min-width:0" autocapitalize="characters"><button class="btn" id="nabtn">Ask AI why it moved</button></div>
+<div class="small" id="namsg" role="status"></div><div id="naresult" class="col"></div><div id="namoves" class="col"></div>
+<details id="nareview"><summary id="narevsum">Daily second look</summary><div id="narevrows" class="col"></div></details>
+<details id="nachanges"><summary id="nachsum">What the filter has learned</summary><div class="small mute">Changes the report made from its own evidence, and ones you added. Undo removes one for good.</div><div id="nachrows" class="col"></div></details></section>
 <section class="card"><div id="nbrows" class="col"></div></section>
 </main>
 <main id="predictpage" aria-label="Predictions">
@@ -768,11 +771,31 @@ function renderAudit(a){
   $('namoves').replaceChildren(...a.moves.map(m=>{const box=el('div',null,'inset item');
     box.append(el('div',`${short(m.symbol)} ${m.pct>0?'+':''}${m.pct}% in an hour · ${agoText(m.t)}`,'headline'));
     if(!m.heads.length)box.append(el('div','No headlines for it in the two hours before. Either it moved without news, or the news never matched this market.','small mute'));
+    const ab=el('button','Ask AI why','btn');ab.style.minHeight='32px';ab.style.alignSelf='flex-start';ab.onclick=()=>askMove(m.symbol);box.append(ab);
     m.heads.forEach(h=>box.append(el('div',`${h.sent?'✓ reached the News bot':'✗ cut (not among the newest 8)'} · ${h.big?'fast decision':'no fast decision'} — ${h.title} (${h.source})`,'small')));
     return box}));
+  if(a.analyses&&a.analyses.length&&!$('naresult').childElementCount)$('naresult').replaceChildren(showAnalysis(a.analyses[0]));
+  const ch=a.changes||[];set('nachsum',`What the filter has learned (${ch.filter(c=>!c.undone).length} active · reads ${a.keep} headlines per market)`);
+  $('nachrows').replaceChildren(...(ch.length?ch.map(c=>{const row=el('div',null,'inset item'+(c.undone?' mute':''));
+    row.append(el('div',(c.kind==='word'?'Fast-decision word "'+c.value+'"':c.kind==='name'?'Name "'+c.value+'" for '+c.market:'Headlines per market: '+c.value)+(c.undone?' (undone)':'')+' · '+agoText(c.t),'small'),el('div',c.why,'small mute'));
+    if(!c.undone){const u=el('button','Undo','btn');u.style.minHeight='30px';u.style.alignSelf='flex-start';u.onclick=async()=>{u.disabled=true;const o=await nfPost({a:'undo',id:c.id});if(o.error)u.textContent=o.error};row.append(u)}
+    return row}):[el('div','Nothing learned yet. Words are checked weekly, names daily with the second look.','small mute')]));
   const r=a.review;set('narevsum',r?`Daily second look: read ${r.read} headline${r.read===1?'':'s'} the filter left out, flagged ${r.flagged.length} · ${agoText(r.t)}`:'Daily second look: runs once a day around 6 pm Eastern');
   $('narevrows').replaceChildren(...(r&&r.flagged.length?r.flagged.map(f=>el('div',`${f.market||'?'} · ${f.reason} — ${f.title} (${f.source}). ${f.why}`,'small inset item')):[el('div',r?'Nothing it read looked like it mattered.':'Not run yet.','small mute')]));
 }
+async function nfPost(b){try{const r=await fetch('api/newsfilter',{method:'POST',headers:{'X-Desk':'1','Content-Type':'application/json'},body:JSON.stringify(b)});const o=await r.json();if(o.report)renderAudit(o.report);return o}catch(e){return {error:'That did not go through.'}}}
+function showAnalysis(a){const box=el('div',null,'inset item');
+  box.append(el('div',a.symbol+(a.move!=null?` · biggest hour ${a.move>0?'+':''}${a.move}%`:' · no price history from the feed')+` · ${a.heads} headline${a.heads===1?'':'s'} read · ${agoText(a.t)}`,'headline'),el('div',a.summary,'small'),
+    el('div','Cause: '+(a.cause||'unclear')+' · tradeable in time: '+(a.tradeable||'?'),'small mute'));
+  const sug=[...a.words.map(w=>['word',w,'']),...a.names.map(n=>['name',n,a.symbol])];
+  if(sug.length){const row=el('div',null,'row');row.style.flexWrap='wrap';row.style.gap='6px';row.append(el('span','Suggested for the filter:','small mute'));
+    sug.forEach(([k,v,m])=>{const b=el('button',(k==='word'?'Add word "':'Add name "')+v+'"','btn');b.style.minHeight='32px';b.onclick=async()=>{b.disabled=true;const o=await nfPost({a:'adopt',kind:k,value:v,market:m});b.textContent=o.error||'Added'};row.append(b)});box.append(row)}
+  return box}
+async function askMove(sym){sym=(sym||$('nasym').value||'').trim().toUpperCase();if(!sym){set('namsg','Type a market first.');return}
+  $('nasym').value=sym;set('namsg','Asking the AI about '+sym+'… this takes a few seconds.');$('nabtn').disabled=true;
+  const o=await nfPost({a:'analyze',symbol:sym});$('nabtn').disabled=false;
+  if(o.error){set('namsg',o.error);return}set('namsg','');$('naresult').replaceChildren(showAnalysis(o))}
+$('nabtn').onclick=()=>askMove();$('nasym').onkeydown=e=>{if(e.key==='Enter')askMove()};
 async function loadNews(){try{const r=await fetch('api/news');if(!r.ok)throw 0;newsData=await r.json();renderNews();renderAudit(newsData.audit)}catch(e){set('nbnote','Could not load the news.')}}
 let copySeq=0;
 async function loadWatch(){

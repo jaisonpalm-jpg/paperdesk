@@ -72,8 +72,12 @@ RECAP = ("You write the end-of-day note for a paper-trading team, for its owner.
          "what worked or did not, and one thing to watch tomorrow. If the sample is tiny, say so. Never promise returns or give advice about real money.")
 
 
+EXTRA_WORDS = set()     # words the news filter report learned from its misses (see newsaudit.Audit.learn)
+
+
 def is_big(title):
-    return bool(BIG.search(str(title or "")))
+    t = str(title or "")
+    return bool(BIG.search(t)) or any(re.search(r"\b" + re.escape(w) + r"\b", t, re.I) for w in EXTRA_WORDS)
 
 
 def key_of(title):

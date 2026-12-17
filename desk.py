@@ -814,6 +814,21 @@ def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, a
                 return self.lock_post()
             if self.path == "/api/autopilot" and autopilot:
                 return self.autopilot_post()
+            if self.path == "/api/newsfilter" and audit:
+                try:
+                    size = int(self.headers.get("Content-Length", 0))
+                    body = json.loads(self.rfile.read(size)) if 0 < size <= 300 else {}
+                    if not isinstance(body, dict): raise ValueError
+                    a = body.get("a")
+                    if a == "analyze":
+                        watched = {sy for dk in desks.values() for sy in dk.symbols}
+                        out = audit.analyze(str(body.get("symbol", "")), team, fetch_market, team.news if team else None, watched)
+                    elif a == "adopt": out = {"error": audit.adopt(str(body.get("kind", "")), str(body.get("value", ""))[:30], str(body.get("market", ""))[:12])}
+                    elif a == "undo": out = {"error": audit.undo(int(body.get("id", 0)))}
+                    else: raise ValueError
+                    return self.send(200, json.dumps({**out, "report": audit.report()}).encode())
+                except (ValueError, TypeError):
+                    return self.send(400, json.dumps({"error": "Bad request."}).encode())
             if self.path == "/api/trial" and trial:
                 try:
                     size = int(self.headers.get("Content-Length", 0))
@@ -1138,7 +1153,7 @@ def main():
         time.sleep(90)
         while True:
             autopilot.step()
-            for part in (lambda: audit.check(desks), lambda: audit.review(team, team.news.feeds), trial.review):
+            for part in (lambda: audit.check(desks), lambda: audit.review(team, team.news.feeds), audit.learn, trial.review):
                 try: part()
                 except Exception as e: print(f"News audit problem: {type(e).__name__} {e}")
             time.sleep(60)

@@ -89,9 +89,12 @@ def key_of(title):
     return re.sub(r"[^a-z0-9]+", " ", title.lower()).strip()[:60]
 
 
+EXTRA_NAMES = {}   # base symbol -> extra names learned from the news filter report (see newsaudit.Audit)
+
+
 def mentions(symbol, text):
     base = symbol.split("/")[0].upper()
-    words = COINS.get(base, (base.lower(),))
+    words = tuple(COINS.get(base, (base.lower(),))) + tuple(EXTRA_NAMES.get(base, ()))
     return any(re.search(r"\b" + re.escape(w) + r"\b", text.lower()) for w in words)
 
 
