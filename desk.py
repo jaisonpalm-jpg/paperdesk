@@ -597,7 +597,7 @@ class Desk:
             rows = [dict(zip(("t", "action", "usd", "price", "why", "verdict", "symbol"), r)) for r in
                     self.db.execute("SELECT t, action, usd, price, why, verdict, symbol FROM log ORDER BY t").fetchall()]
         trips = stats.round_trips(rows, fee_of)
-        return [{"t": t["t1"], "symbol": t["symbol"], "pnl": round(t["pnl"], 2), "ret": round(t["ret"], 5), "exit": t["exit"], "staked": round(t["basis"], 2)} for t in trips][-3000:]
+        return [{"t": t["t1"], "symbol": t["symbol"], "pnl": round(t["pnl"], 2), "ret": round(t["ret"], 5), "exit": t["exit"], "staked": round(t["basis"], 2), "opened": t["t0"]} for t in trips][-3000:]
 
     def trips_between(self, t0, t1):
         """Round trips that closed in [t0, t1), with what started them and how long they were held, for the Journal recap."""
@@ -829,7 +829,9 @@ def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, a
             elif urllib.parse.urlsplit(self.path).path == "/api/calendar":
                 name = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("d", [next(iter(desks))])[0]
                 if name not in desks: return self.send(404, b"{}")
-                self.send(200, json.dumps({"trips": desks[name].calendar(), "quick": predict.book.calendar() if predict else []}).encode())
+                tw = desks[name].mirror
+                self.send(200, json.dumps({"trips": desks[name].calendar(), "quick": predict.book.calendar() if predict else [],
+                                           "fixed": tw.calendar() if tw else [], "test_since": tw.get("born", None) if tw else None}).encode())
             elif self.path == "/api/autopilot" and autopilot:
                 self.send(200, json.dumps(autopilot.snapshot()).encode())
             elif self.path == "/api/lock" and lock:
