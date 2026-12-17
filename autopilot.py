@@ -43,12 +43,13 @@ MAX_COINS = 4           # coins the autopilot adds to the Crypto desk at once (f
 POPULAR_N = 2           # busiest coins added a day at most
 POPULAR_HOUR = 14       # UTC; the daily volume check
 RECAP_HOUR = 2          # UTC; 9 pm US Eastern in winter
-DEFAULTS = {"add": True, "react": True, "recap": True, "newspick": True, "coins": True, "morning": True, "climbing": True, "emerging": True}
+DEFAULTS = {"add": True, "react": True, "recap": True, "newspick": True, "coins": True, "morning": True, "climbing": True, "emerging": True, "bigcap": True}
 LABELS = {"add": "Approve Scout picks", "react": "Decide on breaking news", "recap": "Write a daily recap", "newspick": "Rotate in stocks from the news",
           "coins": "Add coins that followed traders and the market trade most",
           "morning": "Morning check of yesterday's biggest gainers",
           "emerging": "Live: add today's emerging movers (unusual volume, buyers, speeding up)",
-          "climbing": "Live: add yesterday's gainers still climbing"}
+          "climbing": "Live: add yesterday's gainers still climbing",
+          "bigcap": "Live: add big companies having a big day (2x their usual move, heavy volume, holding)"}
 MORNING_PICKS = 2       # at most this many of yesterday's gainers watched for the day
 DISC_PER_DAY = 4        # stocks live discovery may add in 24 hours, apart from the team's other adds
 OPEN_WAIT = 1800        # a morning pick may not be bought in the first half hour of the session
@@ -311,7 +312,7 @@ class Autopilot:
         if not self.on(kind): return "that live discovery setting is off"
         err = self.admit(sym, why, now, src="discovery")
         if err: return err
-        self.say(("Emerging: " if kind == "emerging" else "Still climbing: ") + sym, why.replace("Live discovery: ", ""), now)
+        self.say({"emerging": "Emerging: ", "climbing": "Still climbing: ", "bigcap": "Big mover: "}.get(kind, "Found: ") + sym, why.replace("Live discovery: ", ""), now)
         if kind == "climbing" and self.movers: self.movers.mark_cont(clock.day(now), [sym])
         return ""
 
