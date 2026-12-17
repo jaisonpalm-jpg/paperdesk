@@ -17,7 +17,14 @@ from pathlib import Path
 OFFICE = {"NYC": "OKX", "CHI": "LOT", "MIA": "MFL", "PHL": "PHI", "DEN": "BOU", "LAX": "LOX", "AUS": "EWX", "PHX": "PSR"}
 LIST = "https://api.weather.gov/products/types/AFD/locations/{office}"
 PRODUCT = "https://api.weather.gov/products/{id}"
-CHECK_EVERY, MAX_AGE, TEXT_MAX = 1800, 10 * 3600, 7000
+CHECK_EVERY, MAX_AGE, TEXT_MAX = 1800, 10 * 3600, 4500
+LATER = re.compile(r"^\s*\.(LONG TERM|AVIATION|MARINE|FIRE WEATHER|HYDROLOGY|CLIMATE|BEACHES|TIDES|EQUIPMENT|PRELIMINARY POINT|[A-Z]{2,4} WATCHES)", re.M)
+
+
+def near_term(text):
+    """The discussion up to its long-range, aviation, marine and similar sections: the part about today and tomorrow."""
+    m = LATER.search(text)
+    return (text[:m.start()] if m and m.start() > 400 else text)[:TEXT_MAX]
 READ = ("You read a National Weather Service Area Forecast Discussion for a paper-trading rule that bets on today's highest temperature at {station} "
         "in {city}. The rule's number for today's high is {mu}°F, built from the computer forecasts. From the forecaster's text only, say whether "
         "today's high there looks likely to come in warmer than that guidance, cooler, or about the same; say unclear if the text does not speak to "
@@ -59,7 +66,7 @@ class Discussions:
             if not re.match(r"^[A-Za-z0-9-]{8,64}$", pid) or self.d["reads"].get(city, {}).get("id") == pid: return False
             text = str((self.get_json(PRODUCT.format(id=pid), None, {"User-Agent": "paperdesk paper-trading (personal project)"}) or {}).get("productText") or "")
             if len(text) < 200: return False
-            reply = self.team.ask("lead", "<data>\n" + text[:TEXT_MAX] + "\n</data>", now, system=READ.format(station=station, city=name, mu=round(mu)))
+            reply = self.team.ask("lead", "<data>\n" + near_term(text) + "\n</data>", now, system=READ.format(station=station, city=name, mu=round(mu)))
             d = json.loads(reply[reply.index("{"):reply.rindex("}") + 1]) if reply else None
             lean = str((d or {}).get("lean", "")).lower()
             if lean not in ("warmer", "cooler", "agree", "unclear"): return False

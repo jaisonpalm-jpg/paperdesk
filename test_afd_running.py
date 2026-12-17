@@ -72,3 +72,11 @@ class VetoTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TrimTests(unittest.TestCase):
+    def test_keeps_the_near_term_part(self):
+        text = "SYNOPSIS... warm today. " * 30 + "\n.SHORT TERM...\nHighs near 70.\n\n.LONG TERM...\nNext week cooler.\n\n.AVIATION...\nVFR."
+        out = afd.near_term(text)
+        self.assertIn("Highs near 70", out); self.assertNotIn("Next week", out); self.assertNotIn("VFR", out)
+        self.assertLessEqual(len(afd.near_term("x" * 9000)), afd.TEXT_MAX)
