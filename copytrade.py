@@ -59,7 +59,10 @@ class Copier:
             st["seen"][addr] = new[-1]["t"]
             for r in new:
                 for side, what in moves(r["dir"]):
-                    placed += self.copy(st, addr, label, r, side, what, now)
+                    try: placed += self.copy(st, addr, label, r, side, what, now)
+                    except Exception as e:          # one odd trade must never stop the rest, or be retried every minute
+                        import traceback
+                        self.log(f"Copy rule problem: {r.get('coin')} {side} {what}: {type(e).__name__} {e} at " + traceback.format_exc(limit=-2).replace(chr(10), " "), flush=True)
         self.save(st)
         return placed
 
@@ -75,6 +78,8 @@ class Copier:
             return 0
         if now - r["t"] > FRESH:
             note(f"{label} {verb} on {r['coin']}: not copied, seen {(now - r['t']) / 60:.0f} minutes late."); return 0
+        if sym not in desk.markets:
+            note(f"{label} {verb} on {r['coin']}: not copied, the copy account has no {r['coin']} price yet (it arrives within a minute of the coin going on the desk)."); return 0
         key = f"{side}|{sym}"
         with desk.lock:
             held = desk.qty(sym) > 0

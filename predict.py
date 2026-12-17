@@ -273,6 +273,7 @@ class Predict:
         self.wx = weather.NYTemp(get_json, lambda: self.now())
         self.wxs, self.wx_last = {}, {}
         self.qgroups, self.qat = {}, {}
+        self.qreport, self.qwarned = {}, {}   # per Kalshi series: (sent, kept, error); when each was last logged
         self.veto_cache, self.veto_at = {}, 0
         self.pos = None   # a positioning.Positioning, set by main(); read only
         self.tsa = None   # a tsa.TsaData, set by main()
@@ -307,7 +308,13 @@ class Predict:
         due = [g for g, every in QEVERY_BY.items() if now - self.qat.get(g, 0) >= every - 1]
         try:
             if due:
-                q = kalshi.fetch_quick(self.get_json, now, due)
+                rep = {}
+                q = kalshi.fetch_quick(self.get_json, now, due, rep)
+                self.qreport.update(rep)
+                for series, (sent, kept, err) in rep.items():   # say so when a series fails or shows nothing, at most hourly each
+                    if (err or not kept) and now - self.qwarned.get(series, 0) > 3600:
+                        self.qwarned[series] = now
+                        self.log(f"Predictions note: Kalshi {series}: " + (f"request failed: {err}" if err else f"{sent} open markets, none listable (closed, settled or priced under 3% or over 97%)"), flush=True)
                 with self.lock:
                     for g in due: self.qgroups[g], self.qat[g] = [m for m in q if m.get("group") == g], now
                     self.qfeed, self.qfeed_at, self.qerror = [m for g in QEVERY_BY for m in self.qgroups.get(g, [])], now, ""

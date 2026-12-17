@@ -112,14 +112,16 @@ def parse(m, series, now):
             "url": "https://kalshi.com/markets/" + urllib.parse.quote(series.lower())}
 
 
-def fetch_quick(get_json, now, groups=None):
-    """Open short markets closing soonest in each series, 15-minute ones first. groups limits which kinds are asked for (default all)."""
+def fetch_quick(get_json, now, groups=None, report=None):
+    """Open short markets closing soonest in each series, 15-minute ones first. groups limits which kinds are asked for (default all).
+    report, a dict, gets {series: (markets Kalshi sent, markets kept, error or "")} for the logs."""
     out = []
     for series, (asset, label, keep) in SERIES.items():
         if groups is not None and GROUP[label] not in groups: continue
         try:
             raw = (get_json(BASE + "?" + urllib.parse.urlencode({"series_ticker": series, "status": "open", "limit": 200})) or {}).get("markets") or []
-        except Exception:
+        except Exception as e:
+            if report is not None: report[series] = (0, 0, f"{type(e).__name__} {getattr(e, 'code', '')}".strip())
             continue                                     # one series being down must not hide the others
         got = [m for m in (parse(r, series, now) for r in raw) if m and not m["closed"] and 0.03 <= m["yes"] <= 0.97 and m["end"] - now <= HORIZON.get(GROUP[label], 40 * 3600)]
         if label == "daily temp": got.sort(key=lambda m: (m["end"], (m["range"][0] if m["range"][0] is not None else -999)))
@@ -131,6 +133,7 @@ def fetch_quick(get_json, now, groups=None):
         else:
             got.sort(key=lambda m: m["end"])
         out += got[:keep]
+        if report is not None: report[series] = (len(raw), min(len(got), keep), "")
     return out
 
 

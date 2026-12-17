@@ -967,6 +967,8 @@ def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, a
 
 
 def main():
+    import sys
+    sys.stdout.reconfigure(line_buffering=True)   # every log line reaches Railway as it happens, not when a buffer fills
     watch = Watch(STORE / "watch.db")
 
     def headlines():
