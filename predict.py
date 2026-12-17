@@ -924,7 +924,7 @@ class Predict:
         for m in quick:
             if len(mine) + placed >= tsa.MAX_OPEN or st["n"] >= tsa.PER_DAY: break
             if m["id"] in held or m["id"] in st["seen"]: continue
-            call = tsa.decide(m, self.tsa.counts, QFEE)
+            call = tsa.decide(m, self.tsa.counts, QFEE, cal=self.tsa.cal)
             if not call: continue
             side, fair, edge, known = call
             r = self.book.buy(m, side, tsa.STAKE, now, True, f"TSA: {known} of 7 days published; {fair:.0%} chance of {side.lower()} in both readings of which days count, vs {m['yes']:.0%} yes in the market")
@@ -979,7 +979,15 @@ class Predict:
     def tsa_status(self):
         st, d = self.tsa_state(), self.tsa
         return {"on": st["on"], "n": st["n"], "max": tsa.PER_DAY, "stake": tsa.STAKE, "ready": bool(d and d.counts), "latest": d.latest() if d else None,
-                "error": d.error if d else "", "record": self.rule_record("TSA")}
+                "error": d.error if d else "", "record": self.rule_record("TSA"), "backtest": self.tsa_backtest()}
+
+    def tsa_backtest(self):
+        c = self.tsa.cal if self.tsa else None
+        if not c: return None
+        rows = c["by_known"]
+        return {"method": c["method"], "weeks": c["weeks"], "min_known": c["min_known"],
+                "rows": [{"known": int(k), "n": r["n"], "bias": r["bias"], "rms": r["rms"], "holiday_rms": c["holiday_rows"][k]["rms"], "holiday_n": c["holiday_rows"][k]["n"],
+                          "holiday_ok": c["holiday_ok"][k]} for k, r in sorted(rows.items(), key=lambda kv: int(kv[0]))]}
 
     def index_status(self):
         st = self.index_state()

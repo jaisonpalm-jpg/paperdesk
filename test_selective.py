@@ -40,7 +40,7 @@ class AgreeTests(unittest.TestCase):
 
 class TsaBlendTests(unittest.TestCase):
     def test_tsa_now_leans_on_the_market_too(self):
-        counts = history(date(2026, 12, 17))
+        counts = history(date(2026, 10, 15))
         self.assertEqual(tsa.decide(tsa_mkt(2.15, .60, .64), counts, 0.035)[0], "YES")                 # far below the likely average: still a bet
         near = tsa_mkt(2.40, .50, .54)                                                                    # rule 64%, market 52%
         self.assertEqual(tsa.decide(near, counts, 0.035, {"blend": 0})[0], "YES"); self.assertIsNone(tsa.decide(near, counts, 0.035))

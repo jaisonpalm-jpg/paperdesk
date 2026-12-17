@@ -6,6 +6,13 @@ so weekdays line up), scaled by how this year's recent days compare with last ye
 
 Kalshi averages only the days TSA has published before the market expires. Which days those are is not certain, so the rule
 works the chance out twice (the days published by the market's expiration, and the full seven days) and bets only when both agree.
+Holidays: a day within a week of Thanksgiving, Christmas, New Year's Day, July 4, Memorial Day or Labor Day is compared with the
+same day relative to that holiday last year, not the same weekday, because the holidays move against the weekdays from year to year.
+
+Backtest: TSA's own history (this year and the two before) is replayed week by week: for every past week and every number of days
+already published, the estimate is made from only what was known then and compared with what the week turned out to be. That gives
+the rule its real typical miss and any lean high or low, which it then uses in place of assumed ones; the fewest published days it
+bets with; and whether holiday weeks are fit to bet at all.
 Plain code, no AI, paper money only.
 """
 import math
@@ -51,15 +58,58 @@ def published(day):
 def phi(x): return 0.5 * (1 + math.erf(x / math.sqrt(2)))
 
 
-def forecast(counts, days):
+# --- holidays ---
+NEAR = 7    # days either side of a holiday that it is taken to shape
+
+
+def nth_weekday(y, month, weekday, n):
+    """The n-th weekday (0 = Monday) of a month; n = -1 is the last one."""
+    if n > 0:
+        d = date(y, month, 1); d += timedelta(days=(weekday - d.weekday()) % 7)
+        return d + timedelta(days=7 * (n - 1))
+    d = date(y + (month == 12), month % 12 + 1, 1) - timedelta(days=1)
+    return d - timedelta(days=(d.weekday() - weekday) % 7)
+
+
+def holidays(y):
+    return {"Thanksgiving": nth_weekday(y, 11, 3, 4), "Christmas": date(y, 12, 25), "New Year": date(y, 1, 1), "July 4": date(y, 7, 4),
+            "Memorial Day": nth_weekday(y, 5, 0, -1), "Labor Day": nth_weekday(y, 9, 0, 1)}
+
+
+def holiday_of(d):
+    """(holiday name, that holiday's date) when d is within NEAR days of one, nearest first; else None."""
+    best = None
+    for y in (d.year - 1, d.year, d.year + 1):
+        for name, h in holidays(y).items():
+            gap = abs((d - h).days)
+            if gap <= NEAR and (best is None or gap < best[0]): best = (gap, name, h)
+    return best and (best[1], best[2])
+
+
+FLOATING = {"Thanksgiving", "Memorial Day", "Labor Day"}   # holidays tied to a weekday, so they drift against the 52-week lookup
+
+
+def reference(d, method="holiday"):
+    """Last year's day to compare d with: the same weekday 52 weeks back, or near a holiday the same day relative to that holiday.
+    method: "weekday" never adjusts; "floating" adjusts only near Thanksgiving, Memorial Day and Labor Day; "holiday" near all six."""
+    if method in ("holiday", "floating"):
+        h = holiday_of(d)
+        if h and (method == "holiday" or h[0] in FLOATING):
+            name, when = h
+            prev = holidays(when.year - 1)[name]
+            return prev + (d - when)
+    return d - timedelta(days=364)
+
+
+def forecast(counts, days, method="weekday"):
     """(mean of the daily counts over `days`, its standard deviation, how many were already known) or None without enough history."""
-    recent = [d for d in sorted(counts)[-21:] if d - timedelta(days=364) in counts][-14:]
+    recent = [d for d in sorted(counts)[-21:] if reference(d, method) in counts][-14:]
     if len(recent) < 7: return None
-    growth = statistics.median(counts[d] / counts[d - timedelta(days=364)] for d in recent)
+    growth = statistics.median(counts[d] / counts[reference(d, method)] for d in recent)
     vals, var, n_known = [], 0.0, 0
     for d in days:
         if d in counts: vals.append(counts[d]); n_known += 1; continue
-        base = counts.get(d - timedelta(days=364))
+        base = counts.get(reference(d, method))
         if base is None: return None
         est = base * growth
         vals.append(est); var += (est * DAY_ERR) ** 2
@@ -70,29 +120,97 @@ def forecast(counts, days):
     return mean, math.sqrt(var) / len(vals), n_known
 
 
-def chance_above(counts, strike, end, expires):
-    """Chance of YES in both readings of which days count, or None. Returns (low, high, known days of the full week)."""
+def chance_above(counts, strike, end, expires, cal=None):
+    """Chance of YES in both readings of which days count, or None. Returns (low, high, known days of the full week).
+    cal, from the backtest, corrects the estimate for its measured lean and widens it to its measured typical miss."""
     week = [end - timedelta(days=6 - i) for i in range(7)]
     by_exp = [d for d in week if expires is None or published(d) <= expires] or week
+    method = (cal or {}).get("method", "weekday")
+    full = forecast(counts, week, method)
+    if not full: return None
+    known = full[2]
+    row = ((cal or {}).get("by_known") or {}).get(str(known))
     out = []
     for days in (by_exp, week):
-        f = forecast(counts, days)
+        f = forecast(counts, days, method)
         if not f: return None
-        mean, sd, known = f
+        mean, sd, _ = f
+        if row and row["n"] >= MIN_WEEKS and sum(1 for d in days if d not in counts):
+            mean, sd = mean / (1 + row["bias"]), max(sd, mean * row["rms"])
         out.append(1.0 if sd <= 0 and mean > strike else 0.0 if sd <= 0 else 1 - phi((strike - mean) / sd))
-    return min(out), max(out), forecast(counts, week)[2]
+    return min(out), max(out), known
 
 
-def decide(m, counts, fee, params=None):
-    """(side, fair, edge, note) when both readings beat the price by MIN_EDGE after the fee, else None."""
+# --- the backtest ---
+MIN_WEEKS = 8        # past weeks a figure needs before the rule leans on it
+GOOD_MISS = 0.02     # a typical miss on the week's average at or under this is good enough to bet with
+
+
+def stats(errs):
+    if not errs: return {"n": 0, "bias": 0.0, "rms": 0.0}
+    n = len(errs)
+    return {"n": n, "bias": round(sum(errs) / n, 4), "rms": round(math.sqrt(sum(e * e for e in errs) / n), 4)}
+
+
+def backtest(counts, method):
+    """For every past week with full data, and 1 to 6 days already published, how far the estimate of the week's average missed.
+    Returns {known: {n, bias, rms, normal: {...}, holiday: {...}}} with misses as fractions (0.02 = 2% high)."""
+    days = sorted(counts)
+    if not days: return {}
+    ends = [d for d in days if d.weekday() == 6 and all(d - timedelta(days=i) in counts for i in range(7))]
+    out = {}
+    for k in range(1, 7):
+        allv, norm, hol = [], [], []
+        for e in ends:
+            week = [e - timedelta(days=6 - i) for i in range(7)]
+            seen = {d: v for d, v in counts.items() if d < week[k]}
+            f = forecast(seen, week, method)
+            if not f: continue
+            actual = sum(counts[d] for d in week) / 7
+            err = f[0] / actual - 1
+            allv.append(err); (hol if any(holiday_of(d) for d in week) else norm).append(err)
+        out[str(k)] = {**stats(allv), "normal": stats(norm), "holiday": stats(hol)}
+    return out
+
+
+def calibrate(counts):
+    """Run both methods, keep the better one, and turn its record into the rule's settings."""
+    runs = {m: backtest(counts, m) for m in ("weekday", "floating", "holiday")}
+    def score(m):
+        rows = [r for r in runs[m].values() if r["holiday"]["n"]]
+        return sum(r["holiday"]["rms"] for r in rows) / len(rows) if rows else 9
+    method = min(("weekday", "floating", "holiday"), key=score)     # ties go to the simplest
+    rows = runs[method]
+    ok = [int(k) for k, r in rows.items() if int(k) >= 2 and r["normal"]["n"] >= MIN_WEEKS and r["normal"]["rms"] <= GOOD_MISS]
+    min_known = max(3, min(ok)) if ok else None
+    hol_ok = {}
+    for k, r in rows.items():
+        h, nrm = r["holiday"], r["normal"]
+        hol_ok[k] = h["n"] >= 4 and h["rms"] <= GOOD_MISS and h["rms"] <= 2 * max(nrm["rms"], 0.001)
+    return {"method": method, "by_known": {k: {"n": r["normal"]["n"], "bias": r["normal"]["bias"], "rms": r["normal"]["rms"]} for k, r in rows.items()},
+            "holiday_rows": {k: r["holiday"] for k, r in rows.items()}, "holiday_ok": hol_ok, "min_known": min_known,
+            "compare": {m: {k: r["rms"] for k, r in runs[m].items()} for m in runs}, "weeks": max((r["n"] for r in rows.values()), default=0)}
+
+
+def is_holiday_week(end):
+    return any(holiday_of(end - timedelta(days=i)) for i in range(7))
+
+
+def decide(m, counts, fee, params=None, cal=None):
+    """(side, fair, edge, note) when both readings beat the price by MIN_EDGE after the fee, else None.
+    With a backtest (cal): no bet before its fewest reliable published days, none at all if no number of days was reliable,
+    and none in a holiday week unless holiday weeks tested as reliable. Without one: at least 3 days, and no holiday weeks."""
     p = params or {}
     end, strike = week_end(m["id"]), m.get("strike")
     if not end or not strike: return None
     strike = strike * 1e6 if strike < 100 else strike     # Kalshi may quote the threshold in millions
-    c = chance_above(counts, strike, end, m.get("expires"))
+    c = chance_above(counts, strike, end, m.get("expires"), cal)
     if not c: return None
     lo, hi, known = c
-    if known < 2: return None                              # too early in the week for an edge
+    if cal:
+        if cal.get("min_known") is None or known < cal["min_known"]: return None
+        if is_holiday_week(end) and not cal.get("holiday_ok", {}).get(str(known)): return None
+    elif known < 3 or is_holiday_week(end): return None
     b = p.get("blend", BLEND)                              # lean toward the market's price, as the temperature rule does
     lo, hi = (1 - b) * lo + b * m["yes"], (1 - b) * hi + b * m["yes"]
     edge_need, floor = p.get("min_edge", MIN_EDGE), p.get("min_price", MIN_PRICE)
@@ -107,6 +225,7 @@ class TsaData:
     def __init__(self, get_raw, now, log=print):
         self.get_raw, self.now, self.log = get_raw, now, log
         self.counts, self.at, self.prior_at, self.error, self.try_at = {}, 0.0, 0.0, "", 0.0
+        self.cal, self.cal_at = None, 0.0     # the backtest's settings, worked out again at most daily
 
     def refresh(self, now=None):
         now = now or self.now()
@@ -124,6 +243,14 @@ class TsaData:
             else:
                 got = {**{d: v for d, v in self.counts.items()}, **got}
             self.counts, self.at, self.error = got, now, ""
+            if now - self.cal_at > YEAR_EVERY:
+                try:
+                    self.cal, self.cal_at = calibrate(got), now
+                    c = self.cal
+                    self.log("TSA backtest: " + f"{c['weeks']} weeks, method {c['method']}, bets from {c['min_known']} days known; " + "; ".join(
+                        f"{k} known: miss {r['rms'] * 100:.1f}% lean {r['bias'] * 100:+.1f}% (holiday {c['holiday_rows'][k]['rms'] * 100:.1f}% over {c['holiday_rows'][k]['n']}, {'ok' if c['holiday_ok'][k] else 'skip'})"
+                        for k, r in sorted(c["by_known"].items())) + "; methods at 3 known: " + ", ".join(f"{m} {v.get('3', 0) * 100:.2f}%" for m, v in c["compare"].items()))
+                except Exception as e: self.log(f"TSA problem: backtest: {type(e).__name__} {e}")
             return True
         except Exception as e:
             self.error = f"{type(e).__name__} {e}"
