@@ -1155,6 +1155,8 @@ def main():
                     if r["kind"] == "stock":
                         try: r["note"] = cats.insider_note(r["symbol"])
                         except Exception: pass
+                try: missed.disc.note_scout(rows, now)     # what the Scout saw, for the pre-move autopsy
+                except Exception: pass
                 team.scan(rows, now)
             except Exception as e:
                 print("Scout scan problem:", type(e).__name__, e)
@@ -1207,11 +1209,14 @@ def main():
     predict.fx_bars = (lambda pair: [c for _, c in (fxd.markets.get(pair) or {}).get("bars", [])]) if fxd else None
     import movers
     missed = movers.Missed(STORE / "missed.json", get_json, keys, desks)
+    import discover
+    missed.disc = discover.Discovery(STORE / "discover.json", get_json, keys, missed.bars, watched=lambda: {s for d in desks.values() for s in d.symbols})
+    missed.picks = team.picks
 
     def extras_loop():
         """Slow, optional data fetched away from the betting loop: forecast-model runs and futures positioning."""
         while True:
-            for job in (predict.ens_tick, positioning.refresh, predict.tsa.refresh, missed.step):
+            for job in (predict.ens_tick, positioning.refresh, predict.tsa.refresh, missed.step, missed.disc.step):
                 try: job(time.time())
                 except Exception as e: print("Extra data problem:", job.__name__, type(e).__name__, e)
             time.sleep(30)

@@ -16,7 +16,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import clock
+import fx
 import newspicks
+import premove
 import spike
 from desk import momentum_agent, us_market_open, STOCK_FEE
 
@@ -49,11 +51,104 @@ def simulate(agent, bars, day, extras=False):
     return {"pnl": round(pnl, 2), "trades": trades}
 
 
+def hm(t):
+    return fx.eastern(datetime.fromtimestamp(t, timezone.utc)).strftime("%I:%M %p").lstrip("0")
+
+
+def why_missed(sym, watched, ig, lacked, news, scout_first, scans, pick, yesterday, flag):
+    """Plain sentences on which discovery path missed a mover and why. ig: premove.ignition; lacked: what the early test lacked at the start."""
+    out = []
+    if watched: out.append("Already on the desk, so the team was watching it; whether it traded was the desk's own call.")
+    if ig["kind"] == "gap":
+        out.append("Most of the gain came before the open (a gap up), so no scanner during the session could catch it; only overnight news or the pre-market could.")
+    if not scans: out.append("The Scout didn't scan that day (off, paused, or the AI budget was used up).")
+    elif scout_first is None: out.append("Never in the Scout's lists: it sees only the top 25 gainers every 30 minutes, so a stock still building up doesn't show.")
+    elif scout_first > ig["t"]: out.append(f"Reached the Scout's list at {hm(scout_first)}, after the run started at {hm(ig['t'])}: the Scout only sees stocks already up a lot.")
+    else:
+        out.append(f"In the Scout's list from {hm(scout_first)}, before the run" + (f"; the Scout picked it ({pick.get('status', 'new')})." if pick else ", but the Scout didn't pick it."))
+    if news is not None:
+        n, first = news
+        if n == 0: out.append("No news in the 24 hours before the run, so the news pick and the breaking-news check had nothing to catch.")
+        elif n == 1: out.append(f"One article before the run (\"{first[:90]}\"); the news pick needs 2 or more.")
+        else: out.append(f"{n} articles before the run (first: \"{first[:90]}\"); the news pick runs only once, around 10 am.")
+    out.append("Among yesterday's gainers, so the morning and 10:30 checks looked at it." if sym in yesterday else
+               "Not among yesterday's gainers, so the morning and 10:30 checks couldn't see it.")
+    if flag:
+        out.append(f"The early scanner flagged it at {hm(flag['t'])} at {flag['price']:.2f}, " + ("before the run started." if flag["t"] <= ig["t"] else "after the run started."))
+    elif ig["kind"] == "intraday":
+        out.append("Before the run, the early scanner's test " + ("would have passed, but no pass ran at that moment (passes are 15 minutes apart, 10:00 to 3:45)." if not lacked else "lacked: " + "; ".join(lacked) + "."))
+    return out
+
+
+def fingerprint(days):
+    """Movers (runs that started during the session) vs the control group, averaged over the kept days:
+    each number's average, and how often each passed its part of the early test, plus the whole test."""
+    mv = [r["pre"]["m"] for x in days for r in x.get("rows", []) if r.get("pre") and r["pre"]["kind"] == "intraday" and r["pre"].get("m")]
+    ct = [m for x in days for m in (x.get("control") or {}).get("ms", [])]
+    gaps = sum(1 for x in days for r in x.get("rows", []) if r.get("pre") and r["pre"]["kind"] == "gap")
+    E = premove.EARLY
+    tests = {"rvol": lambda m: (m["rvol"] or 0) >= E["rvol"], "cmf": lambda m: m["cmf"] >= E["cmf"], "upvol": lambda m: m["upvol"] >= E["upvol"],
+             "accel": lambda m: m["accel"] > E["accel"], "all": lambda m: premove.early(m)[0]}
+    def side(ms):
+        avg = lambda k: round(sum(m[k] for m in ms if m.get(k) is not None) / max(1, sum(1 for m in ms if m.get(k) is not None)), 4) if ms else None
+        return {"n": len(ms), **{k: avg(k) for k in ("rvol", "cmf", "upvol", "accel", "run_hour")},
+                "pass": {k: round(sum(1 for m in ms if f(m)) / len(ms), 2) if ms else None for k, f in tests.items()}}
+    return {"movers": side(mv), "control": side(ct), "gaps": gaps}
+
+
 class Missed:
     def __init__(self, path, get_json, auth, desks, log=print, now=time.time):
         self.path, self.get_json, self.auth, self.desks, self.log, self.now = Path(path), get_json, auth, desks, log, now
         self.lock = threading.Lock()
         self.spike = spike.make_agent()
+        self.disc = None                       # discover.Discovery: what the Scout saw and the early scanner's flags
+        self.picks = lambda: []                # the Scout's picks with their status
+
+    def news_before(self, sym, t0, t1):
+        """(articles tagged with sym between t0 and t1, the first headline) from Alpaca news, or None if the feed failed."""
+        q = {"symbols": sym, "start": newspicks.iso(t0), "end": newspicks.iso(t1), "limit": 50, "sort": "asc"}
+        try: items = (self.get_json(f"{newspicks.NEWS}?{urllib.parse.urlencode(q)}", None, self.auth) or {}).get("news") or []
+        except Exception: return None
+        items = [i for i in items if len(i.get("symbols") or []) <= 6]
+        return len(items), (str(items[0].get("headline", "")) if items else "")
+
+    def autopsy(self, day, now, rows, moves, daily, prev):
+        """Fill each mover's "pre" (when its run started, the numbers before it, why discovery missed it) and return the control group:
+        busy stocks that didn't move ($5+, between -1% and +2% on the day), measured at the movers' typical start time."""
+        open_t = clock.midnight(now) + 9.5 * 3600
+        close_t = open_t + 6.5 * 3600
+        dbars = {s: premove.parse(b) for s, b in daily.items()}
+        vol_today = lambda s: (dbars.get(s) or [{"v": 0}])[-1]["v"]
+        ctrl = sorted((s for ch, s, _ in moves if -0.01 <= ch <= 0.02), key=lambda s: -vol_today(s))[:8]
+        flags = self.disc.flags(day) if self.disc else {}
+        syms = sorted({r["symbol"] for r in rows} | set(ctrl) | set(flags))
+        raw = self.bars(syms, open_t - 5.5 * 3600, "5Min")
+        bars = {s: premove.parse(raw.get(s)) for s in syms}
+        adv = {s: premove.avg_volume(dbars.get(s) or [], day) for s in syms}
+        prev_close = lambda s: dbars[s][-2]["c"] if len(dbars.get(s) or []) >= 2 else None
+        seen, scans = self.disc.scout_seen(day) if self.disc else ({}, 0)
+        picks = {p["symbol"]: p for p in (self.picks() or []) if p.get("t", 0) >= clock.midnight(now)}
+        yesterday = {r["symbol"] for r in (prev or {}).get("rows", [])}
+        starts = []
+        for r in rows:
+            s = r["symbol"]
+            ig = premove.ignition(bars.get(s) or [], open_t, close_t, prev_close(s))
+            if not ig: r["pre"] = None; continue
+            m = premove.measure(bars[s], ig["t"] - 300, open_t, adv.get(s), prev_close(s))
+            ok, lacked = premove.early(m)
+            news = self.news_before(s, ig["t"] - 86400, ig["t"])
+            r["pre"] = {**ig, "m": m, "news": news, "flag": flags.get(s),
+                        "why": why_missed(s, r.get("watched"), ig, lacked, news, seen.get(s), scans, picks.get(s), yesterday, flags.get(s))}
+            if ig["kind"] == "intraday": starts.append(ig["t"])
+        at = sorted(starts)[len(starts) // 2] if starts else open_t + 5400
+        ms = [m for m in (premove.measure(bars.get(s) or [], at, open_t, adv.get(s), prev_close(s)) for s in ctrl) if m]
+        if self.disc and flags:
+            closes = {}
+            for sym, f in flags.items():
+                after = [b for b in bars.get(sym) or [] if b["t"] + 300 > f["t"] and b["t"] < close_t]
+                if after: closes[sym] = (after[-1]["c"], max(b["h"] for b in after))
+            self.disc.score(day, closes)
+        return {"n": len(ms), "at": at, "symbols": ctrl, "ms": ms}
 
     def load(self):
         try: return json.loads(self.path.read_text())
@@ -85,7 +180,7 @@ class Missed:
         day = datetime.fromtimestamp(now, timezone.utc).strftime("%Y-%m-%d")
         syms = self.gainers()
         if not syms: return None
-        daily = self.bars(syms, now - 5 * 86400, "1Day")
+        daily = self.bars(syms, now - 40 * 86400, "1Day")
         moves = []
         for s, b in daily.items():
             b = [x for x in b if isinstance(x.get("c"), (int, float))]
@@ -105,6 +200,8 @@ class Missed:
             try: self.day_two(prev, day, now)
             except Exception as e: self.log(f"Missed movers problem: day two: {type(e).__name__} {e}")
         rec = {"date": day, "rows": rows, "trend": round(sum(r["trend"]["pnl"] for r in rows), 2), "spike": round(sum(r["spike"]["pnl"] for r in rows), 2)}
+        try: rec["control"] = self.autopsy(day, now, rows, moves, daily, prev)
+        except Exception as e: self.log(f"Missed movers problem: autopsy: {type(e).__name__} {e}")
         with self.lock:
             d = self.load()
             if prev and prev.get("day2"):
@@ -203,5 +300,6 @@ class Missed:
         late = [r for r in two if r.get("after60") is not None]
         cn, cr = [r for r in late if r.get("cont")], [r for r in late if not r.get("cont")]
         day2["cont"] = {"n": len(cn), "after60": avg(cn, "after60")}; day2["cont_rest"] = {"n": len(cr), "after60": avg(cr, "after60")}
-        return {"day2": day2, "latest": days[-1] if days else None,
+        return {"day2": day2, "latest": days[-1] if days else None, "fingerprint": fingerprint(days),
+                "early": self.disc.summary() if self.disc else None,
                 "ten": {"days": len(days), "trend": round(sum(x["trend"] for x in days), 2), "spike": round(sum(x["spike"] for x in days), 2)}}

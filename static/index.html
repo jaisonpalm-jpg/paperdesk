@@ -289,6 +289,11 @@ body:not(.resultsview) .resultsonly{display:none!important}body.resultsview .mai
 <h3 class="subh">Day two</h3>
 <div class="small mute">The next session for each of those gainers: the gap at the open, the move from 10:00 to the close (after the half hour a morning pick has to wait), and the whole day from the earlier close. "Picked" means the morning check chose to watch it.</div>
 <div class="rscroll"><table class="rtable" id="day2table"></table></div><div class="small" id="day2verdict" role="status"></div>
+<h3 class="subh">Before the move</h3>
+<div class="small mute">For each of the day's gainers: when its run started, what the 30 minutes before looked like, and which way of finding stocks missed it and why. Relative volume is volume so far vs a normal day by that time; money flow runs −1 to +1 (above 0, buyers in control); buying pressure is the share of volume in bars that closed up; acceleration is the last 15 minutes' move minus the 15 before. Busy stocks that didn't move are measured the same way at the same time, so a pattern only counts if movers show it and non-movers don't.</div>
+<div id="premovers" class="col"></div>
+<div class="rscroll"><table class="rtable" id="fingertable"></table></div><div class="small" id="fingerverdict" role="status"></div>
+<div class="small" id="earlynote" role="status"></div>
 <h3 class="subh">Short scout</h3>
 <div class="small mute">At 10:05 am and 1:00 pm Eastern, plain code checks the day's biggest decliners for weak signs (below VWAP, below the opening range, a gap down, a failed breakout, weaker than SPY, a downgrade or bad filing); the Desk Lead picks at most two a day. Picks go on the stock desk and the short list, which the "Team shorts" account above trades: $500 at most a short, a 1.5% stop, nothing held overnight or into earnings.</div>
 <div id="scoutlist" class="col"></div>
@@ -1086,7 +1091,7 @@ $('recapbtn').onclick=async()=>{const b=$('recapbtn');b.disabled=true;b.textCont
 async function loadScore(){try{const r=await fetch('api/scoreboard?d='+encodeURIComponent(deskName));if(!r.ok)throw 0;renderScore(await r.json())}catch(e){}
   try{const r=await fetch('api/decisions?d='+encodeURIComponent(deskName));if(r.ok)renderDecisions(await r.json())}catch(e){}
   try{const r=await fetch('api/quickscore');if(r.ok)renderQScore(await r.json())}catch(e){}
-  try{const r=await fetch('api/missed');if(r.ok){const o=await r.json();renderMissed(o);renderDay2(o)}}catch(e){}
+  try{const r=await fetch('api/missed');if(r.ok){const o=await r.json();renderMissed(o);renderDay2(o);renderPre(o)}}catch(e){}
   try{const r=await fetch('api/micro');if(r.ok)renderMicro(await r.json())}catch(e){}
   try{const r=await fetch('api/scalp');if(r.ok)renderScalp(await r.json())}catch(e){}
   try{const r=await fetch('api/shortscout');if(r.ok)renderScout(await r.json())}catch(e){}
@@ -1104,6 +1109,25 @@ function renderDecisions(o){const t=$('dectable');t.replaceChildren();
   if(tr)set('dectrust','Team trust: '+tr.level+' (sizes ×'+tr.mult+(tr.boost?', ×1.5 more at 85+ confidence':'')+'). Earned from its own buys, scored four hours on: '+tr.good+' rose past fees, '+tr.bad+' fell past them'+(tr.rate!=null?' ('+pc(tr.rate)+' hit rate)':'')+'. '+
     ({new:'It needs '+Math.max(0,15-tr.n)+' more scored buys before trust can change.',cold:'Its buys have been missing, so sizes are halved until the hit rate is back over 40%.',earned:'Over 60% with 10+ calls at 80+ confidence makes it proven (×2.5).',proven:'Its record has earned the largest sizes, up to the $5,000 order limit.'}[tr.level]));
   $('decmisses').replaceChildren(...(o.misses.length?[el('div','Biggest moves it held through (four hours):','small')].concat(o.misses.map(m=>el('div',m.symbol+' +'+(m.move*100).toFixed(1)+'% after '+new Date(m.t*1000).toLocaleString([],{weekday:'short',hour:'numeric',minute:'2-digit'})+'. It said: '+m.why,'small mute'))):[]))}
+function renderPre(o){const L=o.latest,pc=(x,d=1)=>x==null?'–':(x>=0?'+':'')+(x*100).toFixed(d)+'%',hmT=t=>new Date(t*1000).toLocaleTimeString([],{hour:'numeric',minute:'2-digit',timeZone:'America/New_York'});
+  const box=$('premovers');box.replaceChildren();
+  const rows=(L&&L.rows||[]).filter(r=>r.pre);
+  if(!rows.length)box.append(el('div','Fills in after the close: the first record comes from today\'s session.','small mute'));
+  rows.forEach(r=>{const p=r.pre,m=p.m||{},d=document.createElement('details');
+    d.append(el('summary',`${r.symbol} ${pc(r.change)} · ${p.kind==='gap'?'gapped up before the open':'run started '+hmT(p.t)+' ET'} at ${Number(p.price).toFixed(2)} · ${pc(p.after)} from there to the close`,'small'));
+    if(p.kind==='intraday')d.append(el('div',`The 30 minutes before: volume ${m.rvol==null?'–':m.rvol.toFixed(1)+'x'} normal · money flow ${m.cmf>=0?'+':''}${(m.cmf||0).toFixed(2)} · buying pressure ${Math.round((m.upvol||0)*100)}% · acceleration ${pc(m.accel,2)} · the hour before ${pc(m.run_hour)}`+(p.news?` · ${p.news[0]} article${p.news[0]===1?'':'s'} in the 24 hours before`:''),'small'));
+    else d.append(el('div',`Pre-market volume by then: ${m.pm_vol==null?'–':Math.round(m.pm_vol*100)+'% of a normal day'}`+(p.news?` · ${p.news[0]} article${p.news[0]===1?'':'s'} in the 24 hours before`:''),'small'));
+    const ul=document.createElement('ul');ul.style.margin='4px 0';ul.style.paddingLeft='18px';(p.why||[]).forEach(w=>{const li=document.createElement('li');li.className='small mute';li.textContent=w;ul.append(li)});d.append(ul);box.append(d)});
+  const F=o.fingerprint,t=$('fingertable');t.replaceChildren();
+  if(!F||!F.movers.n){set('fingerverdict',F&&F.gaps?`So far ${F.gaps} gainer${F.gaps>1?'s':''} gapped up before the open; the comparison below needs runs that started during the session.`:'');}
+  else{const head=document.createElement('thead'),hr=document.createElement('tr');['Before the run','Movers','Non-movers','Movers passing','Non-movers passing'].forEach(h=>{const th=document.createElement('th');th.textContent=h;hr.append(th)});head.append(hr);t.append(head);
+    const body=document.createElement('tbody'),M=F.movers,C=F.control,P=x=>x==null?'–':Math.round(x*100)+'%';
+    [['Relative volume (2x+)','rvol',x=>x==null?'–':x.toFixed(1)+'x'],['Money flow (+0.15+)','cmf',x=>x==null?'–':(x>=0?'+':'')+x.toFixed(2)],['Buying pressure (60%+)','upvol',x=>P(x)],['Acceleration (above 0)','accel',x=>pc(x,2)],['The hour before','run_hour',x=>pc(x)],['Whole early test','all',null]].forEach(([l,k,f])=>{
+      const tr=document.createElement('tr');[l,f?f(M[k]):'',f?f(C[k]):'',M.pass[k]!=null&&k!=='run_hour'?P(M.pass[k]):'',C.pass&&C.pass[k]!=null&&k!=='run_hour'?P(C.pass[k]):''].forEach(x=>{const td=document.createElement('td');td.textContent=x;tr.append(td)});body.append(tr)});t.append(body);
+    const sep=C.n&&M.pass.all!=null&&C.pass.all!=null?M.pass.all-C.pass.all:null;
+    set('fingerverdict',`${M.n} runs that started during the session vs ${C.n} busy stocks that didn't move`+(F.gaps?`; ${F.gaps} more gapped up before the open (only overnight news or the pre-market can catch those)`:'')+'. '+(M.n<20?'Under 20 runs: too early to trust any pattern. ':sep>=0.3&&C.pass.all<=0.2?'The early test separates movers from non-movers: worth letting it add stocks. ':sep>0.1?'The early test catches movers more often than non-movers, but not by much yet. ':'The early test doesn\'t separate movers from non-movers yet: look at which single number does. '))}
+  const E=o.early;set('earlynote',E?('Early scanner (logs only, never adds or trades): '+(E.today.length?'today flagged '+E.today.map(x=>`${x.symbol} at ${hmT(x.t)} (${Number(x.price).toFixed(2)})`).join(', ')+'. ':'nothing flagged today yet. ')+(E.n?`So far ${E.n} flags over ${E.days} day${E.days>1?'s':''}: ${E.up} went on higher to the close, ${pc(E.avg)} on average from the flag.`:'')):'');
+}
 function renderMissed(o){const t=$('missedtable');t.replaceChildren();const L=o.latest;
   if(!L){set('missedverdict','First check runs after today\'s close (about 4:15 pm Eastern).');return}
   const head=document.createElement('thead'),hr=document.createElement('tr');['Stock','Day','Watched','Trend','Spike'].forEach(h=>{const th=document.createElement('th');th.textContent=h;hr.append(th)});head.append(hr);t.append(head);
