@@ -24,6 +24,7 @@ import tsa as tsa_mod
 from autopilot import Autopilot
 import clock
 import coins
+import microfut
 import catalysts
 import setups
 import newsaudit
@@ -647,7 +648,7 @@ def remove_market(desks, text):
     return ""
 
 
-def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, alerts=None, replays=None, leaders=None, feed=None, predict=None, shadows=None, lock=None, autopilot=None, spikes=None, missed=None, dips=None, shorts=None, copier=None, audit=None):
+def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, alerts=None, replays=None, leaders=None, feed=None, predict=None, shadows=None, lock=None, autopilot=None, spikes=None, missed=None, dips=None, shorts=None, copier=None, audit=None, micro=None):
     desks = desks if isinstance(desks, dict) else {"crypto": desks}  # name -> Desk; the first is the default page
     secret = hashlib.sha256(("desk|" + (os.environ.get("SESSION_SECRET") or password or "")).encode()).digest()
     fails = {}  # client address -> times of recent wrong passwords
@@ -751,6 +752,8 @@ def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, a
             elif self.path == "/api/news" and feed:
                 self.send(200, json.dumps({**feed.snapshot(), "bot_on": bool(team and team.is_on("news")), "configured": bool(team and team.configured()),
                                              "audit": audit.report() if audit else None}).encode())
+            elif self.path == "/api/micro" and micro:
+                self.send(200, json.dumps(micro.view()).encode())
             elif self.path == "/api/leaders" and leaders:
                 self.send(200, json.dumps(leaders.snapshot()).encode())
             elif self.path == "/api/replay" and replays:
@@ -1117,7 +1120,25 @@ def main():
             time.sleep(60)
 
     threading.Thread(target=autopilot_loop, daemon=True).start()
-    serve(desks, port, watch, password, host, team, alerts, replays, Leaders(STORE / "leaders.json"), feed, predict, shadows, Lock(STORE / "lockin.json"), autopilot, spikes, missed, dips, shorts, copier, audit).serve_forever()
+    micro = microfut.Micro(STORE / "micro.json", momentum_agent)
+
+    def micro_loop():
+        """Once a minute in stock hours: price the four funds (from the stock desk when it already has a fresh quote) and feed the micro account."""
+        while True:
+            now = time.time()
+            if stock_keys() and microfut.session(now):
+                for c in microfut.CONTRACTS.values():
+                    sym = c["proxy"]
+                    try:
+                        m = desks["stocks"].markets.get(sym) if "stocks" in desks else None
+                        if not m or now - m.get("time", 0) > 90: m = fetch_market(sym)
+                        micro.tick(sym, m, now)
+                    except Exception as e:
+                        print(f"Micro futures problem: {sym}: {type(e).__name__} {e}")
+            time.sleep(60)
+
+    threading.Thread(target=micro_loop, daemon=True).start()
+    serve(desks, port, watch, password, host, team, alerts, replays, Leaders(STORE / "leaders.json"), feed, predict, shadows, Lock(STORE / "lockin.json"), autopilot, spikes, missed, dips, shorts, copier, audit, micro).serve_forever()
 
 
 if __name__ == "__main__":

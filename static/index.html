@@ -269,7 +269,10 @@ body:not(.resultsview) .resultsonly{display:none!important}body.resultsview .mai
 <div class="rscroll"><table class="rtable" id="missedtable"></table></div><div class="small" id="missedverdict" role="status"></div>
 <h3 class="subh">Day two</h3>
 <div class="small mute">The next session for each of those gainers: the gap at the open, the move from 10:00 to the close (after the half hour a morning pick has to wait), and the whole day from the earlier close. "Picked" means the morning check chose to watch it.</div>
-<div class="rscroll"><table class="rtable" id="day2table"></table></div><div class="small" id="day2verdict" role="status"></div></section>
+<div class="rscroll"><table class="rtable" id="day2table"></table></div><div class="small" id="day2verdict" role="status"></div>
+<h3 class="subh">Micro futures</h3>
+<div class="small mute" id="micronote">A separate $10,000 paper account trading one micro contract at a time on the trend rule's signals. There is no free licensed futures feed, so each contract is priced from the fund that tracks the same market (SPY for MES, QQQ for MNQ, DIA for MYM, GLD for MGC); dollar figures are close, not exact. Stock hours only, flat by 3:55 pm, a 1% stop, margin roughly at exchange levels (brokers vary) with at most half the account in use. "Same in fund" scores the same trades in the plain fund at $2,000 a trade, to show what the leverage did.</div>
+<div class="rscroll"><table class="rtable" id="microtable"></table></div><div class="small" id="microverdict" role="status"></div></section>
 <section class="card col resultsonly perfcard" id="perfcard" aria-label="Performance"><div class="row"><h2>Performance</h2><span class="small mute" id="perfnote"></span></div>
 <div class="ptiles" id="ptiles"></div><div class="small tip" id="ptip" hidden></div><div class="small mute">Tap any number to see what it means. A round trip is a buy followed by selling all of it.</div>
 <svg id="curve" viewBox="0 0 300 90" preserveAspectRatio="none" role="img" aria-label="Account value over time, with what holding would have been worth" hidden></svg>
@@ -983,7 +986,8 @@ $('recapbtn').onclick=async()=>{const b=$('recapbtn');b.disabled=true;b.textCont
 async function loadScore(){try{const r=await fetch('api/scoreboard?d='+encodeURIComponent(deskName));if(!r.ok)throw 0;renderScore(await r.json())}catch(e){}
   try{const r=await fetch('api/decisions?d='+encodeURIComponent(deskName));if(r.ok)renderDecisions(await r.json())}catch(e){}
   try{const r=await fetch('api/quickscore');if(r.ok)renderQScore(await r.json())}catch(e){}
-  try{const r=await fetch('api/missed');if(r.ok){const o=await r.json();renderMissed(o);renderDay2(o)}}catch(e){}}
+  try{const r=await fetch('api/missed');if(r.ok){const o=await r.json();renderMissed(o);renderDay2(o)}}catch(e){}
+  try{const r=await fetch('api/micro');if(r.ok)renderMicro(await r.json())}catch(e){}}
 function renderDecisions(o){const t=$('dectable');t.replaceChildren();
   const head=document.createElement('thead'),hr=document.createElement('tr');['','1 hour later','4 hours later'].forEach(x=>{const th=document.createElement('th');th.textContent=x;hr.append(th)});head.append(hr);t.append(head);
   const body=document.createElement('tbody'),H=o.horizons;
@@ -1010,6 +1014,12 @@ function tsaBacktest(b){
   const rows=b.rows.filter(r=>r.known>=2&&r.n).map(r=>`${r.known} days known: misses by ${pc(r.rms)} typically, leans ${r.bias>=0?'high':'low'} ${pc(Math.abs(r.bias))}`+(r.holiday_n?` (holiday weeks ${pc(r.holiday_rms)}${r.holiday_ok?'':', skipped'})`:''));
   return `Backtest over ${b.weeks} past weeks, comparing with ${m}: `+rows.join('; ')+'. '+(b.min_known?`So it bets only with ${b.min_known} or more days known, corrects for the lean, and uses the measured miss instead of an assumed one. `:'No number of known days was reliable enough (a typical miss under 2%), so it places no bets. ');
 }
+function renderMicro(o){const t=$('microtable');t.replaceChildren();if(!o)return;
+  const head=document.createElement('thead'),hr=document.createElement('tr');['Contract','Fund','Per $1 of fund','Trades','Futures','Same in fund'].forEach(h=>{const th=document.createElement('th');th.textContent=h;hr.append(th)});head.append(hr);t.append(head);
+  const body=document.createElement('tbody');o.rows.forEach(r=>{const tr=document.createElement('tr');
+    [r.code+(r.open?' (open '+sgn(r.open.pnl)+')':''),r.proxy,'$'+r.per_point,String(r.trades),r.trades?sgn(r.pnl):'–',r.trades?sgn(r.fund):'–'].forEach((x,i)=>{const td=document.createElement('td');td.textContent=x;if((i===4||i===5)&&r.trades)td.className=(i===4?r.pnl:r.fund)>=0?'up':'down';tr.append(td)});body.append(tr)});t.append(body);
+  set('microverdict',o.trades?`Account ${usd(o.equity)} from ${usd(o.start)}; ${o.won} of ${o.trades} trades won. Futures made ${sgn(o.futures_pnl)}; the same trades in the funds made ${sgn(o.fund_pnl)}. Leverage multiplies wins and losses alike: if the funds column is negative, the futures column shows how much faster the same signals lose.`:
+    'No trades yet. It trades only in stock-market hours, once the trend rule has 8 hours of 15-minute prices for a fund.')}
 function renderDay2(o){const t=$('day2table');t.replaceChildren();const v=o.day2,R=v&&v.recent;
   if(!R||!R.rows.length){set('day2verdict','Fills in after the second session: the first day finds the gainers, the next day shows what they did.');return}
   const pc=x=>(x>=0?'+':'')+(x*100).toFixed(1)+'%',head=document.createElement('thead'),hr=document.createElement('tr');
