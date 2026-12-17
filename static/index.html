@@ -95,6 +95,11 @@ input{font:inherit;color:var(--ink);background:var(--soft);border:1px solid var(
 .run .lv-idle .bar{animation:eqi 3.4s ease-in-out infinite}
 .run .lv-busy .bar{animation:eqb .9s ease-in-out infinite}
 .run .bob{animation:bob 2.6s ease-in-out infinite}
+.halo{fill:none;stroke:var(--accent);stroke-width:3}.halo2{fill:var(--accent);opacity:.14}
+.run .halo{transform-box:fill-box;transform-origin:center;animation:halo 1.3s ease-out infinite}
+@keyframes halo{0%{transform:scale(.85);opacity:.9}100%{transform:scale(1.45);opacity:0}}
+.run .bob.work{animation:work .55s ease-in-out infinite}
+@keyframes work{0%,100%{transform:translateY(0) rotate(0)}25%{transform:translateY(-4px) rotate(-5deg)}75%{transform:translateY(-4px) rotate(5deg)}}
 .run .flow{stroke-dasharray:4 14;stroke-linecap:round;animation:flow 1.2s linear infinite}
 .run .ping{transform-box:fill-box;transform-origin:center;animation:ping 2s ease-out infinite}
 .run .eye{transform-box:fill-box;transform-origin:center;animation:blink 4s infinite}
@@ -969,7 +974,8 @@ function drawFloor(){
     if(side==='top')ln=`M${x} ${y+12}L${cl(x)} ${TY}`;else if(side==='bottom')ln=`M${x} ${y-24}L${cl(x)} ${BY}`;else ln=x<150?`M${x+14} 152L${tx0} 152`:`M${x-14} 152L${tx1} 152`;
     sp+=`<path class="flow" d="${ln}" style="stroke:var(--accent)" stroke-width="2"/>`;
     for(let i=0;i<nb;i++)bars+=`<rect class="bar" x="${(-(nb*8-3)/2+i*8).toFixed(1)}" y="-10" width="5" height="20" rx="2.5" style="fill:var(--accent);animation-duration:${(lvl==='busy'?.7+((i*7+k*3)%5)*.15:2.6+((i*7+k*3)%5)*.4).toFixed(2)}s;animation-delay:-${(((i*3+k)%6)*.17).toFixed(2)}s"/>`;
-    nd+=`<g transform="translate(${x.toFixed(1)} ${y})"><g transform="scale(.6)"><g class="bob"><use href="${sleepNow?'#botz':'#bot'}"/></g>${sleepNow&&live(a)?'<g class="zz" transform="translate(16 -34)"><text font-size="10">z</text><text font-size="8" x="5" y="-4">z</text><text font-size="7" x="9" y="-8">z</text></g>':''}</g><text y="${up?-30:32}" text-anchor="middle" font-size="12" style="fill:var(--ink)">${SHORT[a.id]||a.name}</text><g class="lv-${lvl}" transform="translate(0 ${up?-48:48})">${bars}</g><text y="${up?-68:70}" text-anchor="middle" font-size="11" style="fill:var(--mute)">${word}</text></g>`});
+    const act=lvl==='busy'&&!sleepNow;
+    nd+=`<g transform="translate(${x.toFixed(1)} ${y})"><g transform="scale(.6)">${act?'<circle class="halo2" cy="-6" r="36"/><circle class="halo" cy="-6" r="36"/>':''}<g class="bob${act?' work':''}"><use href="${sleepNow?'#botz':'#bot'}"/></g>${sleepNow&&live(a)?'<g class="zz" transform="translate(16 -34)"><text font-size="10">z</text><text font-size="8" x="5" y="-4">z</text><text font-size="7" x="9" y="-8">z</text></g>':''}</g><text y="${up?-30:32}" text-anchor="middle" font-size="12" style="fill:${act?'var(--accent)':'var(--ink)'};font-weight:${act?700:400}">${SHORT[a.id]||a.name}</text><g class="lv-${lvl}" transform="translate(0 ${up?-48:48})">${bars}</g><text y="${up?-68:70}" text-anchor="middle" font-size="11" style="fill:var(--mute)">${word}</text></g>`});
   let h=hasLow?314:hasSide?240:210;
   const off=ag.filter(a=>!live(a)).map(a=>SHORT[a.id]||a.name);
   if(off.length){nd+=`<text x="14" y="${h+6}" font-size="11" style="fill:var(--mute)">Off · ${off.join(', ')}</text>`;h+=26}
