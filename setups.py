@@ -106,7 +106,7 @@ class Setups:
         now = self.now()
         with self.lock: hit = self.hist.get(symbol)
         if hit and now - hit[0] < REFRESH: return hit[1]
-        try: closes = [float(c[4]) for c in self.fetch(symbol, now - HISTORY_DAYS * 86400, now)]
+        try: closes = [float(c[4]) for c in self.fetch(symbol, now - HISTORY_DAYS * 86400, now - 120)]   # OANDA refuses an end time in the future; a little slack
         except Exception as e:
             self.log(f"Setup record problem: {symbol}: {type(e).__name__} {e}"); closes = hit[1] if hit else []
         with self.lock: self.hist[symbol] = (now, closes)
