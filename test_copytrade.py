@@ -95,3 +95,32 @@ class BoardTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class QuietTests(unittest.TestCase):
+    def setUp(self):
+        self.w = FakeWatch()
+        self.longs = Desk(":memory:", copytrade.agent, "Copy longs", ["BTC/USD", "SOL/USD"]); self.shorts = Desk(":memory:", copytrade.agent, "Copy shorts", ["BTC/USD", "SOL/USD"])
+        for d in (self.longs, self.shorts): copytrade.fund(d)
+        self.c = copytrade.Copier(self.w, self.longs, self.shorts)
+        m = market("BTC/USD", 100.0, T0); self.longs.markets["BTC/USD"] = m; self.shorts.markets["BTC/USD"] = short.flip(m)
+        self.w.rows = [fill(T0 - 900, "Open Long")]; self.c.step(T0)
+
+    def test_closing_what_was_never_copied_says_nothing(self):
+        self.w.rows.append(fill(T0 + 30, "Close Long", coin="SOL")); self.w.rows.append(fill(T0 + 31, "Close Short", coin="BTC"))
+        self.c.step(T0 + 60); self.assertEqual(self.c.view()["last"], [])
+
+    def test_a_coin_the_desk_no_longer_prices_is_named_plainly(self):
+        self.w.rows.append(fill(T0 + 30, "Open Long", coin="SOL")); self.c.step(T0 + 60)
+        self.assertIn("SOL is not on your Crypto desk right now", self.c.view()["last"][0]["text"])
+
+
+class OwnLimitsTests(unittest.TestCase):
+    def test_the_short_account_keeps_its_stop(self):
+        import teamshort
+        live = Desk(":memory:", lambda c, h: {"action": "HOLD", "usd": 0, "why": "-"}, "t", ["BTC/USD"]); live.put("limits", {"stop_loss": 0.03})
+        ts = Desk(":memory:", symbols=["BTC/USD"]); teamshort.fund(ts)
+        follow(live, ts, short.flip(market("BTC/USD", 100.0, T0)), now=T0, own_limits=True)
+        self.assertEqual(ts.limit("stop_loss"), 0.015)
+        follow(live, ts, short.flip(market("BTC/USD", 100.0, T0 + 60)), now=T0 + 60)
+        self.assertEqual(ts.limit("stop_loss"), 0.03); teamshort.fund(ts); self.assertEqual(ts.limit("stop_loss"), 0.015)

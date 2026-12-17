@@ -71,6 +71,7 @@ class Copier:
         verb = ("opened a " if what == "open" else "closed a ") + side
         if self.alert and what == "open": self.alert("watch", f"{label} {verb} on {r['coin']}", f"${r['usd']:,.0f} at {r['px']:,.4g}.")
         note = lambda why: st["last"].insert(0, {"t": now, "text": why}) or st.__setitem__("last", st["last"][:30])
+        if what == "close" and (desk.qty(sym) <= 0 or st["owner"].get(f"{side}|{sym}") != addr): return 0   # nothing of theirs to close: not worth a line
         if sym not in desk.symbols:
             got = self.adder(sym, f"{label} traded it", now) if self.adder and what == "open" else ""
             if got == "added": note(f"{label} {verb} on {r['coin']}: not copied this time; {r['coin']} was just added to your Crypto desk, so their next {r['coin']} trade is copied.")
@@ -78,8 +79,9 @@ class Copier:
             return 0
         if now - r["t"] > FRESH:
             note(f"{label} {verb} on {r['coin']}: not copied, seen {(now - r['t']) / 60:.0f} minutes late."); return 0
-        if sym not in desk.markets:
-            note(f"{label} {verb} on {r['coin']}: not copied, the copy account has no {r['coin']} price yet (it arrives within a minute of the coin going on the desk)."); return 0
+        m = desk.markets.get(sym)
+        if not m or now - m.get("time", 0) > 300:          # the desk has stopped (or not yet started) pricing this coin
+            note(f"{label} {verb} on {r['coin']}: not copied, {r['coin']} is not on your Crypto desk right now."); return 0
         key = f"{side}|{sym}"
         with desk.lock:
             held = desk.qty(sym) > 0

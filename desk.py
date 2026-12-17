@@ -1073,7 +1073,7 @@ def main():
                             print("Dip desk problem:", sym, type(e).__name__, e)
                         try:
                             scoreboard.follow(desk, shorts[k], short.flip(m))   # the short rule sees every price flipped (see short.py)
-                            if k == "stocks": scoreboard.follow(desk, tshort, short.flip(m))   # the team short account, flipped the same way
+                            if k == "stocks": scoreboard.follow(desk, tshort, short.flip(m), own_limits=True)   # keeps its own tighter 1.5% stop   # the team short account, flipped the same way
                         except Exception as e:
                             print("Short desk problem:", sym, type(e).__name__, e)
                         if k == "crypto":

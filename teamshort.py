@@ -22,6 +22,7 @@ FLAT_AT, LAST_OPEN = 15 * 60 + 50, 15 * 60 + 30
 def fund(desk):
     if not desk.get("short_funded", False):
         desk.put("cash", START); desk.put("short_funded", True)
+    if desk.get("limits", {}).get("stop_loss") != STOP:      # restores the 1.5% stop if an earlier version let the stock desk overwrite it
         desk.put("limits", {**desk.get("limits", {}), "stop_loss": STOP})
 
 
