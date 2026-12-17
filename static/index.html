@@ -152,7 +152,7 @@ body:not(.resultsview) .resultsonly{display:none!important}body.resultsview .mai
 <form id="addwallet"><input name="label" placeholder="Nickname" aria-label="Nickname" maxlength="40"><input name="value" placeholder="0x wallet address" aria-label="Wallet address" maxlength="42" required><button class="btn">Follow</button></form>
 <details class="winfo"><summary class="small mute">Public Hyperliquid trades, often leveraged · paper-copy amount</summary>
 <div class="row"><label class="small">Paper-copy amount, dollars<input id="copyusd" type="number" min="1" step="1" value="500" inputmode="decimal" style="width:110px;min-width:0"></label></div>
-<div class="small mute">Includes Invo traders if you have their wallet. A Copy button appears on BTC and ETH trades: it places a paper order on the Crypto desk, through the same risk gate. Short trades can't be copied here.</div></details>
+<div class="small mute">Includes Invo traders if you have their wallet. The Copy button on BTC and ETH longs places your own paper order on the Crypto desk, through the same risk gate. Separately, the copy rule below copies every new long and short automatically.</div></details>
 <div class="small" id="copymsg" role="status"></div>
 <div id="wallets" class="col"></div></section>
 <section class="card" id="copyrulecard"><h2>Copy rule</h2><div class="small mute">Two $10,000 paper accounts copy the wallets you follow, on any market they trade on Hyperliquid (coins and the xyz: stock markets too), priced from Hyperliquid itself: a new long buys $1,000 in the copy-longs account; a short goes to the copy-shorts account. A copy closes when that trader closes, or after 24 hours, and only trades seen within 20 minutes are copied. Results are on the Scoreboard.</div><div class="col" id="copyrule"></div></section>
@@ -860,7 +860,7 @@ async function loadWatch(){
     if(P.length)d.append(el('div','Holding now: '+P.map(p=>p.coin+' '+p.side+' '+money(p.usd)+' from '+p.entry.toLocaleString()+(p.lev?' at '+p.lev+'x':'')+', '+(p.pnl>=0?'+':'−')+money(Math.abs(p.pnl))).join(' · '),'small'));
     d.append(...more(x.rows.slice(0,15).map(r=>{const row=el('div',null,'wline'),txt=el('div');
       txt.append(el('div',`${r.dir} ${r.coin}`,'small'),el('div',`${money(r.usd)} at ${r.px.toLocaleString()} · ${time(r.t)}${r.pnl?' · closed '+(r.pnl>0?'+':'−')+money(Math.abs(r.pnl)):''}`,'small mute'));
-      row.append(txt);const cb=copyButton(r,'w'+(copySeq++));if(cb){if(cb.tagName==='BUTTON')cb.textContent=cb.textContent.replace('Paper-buy','Copy').replace('Paper-sell all','Sell');else cb.textContent='Short: not copyable';row.append(cb)}return row}),5,n=>`Show ${n} more`));
+      row.append(txt);const cb=copyButton(r,'w'+(copySeq++));if(cb&&cb.tagName==='BUTTON'){cb.textContent=cb.textContent.replace('Paper-buy','Copy').replace('Paper-sell all','Sell');row.append(cb)}return row}),5,n=>`Show ${n} more`));
     return d}):[el('div','No wallets followed yet. Follow one above, or from Top traders.','small mute')]));
   const pct=v=>(v>=0?'+':'−')+Math.abs(v*100).toFixed(1)+'%';
   const rows=w.copy.rows.map(c=>{const box=el('div',null,'inset item');box.append(el('strong',c.name));
