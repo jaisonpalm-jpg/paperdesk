@@ -230,7 +230,7 @@ body:not(.resultsview) .resultsonly{display:none!important}body.resultsview .mai
 <div class="stats">
 <div class="card statbal"><div class="small mute">Paper balance</div><div class="big" id="equity">–</div><div id="sub" hidden></div></div>
 <div class="card"><div class="small mute" id="sname">BTC-USD</div><div class="big" id="price">–</div></div>
-<div class="card"><div class="small mute">Today (UTC)</div><div class="big" id="today">–</div></div>
+<div class="card"><div class="small mute">Today (Eastern)</div><div class="big" id="today">–</div></div>
 <div class="card"><div class="small mute" id="holdlabel">Vs holding BTC</div><div class="big" id="hold">–</div></div>
 <div class="card"><div class="small mute">Exposure / limit</div><div class="big" id="exp">–</div></div>
 </div>
@@ -433,7 +433,7 @@ const CHAT_ORDER=['scout','news','chart','setup','skeptic','riskai'];
 function renderStrip(s){const d=s.daily;if(!d)return;
   const p=(n,w)=>n+' '+w+(n===1?'':'s');
   const t=s.today==null?'':' · '+(s.today>=0?'+':'−')+'$'+Math.abs(Math.round(s.today)).toLocaleString()+' today';
-  set('stripline',s.halted?'Team halted by you. Nothing is trading.':d.decisions?p(d.decisions,'decision')+' · '+p(d.filled,'order')+' filled · '+d.blocked+' blocked'+t:'No decisions yet today (UTC). The team decides once per 15-minute candle.')}
+  set('stripline',s.halted?'Team halted by you. Nothing is trading.':d.decisions?p(d.decisions,'decision')+' · '+p(d.filled,'order')+' filled · '+d.blocked+' blocked'+t:'No decisions yet today (Eastern time). The team decides once per 15-minute candle.')}
 function renderChat(list){
   const box=$('chat');if(!box)return;
   set('chatnote',list&&list.length?list.length+' latest':'');

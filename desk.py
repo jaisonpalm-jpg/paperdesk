@@ -22,6 +22,7 @@ import copytrade
 import newspicks
 import tsa as tsa_mod
 from autopilot import Autopilot
+import clock
 import coins
 import catalysts
 import setups
@@ -292,10 +293,10 @@ class Desk:
             blocked = self.risk_check(action, usd, now, sym)
             if blocked:
                 verdict = "Blocked: " + blocked
-                day = datetime.fromtimestamp(now, timezone.utc).strftime("%Y-%m-%d")
+                day = clock.day(now)
                 if blocked == "daily loss stop" and self.alert and self.get("loss_alert", "") != day:  # once a day, not every candle
                     self.put("loss_alert", day)
-                    self.alert("risk", f"Daily loss stop reached ({sym.replace('/USD', '')} desk)", "New buys are blocked until tomorrow (UTC). Exit rules still run.")
+                    self.alert("risk", f"Daily loss stop reached ({sym.replace('/USD', '')} desk)", "New buys are blocked until midnight Eastern. Exit rules still run.")
             else:
                 m = self.markets[sym]
                 cash, btc, _ = self.account(sym)
@@ -416,7 +417,7 @@ class Desk:
             self.markets[sym] = market
             self.put("lastbid|" + sym, market["bid"])
             equity = self.account(sym)[2]
-            day = datetime.fromtimestamp(now, timezone.utc).strftime("%Y-%m-%d")
+            day = clock.day(now)
             if self.get("day", "") != day:
                 self.put("day", day); self.put("day_start", equity)
             if sym == self.symbols[0] and self.get("base", None) is None and market["bid"] > 0:
@@ -455,7 +456,7 @@ class Desk:
         """A decision between candles because a headline just broke. Same team, same risk gate, same exit rules; it only changes when the team looks.
         Returns True if a decision was made."""
         now = now or time.time()
-        day = datetime.fromtimestamp(now, timezone.utc).strftime("%Y-%m-%d")
+        day = clock.day(now)
         if not self.decide_lock.acquire(blocking=False): return False  # a decision is already under way; the next headline can ask again
         try:
             with self.lock:
@@ -573,9 +574,9 @@ class Desk:
         return out
 
     def daily(self, now=None):
-        """What the team did since UTC midnight, across every market: decisions made, orders filled, orders the gate blocked. Manual orders are not the team's and are left out."""
+        """What the team did since midnight New York time, across every market: decisions made, orders filled, orders the gate blocked. Manual orders are not the team's and are left out."""
         now = now or time.time()
-        t0 = now - now % 86400
+        t0 = clock.midnight(now)
         q = lambda extra: self.db.execute("SELECT COUNT(*) FROM log WHERE t >= ? AND why NOT LIKE 'Manual order%'" + extra, (t0,)).fetchone()[0]
         return {"decisions": q(""), "filled": q(" AND verdict = 'Filled on paper' AND action != 'HOLD'"), "blocked": q(" AND verdict LIKE 'Blocked%'")}
 

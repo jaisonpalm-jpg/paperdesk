@@ -28,10 +28,11 @@ class ChatTests(unittest.TestCase):
 
 
 class DailyTests(unittest.TestCase):
-    def test_daily_counts_team_decisions_fills_and_blocks_since_utc_midnight_and_skips_manual(self):
+    def test_daily_counts_team_decisions_fills_and_blocks_since_eastern_midnight_and_skips_manual(self):
         from desk import Desk
         d = Desk(":memory:", lambda *a, **k: {"action": "HOLD", "usd": 0, "why": "-"}, "x", ["BTC/USD"])
-        now = 1_800_000_000.0; mid = now - now % 86400
+        import clock
+        now = 1_800_000_000.0; mid = clock.midnight(now)
         d.log(mid - 10, "BUY", 100, 1, "yesterday", "Filled on paper", "BTC/USD")
         d.log(mid + 10, "HOLD", 0, 1, "wait", "No order", "BTC/USD")
         d.log(mid + 20, "BUY", 100, 1, "go", "Filled on paper", "BTC/USD")
@@ -43,3 +44,13 @@ class DailyTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ClockTests(unittest.TestCase):
+    def test_the_day_turns_at_midnight_new_york_time(self):
+        import clock
+        winter = 1_800_000_000.0                      # 2027-01-15 08:00 UTC = 03:00 Eastern
+        self.assertEqual(clock.day(winter), "2027-01-15"); self.assertEqual(winter - clock.midnight(winter), 3 * 3600)
+        self.assertEqual(clock.day(winter - 4 * 3600), "2027-01-14")   # 04:00 UTC is still 11 pm the evening before
+        summer = 1_784_000_000.0                       # 2026-07-14 03:33 UTC = 23:33 Eastern the 13th (daylight time)
+        self.assertEqual(clock.day(summer), "2026-07-13")

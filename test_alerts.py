@@ -78,7 +78,7 @@ class HookTests(unittest.TestCase):
 
     def test_daily_loss_stop_alerts_once_a_day(self):
         d, got = self.desk(buyer(2000))
-        d.put("day", time.strftime("%Y-%m-%d", time.gmtime())); d.put("day_start", 200_000)  # equity is already far below the day's start
+        import clock; d.put("day", clock.day(time.time())); d.put("day_start", 200_000)  # equity is already far below the day's start
         for bar in (1, 2, 3): d.tick(market(bar=bar))
         self.assertEqual([g[0] for g in got], ["risk"])
 

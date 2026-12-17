@@ -3,6 +3,7 @@
 Each market is a yes/no question. A YES share costs between 0 and 1 dollars and pays 1 dollar if the answer turns out yes, otherwise nothing.
 The price is the crowd's probability. Nothing here can place a real bet: it only reads public odds and keeps its own paper money.
 """
+import clock
 import json
 import math
 import re
@@ -619,7 +620,7 @@ class Predict:
     # --- the rule bettor for the short markets ---
     def rule_state(self):
         st = self.book.get("rule", {})
-        day = datetime.fromtimestamp(self.now(), timezone.utc).strftime("%Y-%m-%d")
+        day = clock.day(self.now())
         return {"on": st.get("on", True), "day": day, "n": st.get("n", 0) if st.get("day") == day else 0, "seen": st.get("seen", [])[-300:], "paused": st.get("paused", ""), "since": st.get("since", 0)}
 
     def set_rule(self, on):
@@ -744,7 +745,7 @@ class Predict:
     def check_pause(self, kind, key, prefix, st, now):
         """Pause a rule that keeps losing. Returns True if it just paused."""
         done = [b for b in self.book.bets("done", 60) if b["market"].startswith(kalshi.PREFIX) and str(b.get("why", "")).startswith(prefix)]
-        day0 = now - now % 86400
+        day0 = clock.midnight(now)
         why = tuning.pause_reason(done, day0, st.get("since", 0))
         if not why: return False
         st["on"], st["paused"] = False, why
@@ -798,7 +799,7 @@ class Predict:
     # --- the temperature bettor ---
     def weather_state(self):
         st = self.book.get("wx", {})
-        day = datetime.fromtimestamp(self.now(), timezone.utc).strftime("%Y-%m-%d")
+        day = clock.day(self.now())
         return {"on": st.get("on", True), "day": day, "n": st.get("n", 0) if st.get("day") == day else 0, "seen": st.get("seen", [])[-300:], "paused": st.get("paused", ""), "since": st.get("since", 0)}
 
     def set_weather(self, on):
@@ -856,7 +857,7 @@ class Predict:
     # --- the stock index bettor ---
     def index_state(self):
         st = self.book.get("idx", {})
-        day = datetime.fromtimestamp(self.now(), timezone.utc).strftime("%Y-%m-%d")
+        day = clock.day(self.now())
         return {"on": st.get("on", True), "day": day, "n": st.get("n", 0) if st.get("day") == day else 0, "seen": st.get("seen", [])[-300:], "paused": st.get("paused", ""), "since": st.get("since", 0)}
 
     def set_index(self, on):
@@ -898,7 +899,7 @@ class Predict:
 
     def tsa_state(self):
         st = self.book.get("tsarule", {})
-        day = datetime.fromtimestamp(self.now(), timezone.utc).strftime("%Y-%m-%d")
+        day = clock.day(self.now())
         return {"on": st.get("on", True), "day": day, "n": st.get("n", 0) if st.get("day") == day else 0, "seen": st.get("seen", [])[-300:]}
 
     def set_tsa(self, on):
@@ -927,7 +928,7 @@ class Predict:
 
     def fx_state(self):
         st = self.book.get("fxrule", {})
-        day = datetime.fromtimestamp(self.now(), timezone.utc).strftime("%Y-%m-%d")
+        day = clock.day(self.now())
         return {"on": st.get("on", True), "day": day, "n": st.get("n", 0) if st.get("day") == day else 0, "seen": st.get("seen", [])[-300:]}
 
     def set_fx(self, on):
@@ -991,7 +992,7 @@ class Predict:
     # --- the team looks at the busiest markets by itself ---
     def scan_state(self):
         st = self.book.get("scan", {})
-        day = datetime.fromtimestamp(self.now(), timezone.utc).strftime("%Y-%m-%d")
+        day = clock.day(self.now())
         return {"on": st.get("on", True), "last": st.get("last", 0), "day": day, "n": st.get("n", 0) if st.get("day") == day else 0, "found": st.get("found", 0)}
 
     def set_scan(self, on):
