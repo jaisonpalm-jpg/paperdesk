@@ -65,9 +65,9 @@ svg{display:block;width:100%}
 .tabbar{display:none}
 #aboutpage,#watch,#settings,#newspage,#predictpage{display:none;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;align-items:start}
 body.aboutview #aboutpage,body.watching #watch,body.settingsview #settings,body.newsview #newspage,body.predictview #predictpage{display:grid}body.aboutview .layout,body.watching .layout,body.settingsview .layout,body.newsview .layout,body.predictview .layout{display:none}
-#deskbar{display:flex;gap:12px;flex-wrap:wrap;align-items:center}#symbols button{flex-direction:column;align-items:flex-start;gap:0;min-height:48px;padding:4px 16px}
+#deskbar{display:flex;gap:12px;flex-wrap:wrap;align-items:center}.heatcard{padding:10px 12px;display:flex;flex-direction:column;gap:6px}.heatrow{display:grid;grid-template-columns:repeat(auto-fill,minmax(84px,1fr));gap:5px}.heatrow:empty{display:none}.htile{position:relative;border:0;border-radius:10px;padding:5px 9px;min-width:64px;text-align:left;cursor:pointer;color:#fff;font:inherit;line-height:1.15}.htile b{display:block;font-size:12px}.htile span{font-size:11px;opacity:.95}.htile.on{outline:2px solid var(--ink);outline-offset:1px}.htile.tadd{box-shadow:inset 0 0 0 1.5px rgba(255,255,255,.7)}.htile i{position:absolute;top:4px;right:5px;width:6px;height:6px;border-radius:50%;background:#fff}.htile.sec{cursor:default;min-width:76px}@media(max-width:700px){.heatrow{display:flex;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}.heatrow::-webkit-scrollbar{display:none}.htile{flex:none}}#symbols button{flex-direction:column;align-items:flex-start;gap:0;min-height:48px;padding:4px 16px}
 #symbols button small{font-weight:500;color:var(--mute)}#deskbar>*{min-width:0;max-width:100%}#symbols{overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch}#symbols::-webkit-scrollbar{display:none}#symbols button{flex:none}
-body.aboutview #deskbar,body.watching #deskbar,body.settingsview #deskbar,body.newsview #deskbar,body.predictview #deskbar{display:none}
+body.aboutview #deskbar,body.watching #deskbar,body.settingsview #deskbar,body.newsview #deskbar,body.predictview #deskbar,body.aboutview .heatcard,body.watching .heatcard,body.settingsview .heatcard,body.newsview .heatcard,body.predictview .heatcard,body.resultsview .heatcard,body.agentsview .heatcard{display:none!important}
 #settings .card{display:flex;flex-direction:column;gap:12px}#settings label{display:flex;flex-direction:column;gap:4px;font-size:13px}#settings .fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}#settings input{width:100%}#settings a{color:var(--accent)}#settings a.btn{color:var(--ink);text-decoration:none}#capform2{display:flex;gap:8px;align-items:flex-end}#capform2 label{flex:1}
 #chat .msg{margin-top:6px;font-size:14px;line-height:1.4;overflow-wrap:anywhere}.tag.bad{border-color:var(--down);color:var(--down)}
 #newspage .card,#predictpage .card{display:flex;flex-direction:column;gap:12px;grid-column:1/-1}#newspage .headline a{color:var(--ink);font-weight:600;text-decoration:none}#newspage .headline a:hover{text-decoration:underline}.tag{display:inline-block;padding:1px 8px;border-radius:999px;background:var(--soft);border:1px solid var(--line);font-size:11px;font-weight:600}
@@ -114,7 +114,7 @@ body:not(.journalview) .journalonly,body:not(.calview) .calonly{display:none!imp
 .tabbar{display:flex;position:fixed;left:12px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom));background:var(--card);border:1px solid var(--line);border-radius:999px;box-shadow:var(--shadow);z-index:2}
 .tabbar a{flex:1;justify-content:center;font-weight:600;padding:0 2px;font-size:12.5px}.tabbar button{flex:1;background:none;border:0;color:var(--ink);font:inherit;font-weight:600;font-size:12.5px;min-height:44px;border-radius:999px;cursor:pointer}.tabbar button[aria-current],.tabbar a[aria-current]{color:var(--accent)}#moremenu{position:absolute;right:0;bottom:calc(100% + 8px);background:var(--card);border:1px solid var(--line);border-radius:20px;box-shadow:var(--shadow);padding:6px;min-width:160px;display:grid}#moremenu[hidden]{display:none}#moremenu a{border-radius:14px;padding:0 14px}}
 .side .team{grid-template-columns:1fr;gap:12px}
-@media (max-width:900px){.ticker{order:-1}.strip{order:0}.review{order:1!important}.floorcard{order:2}.balance{order:3}#team .agent{order:4}#deskbar{order:5}.stats{order:6}.chartcard{order:7}.ordercard{order:8}.riskcard{order:9}.scorecard{order:10}.perfcard{order:11}.replaycard{order:12}}
+@media (max-width:900px){.ticker{order:-1}.strip{order:0}.review{order:1!important}.floorcard{order:2}.balance{order:3}#team .agent{order:4}#deskbar{order:5}.heatcard{order:5}.stats{order:6}.chartcard{order:7}.ordercard{order:8}.riskcard{order:9}.scorecard{order:10}.perfcard{order:11}.replaycard{order:12}}
 .stats{grid-template-columns:repeat(5,minmax(0,1fr));gap:14px}.floorcard #halt{margin-top:4px}
 @media (max-width:900px){.stats{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media (max-width:600px){.stats{display:grid!important;grid-template-columns:1fr;order:3!important}.stats .card:not(.statbal){display:none}}
@@ -243,6 +243,7 @@ body:not(.resultsview) .resultsonly{display:none!important}body.resultsview .mai
 <details id="recapold" hidden><summary>Earlier recaps</summary><div id="recapolds" class="col"></div></details><div class="small" id="recapmsg" role="status"></div></section>
 <section class="card col teamonly chatcard" id="chatcard"><div class="row"><h2>Team chat</h2><span class="small mute" id="chatnote"></span></div><div class="small mute">What each bot said before the latest calls on this market, newest first. The Gate's reply is plain code, not a model.</div><div class="small mute" id="resnote" style="margin-top:6px">Latest results</div><div id="results" class="col"></div><div class="small mute" style="margin-top:8px">Latest calls</div><div id="chat" class="col"></div></section>
 <div id="deskbar"><div class="group" role="group" aria-label="Desk" id="desks"></div><div class="group" role="group" aria-label="Market" id="symbols"></div></div>
+<section class="card heatcard" id="heatcard" aria-label="Today's heatmap" hidden><div class="heatrow" id="heat"></div><div class="heatrow" id="heatsec"></div><div class="small mute" id="heatnote"></div></section>
 <div class="stats">
 <div class="card statbal"><div class="small mute">Paper balance</div><div class="big" id="equity">–</div><div id="sub" hidden></div></div>
 <div class="card"><div class="small mute" id="sname">BTC-USD</div><div class="big" id="price">–</div></div>
@@ -526,6 +527,16 @@ function drawBar(s){
   $('symbols').replaceChildren(...s.symbols.map(x=>{const b=el('button',short(x.symbol));b.append(el('small',x.bid?px(x.bid)+(x.open?'':' · closed'):x.note?'needs keys':'…'));
     b.setAttribute('aria-pressed',x.symbol===sym);b.onclick=()=>{sym=x.symbol;state=null;refresh();loadRange()};return b}));
 }
+function heatColor(c){if(c==null)return'#5b6573';const k=Math.min(1,Math.abs(c)/0.03),a=0.35+0.65*k;return c>=0?`rgba(22,163,74,${a})`:`rgba(220,38,38,${a})`}
+async function loadHeat(){if(document.body.classList.contains('watching'))return;let o;try{const r=await fetch('api/heatmap');if(!r.ok)return;o=await r.json()}catch(e){return}
+  const card=$('heatcard');card.hidden=!o.tiles.length;const pc=c=>c==null?'–':(c>=0?'+':'')+(c*100).toFixed(2)+'%';
+  $('heat').replaceChildren(...o.tiles.map(t=>{const b=el('button',null,'htile'+(t.symbol===sym?' on':'')+(t.team?' tadd':''));b.style.background=heatColor(t.change);
+    b.append(el('b',short(t.symbol)),el('span',pc(t.change)));if(t.held)b.append(el('i'));
+    b.title=`${t.symbol}: ${pc(t.change)} today${t.held?' · the desk holds it':''}${t.team?' · added by the team':''}`;
+    b.onclick=()=>{if(t.desk!==deskName){deskName=t.desk;loadStats();loadScore()}sym=t.symbol;state=null;refresh();loadRange();loadHeat()};return b}));
+  $('heatsec').replaceChildren(...o.sectors.map(x=>{const b=el('div',null,'htile sec');b.style.background=heatColor(x.change);b.append(el('b',x.name),el('span',pc(x.change)));b.title=`${x.symbol} (sector fund): ${pc(x.change)} today`;return b}));
+  set('heatnote',o.sectors.length?'Top row: your markets today (dot: held · outline: added by the team). Bottom row: S&P sectors.':'Your markets today. Dot: the desk holds it. Outline: added by the team.')}
+setInterval(()=>{if(!document.hidden)loadHeat()},60000);
 function el(tag,text,cls){const e=document.createElement(tag);if(text!=null)e.textContent=text;if(cls)e.className=cls;return e}
 const day=s=>s?new Date(s+'T00:00').toLocaleDateString([],{month:'short',day:'numeric'}):'?';
 const checked=b=>b.error||(b.at?'Checked '+time(b.at):'Waiting for first check…');
@@ -1291,5 +1302,5 @@ async function postTeam(body){
 }
 $('capform').onsubmit=e=>{e.preventDefault();const v=e.target.elements.cap.value;if(v!=='')postTeam({cap:Number(v)});e.target.reset()};
 loadTeam(true);setInterval(loadTeam,10000);
-refresh();setInterval(refresh,3000);loadStats();setInterval(loadStats,30000);loadScore();setInterval(loadScore,60000);loadLock();setInterval(loadLock,15000);setInterval(()=>{if(location.hash==='#agents')loadAuto()},30000);loadAlerts();setInterval(loadAlerts,15000);loadReplay();setInterval(loadRange,60000);
+refresh();loadHeat();setInterval(refresh,3000);loadStats();setInterval(loadStats,30000);loadScore();setInterval(loadScore,60000);loadLock();setInterval(loadLock,15000);setInterval(()=>{if(location.hash==='#agents')loadAuto()},30000);loadAlerts();setInterval(loadAlerts,15000);loadReplay();setInterval(loadRange,60000);
 </script></body></html>

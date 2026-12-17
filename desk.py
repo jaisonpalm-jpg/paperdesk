@@ -25,6 +25,7 @@ from autopilot import Autopilot
 import clock
 import afd
 import coins
+import heatmap
 import hlbook
 import wxcard
 import modeltrial
@@ -658,7 +659,7 @@ def remove_market(desks, text):
     return ""
 
 
-def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, alerts=None, replays=None, leaders=None, feed=None, predict=None, shadows=None, lock=None, autopilot=None, spikes=None, missed=None, dips=None, shorts=None, copier=None, audit=None, micro=None, trial=None):
+def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, alerts=None, replays=None, leaders=None, feed=None, predict=None, shadows=None, lock=None, autopilot=None, spikes=None, missed=None, dips=None, shorts=None, copier=None, audit=None, micro=None, trial=None, heat=None):
     desks = desks if isinstance(desks, dict) else {"crypto": desks}  # name -> Desk; the first is the default page
     secret = hashlib.sha256(("desk|" + (os.environ.get("SESSION_SECRET") or password or "")).encode()).digest()
     fails = {}  # client address -> times of recent wrong passwords
@@ -764,6 +765,9 @@ def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, a
                                              "audit": audit.report() if audit else None}).encode())
             elif self.path == "/api/trial" and trial:
                 self.send(200, json.dumps(trial.report()).encode())
+            elif self.path == "/api/heatmap" and heat:
+                added = {m["symbol"] for m in (autopilot.get("team_markets", []) + autopilot.get("coin_markets", []))} if autopilot else set()
+                self.send(200, json.dumps(heat.tiles(desks, added)).encode())
             elif self.path == "/api/micro" and micro:
                 self.send(200, json.dumps(micro.view()).encode())
             elif self.path == "/api/leaders" and leaders:
@@ -1131,8 +1135,10 @@ def main():
     predict.start()
     positioning = Positioning(get_json)
     cats = catalysts.Catalysts(get_json, os.environ, get_raw=get_bytes)
+    heat = heatmap.Heat(get_json, lambda: source("SPY", 1)[2] if stock_keys() else None)
     book = hlbook.Book(get_json)
-    team.extra, predict.pos = (lambda sym: " ".join(x for x in (positioning.line(sym), cats.line(sym), book.line(sym)) if x)), positioning
+    team.extra, predict.pos = (lambda sym: " ".join(x for x in (positioning.line(sym), cats.line(sym), book.line(sym),
+                                                                (heat.snapshots(list(desks["stocks"].symbols)) and heat.mood()) if "/" not in sym and "_" not in sym and stock_keys() else "") if x)), positioning
 
     def book_loop():
         """Once a minute: an order book snapshot from Hyperliquid for each coin on the Crypto desk."""
@@ -1192,7 +1198,7 @@ def main():
             time.sleep(60)
 
     threading.Thread(target=micro_loop, daemon=True).start()
-    serve(desks, port, watch, password, host, team, alerts, replays, Leaders(STORE / "leaders.json"), feed, predict, shadows, Lock(STORE / "lockin.json"), autopilot, spikes, missed, dips, shorts, copier, audit, micro, trial).serve_forever()
+    serve(desks, port, watch, password, host, team, alerts, replays, Leaders(STORE / "leaders.json"), feed, predict, shadows, Lock(STORE / "lockin.json"), autopilot, spikes, missed, dips, shorts, copier, audit, micro, trial, heat).serve_forever()
 
 
 if __name__ == "__main__":
