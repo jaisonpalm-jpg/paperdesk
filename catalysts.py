@@ -11,6 +11,7 @@ with a contact email: set SEC_USER_AGENT (for example "Echelon 21 paperdesk you@
 The SEC allows 10 requests a second; this asks for far less, from a cache. Crypto, currencies and index funds get nothing here.
 """
 import threading
+import clock
 import time
 import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta, timezone
@@ -33,6 +34,26 @@ ITEMS = {"1.01": "signed a major agreement", "1.02": "ended a major agreement", 
          "3.01": "a delisting notice", "3.02": "sold unregistered shares", "4.01": "changed auditors", "4.02": "says earlier financial statements can't be relied on",
          "5.01": "a change in control", "5.02": "a director or officer change", "5.07": "a shareholder vote", "7.01": "a disclosure to investors",
          "8.01": "other events"}
+
+
+# Sector leaders whose results tend to move the others in the group the next session. A stock in a group hears when another member reports.
+PEERS = {
+    "chips": ["NVDA", "AMD", "MU", "AVGO", "INTC", "QCOM", "TSM", "ASML", "AMAT", "LRCX", "KLAC", "MRVL", "ARM", "SMCI", "TXN"],
+    "big tech": ["AAPL", "MSFT", "GOOGL", "GOOG", "AMZN", "META", "NFLX"],
+    "software": ["MSFT", "ORCL", "CRM", "ADBE", "NOW", "SNOW", "PLTR", "INTU", "WDAY"],
+    "banks": ["JPM", "BAC", "C", "WFC", "GS", "MS", "SCHW"],
+    "autos and EVs": ["TSLA", "GM", "F", "RIVN", "LCID", "STLA", "TM"],
+    "retail": ["WMT", "TGT", "COST", "HD", "LOW", "AMZN", "DG", "DLTR", "BBY"],
+    "social and streaming": ["META", "NFLX", "SNAP", "PINS", "DIS", "ROKU", "SPOT"],
+    "oil": ["XOM", "CVX", "COP", "OXY", "SLB", "HAL"],
+    "drug makers": ["LLY", "NVO", "PFE", "MRK", "JNJ", "ABBV", "BMY", "AMGN"],
+    "health insurers": ["UNH", "ELV", "CI", "HUM", "CVS", "CNC", "MOH"],
+    "airlines": ["DAL", "UAL", "AAL", "LUV", "ALK"],
+    "payments": ["V", "MA", "PYPL", "AXP", "COF", "SQ", "XYZ"],
+    "crypto stocks": ["COIN", "MSTR", "HOOD", "MARA", "RIOT"],
+}
+LEADERS = {s for g in PEERS.values() for s in g}
+WHEN = {"bmo": "before the open", "amc": "after the close", "dmh": "during market hours"}
 
 
 def is_stock(sym):
@@ -75,6 +96,34 @@ class Catalysts:
             rows = sorted((r for r in rows if r.get("symbol") == sym and r.get("date")), key=lambda r: r["date"])
             return rows[0] if rows else {}
         return self.cached(("earnings", sym), EARN_EVERY, get)
+
+    def leaders_reporting(self):
+        """{symbol: (New York date, hour)} for sector leaders reporting from today to tomorrow, from one call for the whole market."""
+        key = self.env.get("FINNHUB_API_KEY")
+        if not key: return None
+        def get():
+            now = self.now()
+            q = f"?from={clock.day(now)}&to={clock.day(now + 86400)}"
+            rows = (self.get_json(FINNHUB + q, None, {"X-Finnhub-Token": key}) or {}).get("earningsCalendar") or []
+            return {r["symbol"]: (r["date"], r.get("hour", "")) for r in rows if r.get("symbol") in LEADERS and r.get("date")}
+        return self.cached(("peers",), EARN_EVERY, get)
+
+    def peer_note(self, sym):
+        """'Peer earnings: MU (chips) reports today after the close …' when another leader in sym's group reports today or tomorrow, else ''."""
+        groups = [g for g, members in PEERS.items() if sym in members]
+        if not groups: return ""
+        got = self.leaders_reporting() or {}
+        today = clock.day(self.now())
+        seen, out = set(), []
+        for g in groups:
+            for peer in PEERS[g]:
+                if peer == sym or peer in seen or peer not in got: continue
+                d, hour = got[peer]
+                if d < today: continue
+                seen.add(peer)
+                out.append(f"{peer} ({g}) reports {'today' if d == today else 'tomorrow'} {WHEN.get(hour, '(time not given)')}".rstrip())
+        if not out: return ""
+        return ("Peer earnings: " + "; ".join(out[:4]) + f". A sector leader's results often move its peers too, so holding {sym} through them is partly a gamble on news that isn't {sym}'s own")
 
     # --- analysts (Finnhub) ---
     def analysts(self, sym):
@@ -206,6 +255,8 @@ class Catalysts:
                          + (". Expect a big move either way; holding through it is a gamble" if days <= 1 else ""))
         elif e == {}:
             parts.append(f"Earnings: none scheduled for {sym} in the next {EARN_DAYS} days")
+        note = self.peer_note(sym)
+        if note: parts.append(note)
         f = self.filings(sym)
         if f is not None:
             cutoff = (datetime.fromtimestamp(now, timezone.utc) - timedelta(days=FILED_DAYS)).strftime("%Y-%m-%d")

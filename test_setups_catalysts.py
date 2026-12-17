@@ -72,7 +72,7 @@ class CatalystTests(unittest.TestCase):
         logs = []
         def bad(*a, **k): raise OSError("403")
         c = catalysts.Catalysts(bad, {"FINNHUB_API_KEY": "k"}, now=lambda: T, log=logs.append)
-        self.assertEqual(c.line("NVDA"), ""); self.assertEqual(len(logs), 4)   # earnings, ticker map, analyst counts, upgrades: one line each
+        self.assertEqual(c.line("NVDA"), ""); self.assertEqual(len(logs), 5)   # earnings, peer earnings, ticker map, analyst counts, upgrades: one line each
 
 
 class TeamTests(unittest.TestCase):

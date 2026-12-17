@@ -36,7 +36,7 @@ ROLES = [
                  'Reply with JSON only: {"action":"BUY"|"SELL"|"HOLD","confidence":number,"usd":number,"why":"one sentence"}.')),
     dict(id="gate", name="Risk gate", job="Code that blocks unsafe orders", on=True, kind="code", prompt=""),
     dict(id="riskai", name="AI risk adviser", job="Flags concerns. Can never approve a trade", on=False, kind="model",
-         prompt="You are the AI risk adviser. Look at the proposed order. An earnings report today or tomorrow, or a fresh SEC filing, counts as a real risk. Reply exactly NO CONCERN, or one sentence naming the single biggest risk."),
+         prompt="You are the AI risk adviser. Look at the proposed order. An earnings report today or tomorrow (the company's own, or a sector leader's it trades with), or a fresh SEC filing, counts as a real risk. Reply exactly NO CONCERN, or one sentence naming the single biggest risk."),
     dict(id="journal", name="Paper Journal and Performance Review", job="Writes up the day's trades", on=False, kind="model",
          prompt="You are the Paper Journal. Summarize the recent trades and how they did in four sentences or fewer. Do not invent trades."),
     dict(id="coach", name="Day Trading Coach", job="Turns the journal into one lesson", on=False, kind="model",
