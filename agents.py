@@ -248,6 +248,11 @@ class Team:
                  + (f"\n<data>{setups.line(closes)}</data>" if len(closes) >= 16 else "")
                  + (f"\n<data>Why you are being asked now, between the usual 15-minute checks: a headline just broke: {clean(trigger, 160)}. "
                     "Decide whether it changes anything. Most headlines do not; HOLD is a fine answer.</data>" if trigger else ""))
+        if self.setups and hasattr(self.setups, "context"):     # bigger picture, VWAP, volume, opening range, strength vs the market (code-computed)
+            try:
+                more = self.setups.context(symbol or "BTC/USD")
+                if more: facts += "\n<data>" + clean(more, 900) + "</data>"
+            except Exception: pass
         tr = None
         if self.trust:
             try:
@@ -260,7 +265,7 @@ class Team:
         if self.extra:
             try:
                 ctx = self.extra(symbol or 'BTC/USD')
-                if ctx: facts += "\n<data>" + clean(ctx, 700) + "</data>"
+                if ctx: facts += "\n<data>" + clean(ctx, 900) + "</data>"
             except Exception: pass
         parts, notes = [facts], {}
         scout = self.note("scout", facts, now)

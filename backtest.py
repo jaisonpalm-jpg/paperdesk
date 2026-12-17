@@ -36,7 +36,7 @@ def replay(make_desk, symbol, candles, start_ts, agent, step=1, fee=0.0025, prog
     closed, curve, hold, hold_curve, stopped = [], [], None, [], False
     window = [k for k in candles if k[0] + 900 >= start_ts]
     done = 0
-    for t0, o, h, l, c in candles:
+    for t0, o, h, l, c, *_ in candles:
         tc = t0 + 900
         if tc < start_ts:
             closed.append((t0, c))

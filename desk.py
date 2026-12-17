@@ -25,6 +25,7 @@ from autopilot import Autopilot
 import clock
 import afd
 import coins
+import hlbook
 import wxcard
 import modeltrial
 import microfut
@@ -177,7 +178,7 @@ def fetch_bars(sym, start_ts, end_ts):
         q = {"symbols": sym, "timeframe": "15Min", "start": iso(start_ts), "end": iso(end_ts), "limit": 1000, "sort": "asc", **extra}
         if token: q["page_token"] = token
         reply = get_json(f"{base}/bars?" + urllib.parse.urlencode(q), None, headers)
-        out += [candle(x) for x in (reply.get("bars") or {}).get(sym, [])]
+        out += [candle(x) + [float(x.get("v") or 0)] for x in (reply.get("bars") or {}).get(sym, [])]    # with volume, for VWAP and relative volume
         token = reply.get("next_page_token")
         if not token: break
     return out
@@ -1130,7 +1131,17 @@ def main():
     predict.start()
     positioning = Positioning(get_json)
     cats = catalysts.Catalysts(get_json, os.environ, get_raw=get_bytes)
-    team.extra, predict.pos = (lambda sym: " ".join(x for x in (positioning.line(sym), cats.line(sym)) if x)), positioning
+    book = hlbook.Book(get_json)
+    team.extra, predict.pos = (lambda sym: " ".join(x for x in (positioning.line(sym), cats.line(sym), book.line(sym)) if x)), positioning
+
+    def book_loop():
+        """Once a minute: an order book snapshot from Hyperliquid for each coin on the Crypto desk."""
+        while True:
+            try: book.sample(list(desks["crypto"].symbols))
+            except Exception as e: print(f"Order book problem: {type(e).__name__} {e}", flush=True)
+            time.sleep(60)
+
+    threading.Thread(target=book_loop, daemon=True).start()
     team.setups = setups.Setups(fetch_bars)
     team.trial = trial = modeltrial.Trial(STORE / "modeltrial.db", os.environ, get_json)
     team.trust = decisions.Trust(desks).for_symbol      # the team's earned trust per desk: sizes and its own report card
