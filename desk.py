@@ -21,6 +21,7 @@ import short
 import copytrade
 import newspicks
 import tsa as tsa_mod
+import journalrecap
 from autopilot import Autopilot
 import clock
 import afd
@@ -529,7 +530,14 @@ class Desk:
             rows = [dict(zip(("t", "action", "usd", "price", "why", "verdict", "symbol"), r)) for r in
                     self.db.execute("SELECT t, action, usd, price, why, verdict, symbol FROM log ORDER BY t").fetchall()]
         trips = stats.round_trips(rows, fee_of)
-        return [{"t": t["t1"], "symbol": t["symbol"], "pnl": round(t["pnl"], 2), "ret": round(t["ret"], 5), "exit": t["exit"]} for t in trips][-3000:]
+        return [{"t": t["t1"], "symbol": t["symbol"], "pnl": round(t["pnl"], 2), "ret": round(t["ret"], 5), "exit": t["exit"], "staked": round(t["basis"], 2)} for t in trips][-3000:]
+
+    def trips_between(self, t0, t1):
+        """Round trips that closed in [t0, t1), with what started them and how long they were held, for the Journal recap."""
+        with self.lock:
+            rows = [dict(zip(("t", "action", "usd", "price", "why", "verdict", "symbol"), r)) for r in
+                    self.db.execute("SELECT t, action, usd, price, why, verdict, symbol FROM log WHERE t < ? ORDER BY t", (t1,)).fetchall()]
+        return [t for t in stats.round_trips(rows, fee_of) if t0 <= t["t1"] < t1]
 
     def window(self, t0):
         """Equity points and closed-trade numbers since t0, for the scoreboard."""
@@ -662,7 +670,7 @@ def remove_market(desks, text):
     return ""
 
 
-def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, alerts=None, replays=None, leaders=None, feed=None, predict=None, shadows=None, lock=None, autopilot=None, spikes=None, missed=None, dips=None, shorts=None, copier=None, audit=None, micro=None, trial=None, heat=None, tshort=None, scout=None):
+def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, alerts=None, replays=None, leaders=None, feed=None, predict=None, shadows=None, lock=None, autopilot=None, spikes=None, missed=None, dips=None, shorts=None, copier=None, audit=None, micro=None, trial=None, heat=None, tshort=None, scout=None, jrecap=None):
     desks = desks if isinstance(desks, dict) else {"crypto": desks}  # name -> Desk; the first is the default page
     secret = hashlib.sha256(("desk|" + (os.environ.get("SESSION_SECRET") or password or "")).encode()).digest()
     fails = {}  # client address -> times of recent wrong passwords
@@ -771,6 +779,8 @@ def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, a
             elif self.path == "/api/heatmap" and heat:
                 added = {m["symbol"] for m in (autopilot.get("team_markets", []) + autopilot.get("coin_markets", []))} if autopilot else set()
                 self.send(200, json.dumps(heat.tiles(desks, added)).encode())
+            elif self.path == "/api/journalrecap" and jrecap:
+                self.send(200, json.dumps(jrecap.view()).encode())
             elif self.path == "/api/shortscout" and scout:
                 self.send(200, json.dumps(scout.view()).encode())
             elif self.path == "/api/micro" and micro:
@@ -826,6 +836,10 @@ def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, a
                 return self.lock_post()
             if self.path == "/api/autopilot" and autopilot:
                 return self.autopilot_post()
+            if self.path == "/api/journalrecap" and jrecap:
+                try: r = jrecap.write()
+                except Exception as e: return self.send(200, json.dumps({"error": f"The recap did not run: {type(e).__name__}"}).encode())
+                return self.send(200, json.dumps({"error": "", **jrecap.view()}).encode())
             if self.path == "/api/newsfilter" and audit:
                 try:
                     size = int(self.headers.get("Content-Length", 0))
@@ -1196,11 +1210,16 @@ def main():
     autopilot.copy_desks = list(copier.desks.values()); copier.adder = autopilot.add_coin
     autopilot.movers, autopilot.context = missed, cats.line
 
+    names = {"crypto": "Crypto desk", "stocks": "Stocks desk", "forex": "Forex desk"}
+    jrecap = journalrecap.Recap(STORE / "journal_recap.json",
+                                lambda: {**{names.get(k, k.title()): d for k, d in desks.items()}, "Team shorts": tshort, "Copy longs": copier.desks["long"], "Copy shorts": copier.desks["short"]},
+                                lambda: predict.book.calendar() if predict else [], team)
+
     def autopilot_loop():
         time.sleep(90)
         while True:
             autopilot.step()
-            for part in (lambda: audit.check(desks), lambda: audit.review(team, team.news.feeds), audit.learn, trial.review, scout.step):
+            for part in (lambda: audit.check(desks), lambda: audit.review(team, team.news.feeds), audit.learn, trial.review, scout.step, jrecap.step):
                 try: part()
                 except Exception as e: print(f"News audit problem: {type(e).__name__} {e}")
             time.sleep(60)
@@ -1224,7 +1243,7 @@ def main():
             time.sleep(60)
 
     threading.Thread(target=micro_loop, daemon=True).start()
-    serve(desks, port, watch, password, host, team, alerts, replays, Leaders(STORE / "leaders.json"), feed, predict, shadows, Lock(STORE / "lockin.json"), autopilot, spikes, missed, dips, shorts, copier, audit, micro, trial, heat, tshort, scout).serve_forever()
+    serve(desks, port, watch, password, host, team, alerts, replays, Leaders(STORE / "leaders.json"), feed, predict, shadows, Lock(STORE / "lockin.json"), autopilot, spikes, missed, dips, shorts, copier, audit, micro, trial, heat, tshort, scout, jrecap).serve_forever()
 
 
 if __name__ == "__main__":

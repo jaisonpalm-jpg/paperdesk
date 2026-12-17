@@ -135,6 +135,11 @@ def block(why):
     return {"error": "", "verdict": "Blocked: " + why, "price": 0, "shares": 0, "stake": 0}
 
 
+def rule_label(why):
+    why = str(why or "")
+    return "Crypto rule" if why.startswith("Rule") else "Temperature rule" if why.startswith("Weather") else "Stock rule" if why.startswith("Index") else "TSA rule" if why.startswith("TSA:") else "Forex rule" if why.startswith("FX:") else "Your bet"
+
+
 class Book:
     """The paper money: a $10,000 account that only prediction bets use."""
 
@@ -167,8 +172,9 @@ class Book:
         for b in self.bets("done"):
             if not str(b["market"]).startswith(kalshi.PREFIX) or not b["closed"]: continue
             why = str(b.get("why") or "")
-            label = "Crypto rule" if why.startswith("Rule") else "Temperature rule" if why.startswith("Weather") else "Stock rule" if why.startswith("Index") else "TSA rule" if why.startswith("TSA:") else "Forex rule" if why.startswith("FX:") else "Your bet"
-            out.append({"t": b["closed"], "q": b["question"], "side": b["side"], "pnl": round((b["payout"] or 0) - b["cost"], 2), "exit": label + (" · sold early" if b["status"] == "sold" else "")})
+            label = rule_label(why)
+            out.append({"t": b["closed"], "q": b["question"], "side": b["side"], "pnl": round((b["payout"] or 0) - b["cost"], 2), "staked": round(b["cost"] or 0, 2),
+                        "rule": label, "opened": b.get("opened"), "sold": b["status"] == "sold", "exit": label + (" · sold early" if b["status"] == "sold" else "")})
         return sorted(out, key=lambda x: x["t"])[-3000:]
 
     def bets(self, status=None, limit=None):

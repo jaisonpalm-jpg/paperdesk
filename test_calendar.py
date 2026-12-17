@@ -14,7 +14,7 @@ class CalendarTests(unittest.TestCase):
     def test_closed_trips_only_with_close_time_market_exit_and_net_pnl(self):
         c = self.desk().calendar()
         self.assertEqual([(t["t"], t["symbol"]) for t in c], [(200.0, "BTC/USD"), (400.0, "ETH/USD")])
-        self.assertGreater(c[0]["pnl"], 0); self.assertLess(c[1]["pnl"], 0); self.assertEqual(set(c[0]), {"t", "symbol", "pnl", "ret", "exit"})
+        self.assertGreater(c[0]["pnl"], 0); self.assertLess(c[1]["pnl"], 0); self.assertEqual(set(c[0]), {"t", "symbol", "pnl", "ret", "exit", "staked"}); self.assertGreater(c[0]["staked"], 0)
 
     def test_route(self):
         d = self.desk(); server = serve({"crypto": d}, 0); threading.Thread(target=server.serve_forever, daemon=True).start()

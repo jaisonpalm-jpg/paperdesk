@@ -34,7 +34,7 @@ def round_trips(rows, fee_of):
             if o["qty"] <= 1e-9:
                 pnl = o["proceeds"] - o["basis"]
                 out.append({"symbol": sym, "t0": o["t0"], "t1": o["t1"], "pnl": pnl, "ret": pnl / o["basis"] if o["basis"] else 0.0,
-                            "fees": o["fees"], "exit": o["exit"], "why": o["why"], "notes": o["notes"]})
+                            "fees": o["fees"], "exit": o["exit"], "why": o["why"], "notes": o["notes"], "basis": o["basis"]})
                 del open_[sym]
     return out
 

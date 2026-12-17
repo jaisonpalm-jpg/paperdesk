@@ -5,8 +5,6 @@
 [data-p=dusk]{--bg:linear-gradient(160deg,#2b2a55,#4a3a6b);--card:#40376a;--soft:#4d437a;--line:#62578c;--ink:#fff;--mute:#dcd8f2;--accent:#ffb59e;--onaccent:#2b1a2e;--up:#8ef0c4;--down:#ffb3c4;--glow:#6b4c83;--shadow:0 14px 30px -8px rgba(12,8,34,.6),0 3px 8px rgba(12,8,34,.32);--pop:0 30px 50px -12px rgba(10,6,30,.82),0 12px 20px -6px rgba(10,6,30,.55),inset 0 1px 0 rgba(255,255,255,.2);--popbg:linear-gradient(180deg,#4a4078,#3d3466)}
 [data-p=mist]{--bg:linear-gradient(160deg,#eeebfa,#e3eefa);--card:#fff;--soft:#f2f0fb;--line:#e2deef;--ink:#1d1b2e;--mute:#57536e;--accent:#6a47e0;--onaccent:#fff;--up:#067647;--down:#c01f35;--glow:#e6dfff;--shadow:0 14px 30px -10px rgba(70,55,130,.28),0 3px 8px rgba(70,55,130,.12);--pop:0 30px 50px -14px rgba(60,45,125,.45),0 12px 20px -8px rgba(60,45,125,.28),inset 0 1px 0 #fff;--popbg:linear-gradient(180deg,#fff,#faf9ff)}
 [data-p=midnight]{--bg:#05070a;--card:#10141b;--soft:#181e27;--line:#263040;--ink:#eef3f8;--mute:#a9b6c4;--accent:#5ee0f0;--onaccent:#04262b;--up:#7ef0a8;--down:#ff9fac;--glow:#163a42;--shadow:0 14px 30px -8px rgba(0,0,0,.6),0 3px 8px rgba(0,0,0,.32);--pop:0 30px 50px -12px rgba(0,0,0,.82),0 12px 20px -6px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.16);--popbg:linear-gradient(180deg,#1a212c,#121821)}
-[data-p=forest]{--bg:linear-gradient(160deg,#14261f,#1f3a2c);--card:#22392e;--soft:#2b4538;--line:#3d5a4a;--ink:#f1f7f2;--mute:#c9dccf;--accent:#f3c969;--onaccent:#2d2206;--up:#9cf0b0;--down:#ffb4a8;--glow:#4a5a32;--shadow:0 14px 30px -8px rgba(6,18,12,.6),0 3px 8px rgba(6,18,12,.32);--pop:0 30px 50px -12px rgba(6,18,12,.82),0 12px 20px -6px rgba(6,18,12,.55),inset 0 1px 0 rgba(255,255,255,.16);--popbg:linear-gradient(180deg,#2e4a3c,#253f32)}
-[data-p=ember]{--bg:linear-gradient(160deg,#2a1a14,#3d2219);--card:#3a2620;--soft:#47302a;--line:#5e4038;--ink:#fff6f0;--mute:#e6d2c7;--accent:#ff9f5a;--onaccent:#2e1405;--up:#a6eec0;--down:#ffb8c0;--glow:#6b3d26;--shadow:0 14px 30px -8px rgba(20,8,4,.6),0 3px 8px rgba(20,8,4,.32);--pop:0 30px 50px -12px rgba(20,8,4,.82),0 12px 20px -6px rgba(20,8,4,.55),inset 0 1px 0 rgba(255,255,255,.16);--popbg:linear-gradient(180deg,#4a322a,#3d2822)}
 [data-p=sand]{--bg:linear-gradient(160deg,#f6f1e7,#efe6d6);--card:#fffdf8;--soft:#f5efe4;--line:#e4dacb;--ink:#231d14;--mute:#5e5444;--accent:#0f766e;--onaccent:#fff;--up:#067647;--down:#b42318;--glow:#d6efe9;--shadow:0 14px 30px -10px rgba(90,70,40,.26),0 3px 8px rgba(90,70,40,.12);--pop:0 30px 50px -14px rgba(80,60,30,.42),0 12px 20px -8px rgba(80,60,30,.26),inset 0 1px 0 #fff;--popbg:linear-gradient(180deg,#fffdf8,#fbf6ec)}
 *{box-sizing:border-box}html{scroll-behavior:smooth}
 body{margin:0;min-height:100vh;background:var(--bg) fixed;color:var(--ink);font:14px Outfit,system-ui,sans-serif;font-variant-numeric:tabular-nums}
@@ -142,7 +140,7 @@ body:not(.resultsview) .resultsonly{display:none!important}body.resultsview .mai
 <div class="row"><h1>Agent Desk</h1><nav aria-label="Main"><a href="#top">Desk</a><a href="#agents">Agents</a><a href="#predict">Predict</a><a href="#watch">Watchlist</a><a href="#headlines">News</a><a href="#journal">Journal</a><a href="#results">Results</a><a href="#calendar">Calendar</a><a href="#settings">Settings</a></nav></div>
 <div class="row" id="toprow"><span class="badge" style="color:var(--accent)">PAPER · no real money</span>
 <div class="group" role="group" aria-label="Color palette" id="palettes">
-<button data-v="slate"><span class="dot" style="background:#cdf27e"></span>Slate</button><button data-v="dusk"><span class="dot" style="background:#ffb59e"></span>Dusk</button><button data-v="mist"><span class="dot" style="background:#6a47e0"></span>Mist</button><button data-v="midnight"><span class="dot" style="background:#5ee0f0"></span>Midnight</button><button data-v="forest"><span class="dot" style="background:#f3c969"></span>Forest</button><button data-v="ember"><span class="dot" style="background:#ff9f5a"></span>Ember</button><button data-v="sand"><span class="dot" style="background:#0f766e"></span>Sand</button></div></div>
+<button data-v="slate"><span class="dot" style="background:#cdf27e"></span>Slate</button><button data-v="dusk"><span class="dot" style="background:#ffb59e"></span>Dusk</button><button data-v="mist"><span class="dot" style="background:#6a47e0"></span>Mist</button><button data-v="midnight"><span class="dot" style="background:#5ee0f0"></span>Midnight</button><button data-v="sand"><span class="dot" style="background:#0f766e"></span>Sand</button></div></div>
 </header>
 <div id="err" role="status">Connecting…</div>
 <main id="watch" aria-label="Watchlist">
@@ -267,6 +265,9 @@ body:not(.resultsview) .resultsonly{display:none!important}body.resultsview .mai
 <div class="calgrid" id="calhead"><span>Sun</span><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span></div><div class="calgrid" id="calgrid"></div>
 <div class="small mute">Each day adds up the trades that closed that day, after fees, in your time zone. Green is a winning day, red a losing day. Quick-market bets count on the day they settle, after fees. Open trades show once they close. Tap a day for its trades.</div>
 <div id="calday" class="col"></div></section>
+<section class="card col journalonly" id="jrcard" aria-label="Daily recap"><div class="row"><h2>Daily recap</h2><button class="btn" id="jrbtn" style="min-height:36px;padding:0 14px">Write today's so far</button></div>
+<div class="group" id="jrdays" role="group" aria-label="Day"></div><div id="jrbody" class="col"><div class="small mute">Loading…</div></div>
+<div class="small mute">Written each evening at 9:15 pm Eastern from every paper account's closed trades and settled bets that day. The numbers and first-pass advice come from code; when the Desk Lead's AI is on, it writes the summary and advice from those numbers. Advice only: nothing changes unless you change it.</div></section>
 <section class="card scroll journal journalonly" id="journal"><h2>Trade journal</h2><table><thead><tr><th>Time</th><th>Market</th><th>Side</th><th>Qty</th><th>Price</th><th>Result</th><th>Why</th></tr></thead><tbody id="rows"></tbody></table></section>
 <section class="card col resultsonly scorecard" id="scorecard" aria-label="Scoreboard"><div class="row"><h2>Scoreboard</h2><span class="small mute" id="scorenote"></span></div>
 <div class="small mute">Is the team any better than something simple? Separate paper accounts trade the same live prices under the same fees and limits: the trend rule rides longer moves; the spike rule buys a sudden jump on heavy trading and is out within an hour; the dip rule buys a sharp drop in a rising market when no headline explains it, and sells on a partial bounce, a further drop or after four hours. The short rule bets on a fall: it shorts a sharp drop on heavy trading in a market already trending down, and covers within two hours (paper only). A row with a "from" date started later, so it covers less time.</div>
@@ -347,7 +348,7 @@ function set(id,text,cls){$(id).textContent=text;if(cls!==undefined)$(id).classN
 function press(group,value){for(const b of $(group).children)b.setAttribute('aria-pressed',(b.dataset.v||b.textContent)===value)}
 function palette(p){document.documentElement.dataset.p=p;press('palettes',p);try{localStorage.setItem('palette',p)}catch(e){}lwTheme()}
 let saved;try{saved=localStorage.getItem('palette')}catch(e){}
-palette(['slate','dusk','mist','midnight','forest','ember','sand'].includes(saved)?saved:'slate');
+palette(['slate','dusk','mist','midnight','sand'].includes(saved)?saved:'slate');
 $('palettes').onclick=e=>{const b=e.target.closest('button');if(b)palette(b.dataset.v)};
 press('ranges',range);
 $('ranges').onclick=e=>{const b=e.target.closest('button');if(!b)return;range=b.textContent;press('ranges',range);drawChart();loadRange()};
@@ -929,7 +930,8 @@ function view(){const h=location.hash,on=h==='#watch',cfg=h==='#settings',nw=h==
   else if(nw){scrollTo(0,0);loadNews()}
   else if(pr){scrollTo(0,0);loadPredict()}
   else if(ag){scrollTo(0,0);loadAuto()}
-  else if(jr||rs){scrollTo(0,0)}
+  else if(jr){scrollTo(0,0);loadRecap()}
+  else if(rs){scrollTo(0,0)}
   else if(ca){scrollTo(0,0);loadCal()}
   else if(on){scrollTo(0,0);loadWatch()}else if(location.hash){const t=document.querySelector(location.hash);if(t)t.scrollIntoView()}}
 $('morebtn').onclick=e=>{e.stopPropagation();const m=$('moremenu');m.hidden=!m.hidden;$('morebtn').setAttribute('aria-expanded',String(!m.hidden))};
@@ -1018,6 +1020,21 @@ let calTrips=[],calQuick=[],calMonth=null,calPick='',calSrc='both';
 const dayKey=t=>{const d=new Date(t*1000);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
 async function loadCal(){try{const r=await fetch('api/calendar?d='+encodeURIComponent(deskName));if(!r.ok)throw 0;const j=await r.json();calTrips=j.trips;calQuick=(j.quick||[]).map(q=>({...q,symbol:q.q,quick:true}))}catch(e){set('calsum','Could not load trades.');return}
   if(!calMonth){const n=new Date();calMonth=new Date(n.getFullYear(),n.getMonth(),1)}renderCal()}
+let jrData=null,jrPick='';
+async function loadRecap(){try{const r=await fetch('api/journalrecap');if(!r.ok)throw 0;jrData=await r.json()}catch(e){$('jrbody').replaceChildren(el('div','Could not load the recap.','small mute'));return}renderRecap()}
+function renderRecap(){const L=(jrData&&jrData.recaps)||[];
+  if(!L.length){$('jrdays').replaceChildren();$('jrbody').replaceChildren(el('div','No recap yet. The first is written tonight at 9:15 pm Eastern, or tap the button for today so far.','small mute'));return}
+  if(!L.some(r=>r.day===jrPick))jrPick=L[0].day;
+  $('jrdays').replaceChildren(...L.slice(0,7).map(r=>{const b=el('button',new Date(r.day+'T12:00').toLocaleDateString([],{weekday:'short',month:'short',day:'numeric'}));b.setAttribute('aria-pressed',String(r.day===jrPick));b.onclick=()=>{jrPick=r.day;renderRecap()};return b}));
+  const r=L.find(x=>x.day===jrPick),m=v=>(v>=0?'+':'−')+'$'+Math.abs(Math.round(v)).toLocaleString(),out=[];
+  out.push(el('div',r.n?`${r.n} closed, ${r.won} won · Net ${m(r.net)} on $${Math.round(r.staked).toLocaleString()} traded or bet`+(r.staked?` (${(r.net/r.staked*100).toFixed(1)}%)`:''):'Nothing closed this day.','small '+(r.n?(r.net>=0?'up':'down'):'mute')));
+  if(r.partial)out.push(el('div','So far today, written '+new Date(r.t*1000).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})+'. The full day is written at 9:15 pm.','small mute'));
+  out.push(el('div',r.summary,''));
+  if(r.advice&&r.advice.length){out.push(el('h3','Advice to improve'+(r.source==='ai'?'':' (from the numbers)'),'subh'));const ul=document.createElement('ol');ul.style.margin='0';ul.style.paddingLeft='20px';
+    r.advice.forEach(a=>{const li=document.createElement('li');li.style.margin='4px 0';li.append(el('div',a.do),el('div','Why: '+a.because,'small mute'));ul.append(li)});out.push(ul)}
+  if(r.lines&&r.lines.length){const d=document.createElement('details');d.append(el('summary','By account and rule','small'),...r.lines.map(x=>el('div',x,'small mute')));out.push(d)}
+  $('jrbody').replaceChildren(...out)}
+$('jrbtn').onclick=async()=>{const b=$('jrbtn');b.disabled=true;b.textContent='Writing…';try{const r=await fetch('api/journalrecap',{method:'POST',headers:{'X-Desk':'1'},body:'{}'});const j=await r.json();b.disabled=false;b.textContent="Write today's so far";if(j.error){$('jrbody').prepend(el('div',j.error,'small down'));return}jrData=j;jrPick=''}catch(e){b.disabled=false;b.textContent="Write today's so far";$('jrbody').prepend(el('div','Could not reach the server.','small down'));return}renderRecap()};
 function renderCal(){
   const y=calMonth.getFullYear(),mo=calMonth.getMonth(),days=new Date(y,mo+1,0).getDate(),first=new Date(y,mo,1).getDay();
   set('calmonth',calMonth.toLocaleDateString([],{month:'long',year:'numeric'}));
@@ -1025,13 +1042,13 @@ function renderCal(){
   $('calsrc').hidden=!calQuick.length;$('calsrc').replaceChildren(...[['both','Both'],['desk','Desk trades'],['quick','Quick markets']].map(([k,l])=>{const b=el('button',l);b.setAttribute('aria-pressed',String(k===calSrc));b.onclick=()=>{calSrc=k;calPick='';renderCal()};return b}));
   const by={};src.forEach(t=>{const k=dayKey(t.t);(by[k]=by[k]||[]).push(t)});
   const g=$('calgrid');g.replaceChildren();for(let i=0;i<first;i++)g.append(el('span',null,'calcell blank'));
-  let net=0,n=0,w=0,wd=0,ld=0;
+  let net=0,n=0,w=0,wd=0,ld=0,stk=0;
   for(let d=1;d<=days;d++){const k=y+'-'+String(mo+1).padStart(2,'0')+'-'+String(d).padStart(2,'0'),L=by[k]||[],p=L.reduce((a,t)=>a+t.pnl,0);
     const b=el('button',null,'calcell '+(L.length?(p>=0?'win':'loss'):'none'));b.append(el('b',String(d)));b.append(L.length?el('span',(p>=0?'+':'−')+'$'+Math.abs(Math.round(p)).toLocaleString()):el('span','')); if(L.length)b.append(el('small',L.length+(L.length===1?' trade':' trades')));
     b.setAttribute('aria-pressed',String(k===calPick));
-    if(L.length){net+=p;n+=L.length;w+=L.filter(t=>t.pnl>0).length;p>=0?wd++:ld++;b.onclick=()=>{calPick=calPick===k?'':k;renderCal()}}else b.disabled=true;
+    if(L.length){net+=p;n+=L.length;stk+=L.reduce((a,t)=>a+(t.staked||0),0);w+=L.filter(t=>t.pnl>0).length;p>=0?wd++:ld++;b.onclick=()=>{calPick=calPick===k?'':k;renderCal()}}else b.disabled=true;
     g.append(b)}
-  set('calsum',n?`${wd} winning ${wd===1?'day':'days'}, ${ld} losing · ${n} ${n===1?'trade':'trades'}, ${w} won · Net ${net>=0?'+':'−'}$${Math.abs(Math.round(net)).toLocaleString()}`:'No closed trades this month.');
+  set('calsum',n?`${wd} winning ${wd===1?'day':'days'}, ${ld} losing · ${n} ${n===1?'trade':'trades'}, ${w} won · Net ${net>=0?'+':'−'}$${Math.abs(Math.round(net)).toLocaleString()}`+(stk>0?` on $${Math.round(stk).toLocaleString()} traded (${net>=0?'+':'−'}${(Math.abs(net)/stk*100).toFixed(1)}%)`:''):'No closed trades this month.');
   $('calsum').className='small '+(n?(net>=0?'up':'down'):'mute');
   const L=by[calPick]||[];$('calday').replaceChildren(...(calPick&&L.length?[el('h3',new Date(calPick+'T12:00').toLocaleDateString([],{weekday:'long',month:'short',day:'numeric'}),'subh'),...L.map(t=>{const r=el('div',null,'prow');r.append(el('span',(t.quick?t.q.slice(0,48)+' · '+t.side:short(t.symbol))+' · '+t.exit+' · '+new Date(t.t*1000).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})),el('span',(t.pnl>=0?'+':'−')+'$'+Math.abs(t.pnl).toFixed(2),t.pnl>=0?'up':'down'));return r})]:[]));
 }
