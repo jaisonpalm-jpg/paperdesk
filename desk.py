@@ -269,6 +269,7 @@ class Desk:
         if action == "SELL": return None if qty > 0 else "nothing to sell"
         if self.get("day_start", equity) - equity >= self.limit("daily_loss"): return "daily loss stop"
         if now < self.get(pos("cool_until", sym), 0): return "cooling off after an exit"
+        if now < self.get(pos("wait_until", sym), 0): return "waiting out the opening half hour (morning pick)"
         if usd > self.limit("max_order"): return "over max order size"
         if usd * (1 + fee_of(sym)) > cash: return "not enough paper cash"
         if qty * m["bid"] + usd > equity * self.limit("max_symbol") or self.exposure() + usd > equity * self.limit("max_total"):
@@ -1102,6 +1103,7 @@ def main():
     threading.Thread(target=extras_loop, daemon=True).start()
     autopilot = Autopilot(STORE / "autopilot.json", team, desks, team.news, add_market, remove_market, shadows, alerts.add, stocks=newspicks.Source(get_json, keys), popular=lambda: coins.popular(get_json))
     autopilot.copy_desks = list(copier.desks.values()); copier.adder = autopilot.add_coin
+    autopilot.movers, autopilot.context = missed, cats.line
 
     def autopilot_loop():
         time.sleep(90)

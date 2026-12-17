@@ -266,7 +266,10 @@ body:not(.resultsview) .resultsonly{display:none!important}body.resultsview .mai
 <div class="rscroll"><table class="rtable" id="qscoretable"></table></div><div class="small" id="qscoreverdict" role="status"></div><details id="qbuckets" hidden><summary class="small">Where each rule wins and loses</summary><div class="col" id="qbucketrows"></div></details>
 <h3 class="subh">Missed movers</h3>
 <div class="small mute" id="missednote">After each session: the day's biggest gainers at $5 and up, and what the trend rule and spike rule would have made on them, deciding only on candles they could have seen, $2,000 a trade, out by the close.</div>
-<div class="rscroll"><table class="rtable" id="missedtable"></table></div><div class="small" id="missedverdict" role="status"></div></section>
+<div class="rscroll"><table class="rtable" id="missedtable"></table></div><div class="small" id="missedverdict" role="status"></div>
+<h3 class="subh">Day two</h3>
+<div class="small mute">The next session for each of those gainers: the gap at the open, the move from 10:00 to the close (after the half hour a morning pick has to wait), and the whole day from the earlier close. "Picked" means the morning check chose to watch it.</div>
+<div class="rscroll"><table class="rtable" id="day2table"></table></div><div class="small" id="day2verdict" role="status"></div></section>
 <section class="card col resultsonly perfcard" id="perfcard" aria-label="Performance"><div class="row"><h2>Performance</h2><span class="small mute" id="perfnote"></span></div>
 <div class="ptiles" id="ptiles"></div><div class="small tip" id="ptip" hidden></div><div class="small mute">Tap any number to see what it means. A round trip is a buy followed by selling all of it.</div>
 <svg id="curve" viewBox="0 0 300 90" preserveAspectRatio="none" role="img" aria-label="Account value over time, with what holding would have been worth" hidden></svg>
@@ -980,7 +983,7 @@ $('recapbtn').onclick=async()=>{const b=$('recapbtn');b.disabled=true;b.textCont
 async function loadScore(){try{const r=await fetch('api/scoreboard?d='+encodeURIComponent(deskName));if(!r.ok)throw 0;renderScore(await r.json())}catch(e){}
   try{const r=await fetch('api/decisions?d='+encodeURIComponent(deskName));if(r.ok)renderDecisions(await r.json())}catch(e){}
   try{const r=await fetch('api/quickscore');if(r.ok)renderQScore(await r.json())}catch(e){}
-  try{const r=await fetch('api/missed');if(r.ok)renderMissed(await r.json())}catch(e){}}
+  try{const r=await fetch('api/missed');if(r.ok){const o=await r.json();renderMissed(o);renderDay2(o)}}catch(e){}}
 function renderDecisions(o){const t=$('dectable');t.replaceChildren();
   const head=document.createElement('thead'),hr=document.createElement('tr');['','1 hour later','4 hours later'].forEach(x=>{const th=document.createElement('th');th.textContent=x;hr.append(th)});head.append(hr);t.append(head);
   const body=document.createElement('tbody'),H=o.horizons;
@@ -1001,6 +1004,14 @@ function renderMissed(o){const t=$('missedtable');t.replaceChildren();const L=o.
   L.rows.forEach(r=>{const tr=document.createElement('tr');[r.symbol,'+'+(r.change*100).toFixed(1)+'%',r.watched?'yes':'no',cell(r.trend),cell(r.spike)].forEach((v,i)=>{const td=document.createElement('td');td.textContent=v;
     if(i===1)td.className='up';if(i>=3&&(i===3?r.trend:r.spike).trades)td.className=(i===3?r.trend:r.spike).pnl>=0?'up':'down';tr.append(td)});body.append(tr)});t.append(body);
   const ten=o.ten;set('missedverdict',L.date+': on these '+L.rows.length+' stocks the trend rule would have made '+sgn(L.trend)+' and the spike rule '+sgn(L.spike)+'.'+(ten&&ten.days>1?' Last '+ten.days+' sessions: trend '+sgn(ten.trend)+', spike '+sgn(ten.spike)+'.':'')+' If these stay positive over a few weeks, the team is missing real money and should watch more movers; if not, the big gainers were mostly moves that had already happened.')}
+function renderDay2(o){const t=$('day2table');t.replaceChildren();const v=o.day2,R=v&&v.recent;
+  if(!R||!R.rows.length){set('day2verdict','Fills in after the second session: the first day finds the gainers, the next day shows what they did.');return}
+  const pc=x=>(x>=0?'+':'')+(x*100).toFixed(1)+'%',head=document.createElement('thead'),hr=document.createElement('tr');
+  ['Stock','Day one','Gap','10:00 to close','Whole day','Picked'].forEach(h=>{const th=document.createElement('th');th.textContent=h;hr.append(th)});head.append(hr);t.append(head);
+  const body=document.createElement('tbody');R.rows.forEach(r=>{const tr=document.createElement('tr');[r.symbol,pc(r.change),pc(r.gap),pc(r.after30),pc(r.total),r.picked?'yes':'no'].forEach((x,i)=>{const td=document.createElement('td');td.textContent=x;
+    const n=[null,r.change,r.gap,r.after30,r.total][i];if(n!=null)td.className=n>=0?'up':'down';tr.append(td)});body.append(tr)});t.append(body);
+  set('day2verdict',R.date+'. So far '+v.n+' gainers checked on day two: from 10:00 to the close they moved '+pc(v.after30)+' on average, and rose '+Math.round(v.up*100)+'% of the time.'+
+    (v.picked.n?' Morning picks: '+pc(v.picked.after30)+' on average over '+v.picked.n+'; the rest: '+(v.rest.n?pc(v.rest.after30):'–')+'.':'')+' Below zero on average means following yesterday\'s gainers does not pay; picks beating the rest means the morning check adds something.')}
 function renderQScore(o){const t=$('qscoretable');t.replaceChildren();if(!o.total){set('qscoreverdict','');return}
   const pc=v=>v==null?'–':Math.round(v*100)+'%',head=document.createElement('thead'),hr=document.createElement('tr');
   ['','Bets','Win','Need','Net','Return','7d'].forEach(h=>{const th=document.createElement('th');th.textContent=h;hr.append(th)});head.append(hr);t.append(head);
