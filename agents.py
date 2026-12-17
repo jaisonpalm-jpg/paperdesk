@@ -306,6 +306,7 @@ class Team:
     # --- the scout's scan: candidates from a fixed data feed, picks that wait for a person to approve them ---
     SCAN_TASK = ("Task now: below is a list of today's biggest movers, as data. Pick at most 3 worth the team's attention, "
                  "or none if nothing stands out. Prefer real volume over a lone spike, and say if a move looks like hype. "
+                 "Insider buying on the open market, above all a cluster of several insiders, counts in a stock's favor; its absence means nothing. "
                  'Use only symbols from the list. Reply with JSON only: {"picks":[{"symbol":"...","why":"one short sentence"}]}.')
 
     def scan_due(self, now=None):

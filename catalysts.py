@@ -1,5 +1,10 @@
 """Scheduled and filed catalysts for stocks, read only: the next earnings date and the company's recent SEC 8-K filings.
 
+Insider buying: officers and directors must report their trades in their own company's stock to the SEC on Form 4 within two
+business days. Open-market purchases (transaction code P) are the informative ones, since insiders sell for many routine reasons
+but buy for one; several insiders buying at once (a cluster) is the stronger signal. Sales are left out. Each Form 4 is read once
+and kept.
+
 Earnings dates come from Finnhub's free earnings calendar and need the FINNHUB_API_KEY variable (a free key); without it they are skipped.
 8-K filings come from the SEC's public EDGAR data (free, no key). The SEC asks every program to say who it is in the User-Agent,
 with a contact email: set SEC_USER_AGENT (for example "Echelon 21 paperdesk you@example.com"); WATCH_USER_AGENT is used if that is missing.
@@ -7,6 +12,7 @@ The SEC allows 10 requests a second; this asks for far less, from a cache. Crypt
 """
 import threading
 import time
+import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta, timezone
 
 import news as news_mod
@@ -16,6 +22,9 @@ SUBMISSIONS = "https://data.sec.gov/submissions/CIK{:010d}.json"
 FINNHUB = "https://finnhub.io/api/v1/calendar/earnings"
 EARN_EVERY, FILE_EVERY, MAP_EVERY = 6 * 3600, 1800, 86400
 FILED_DAYS, EARN_DAYS = 3, 14
+INSIDER_DAYS, INSIDER_MAX = 30, 15         # Form 4s looked at per company: the last 30 days, at most 15
+CLUSTER_PEOPLE, CLUSTER_USD = 2, 1_000_000 # a cluster: this many different insiders buying, or this much in total
+ARCHIVE = "https://www.sec.gov/Archives/edgar/data/{cik}/{acc}/{doc}"
 ITEMS = {"1.01": "signed a major agreement", "1.02": "ended a major agreement", "1.03": "bankruptcy", "2.01": "completed an acquisition or sale",
          "2.02": "results of operations (earnings)", "2.03": "took on major debt", "2.05": "restructuring or layoffs", "2.06": "an impairment",
          "3.01": "a delisting notice", "3.02": "sold unregistered shares", "4.01": "changed auditors", "4.02": "says earlier financial statements can't be relied on",
@@ -31,8 +40,9 @@ def day(ts): return datetime.fromtimestamp(ts, timezone.utc).strftime("%Y-%m-%d"
 
 
 class Catalysts:
-    def __init__(self, get_json, env, now=time.time, log=print):
+    def __init__(self, get_json, env, now=time.time, log=print, get_raw=None):
         self.get_json, self.env, self.now, self.log = get_json, env, now, log
+        self.get_raw = get_raw          # (url, headers) -> bytes, for Form 4 XML; None turns insider buying off
         self.cache, self.lock, self.warned = {}, threading.Lock(), set()
 
     def ua(self):
@@ -67,17 +77,66 @@ class Catalysts:
         m = self.cached(("tickers",), MAP_EVERY, lambda: {str(v["ticker"]).upper(): int(v["cik_str"]) for v in self.get_json(TICKERS, None, self.ua()).values()})
         return (m or {}).get(sym.upper().replace(".", "-"))
 
-    def filings(self, sym):
+    def recent(self, sym):
+        """The company's recent filings from EDGAR, as parallel lists, cached half an hour."""
         cik = self.cik(sym)
         if not cik: return None
-        def get():
-            rec = (self.get_json(SUBMISSIONS.format(cik), None, self.ua()) or {}).get("filings", {}).get("recent", {})
-            out = []
-            for form, date, items in zip(rec.get("form", []), rec.get("filingDate", []), rec.get("items", [])):
-                if form in ("8-K", "8-K/A"): out.append({"date": date, "items": [i.strip() for i in str(items).split(",") if i.strip()]})
-                if len(out) >= 10: break
-            return out
-        return self.cached(("filings", sym), FILE_EVERY, get)
+        return self.cached(("filings", sym), FILE_EVERY, lambda: (self.get_json(SUBMISSIONS.format(cik), None, self.ua()) or {}).get("filings", {}).get("recent", {}))
+
+    def filings(self, sym):
+        rec = self.recent(sym)
+        if rec is None: return None
+        out = []
+        for form, date, items in zip(rec.get("form", []), rec.get("filingDate", []), rec.get("items", [])):
+            if form in ("8-K", "8-K/A"): out.append({"date": date, "items": [i.strip() for i in str(items).split(",") if i.strip()]})
+            if len(out) >= 10: break
+        return out
+
+    # --- insider buying (Form 4) ---
+    def form4(self, cik, acc, doc):
+        """Open-market purchases in one Form 4: [{name, title, date, shares, price, usd}]. Read once, then kept."""
+        key = ("form4", acc)
+        with self.lock: hit = self.cache.get(key)
+        if hit: return hit[1]
+        url = ARCHIVE.format(cik=cik, acc=acc.replace("-", ""), doc=str(doc).split("/")[-1])   # the raw XML, not the styled copy
+        raw = self.get_raw(url, self.ua())
+        out = parse_form4(raw)
+        with self.lock:
+            self.cache[key] = (self.now(), out)
+            old = [k for k in self.cache if k[0] == "form4"]
+            for k in old[:-2000]: self.cache.pop(k, None)
+        return out
+
+    def insiders(self, sym):
+        """{buys: [...], people, usd, cluster} for the last INSIDER_DAYS, or None when it cannot be read."""
+        if not is_stock(sym): return None
+        rec, cik = self.recent(sym), self.cik(sym)
+        if rec is None or not cik or not self.get_raw: return None
+        cutoff = (datetime.fromtimestamp(self.now(), timezone.utc) - timedelta(days=INSIDER_DAYS)).strftime("%Y-%m-%d")
+        buys, seen = [], 0
+        for form, date, acc, doc in zip(rec.get("form", []), rec.get("filingDate", []), rec.get("accessionNumber", []), rec.get("primaryDocument", [])):
+            if date < cutoff or seen >= INSIDER_MAX: break
+            if form != "4": continue
+            seen += 1
+            try: buys += self.form4(cik, acc, doc)
+            except Exception as e:
+                if ("form4", sym) not in self.warned: self.warned.add(("form4", sym)); self.log(f"Catalyst problem: Form 4 for {sym}: {type(e).__name__} {e}")
+        people = {b["name"] for b in buys}
+        usd = sum(b["usd"] for b in buys)
+        return {"buys": buys, "people": len(people), "usd": usd, "cluster": len(people) >= CLUSTER_PEOPLE or usd >= CLUSTER_USD}
+
+    def insider_note(self, sym):
+        try: i = self.insiders(sym)
+        except Exception: return ""
+        if not i: return ""
+        if not i["buys"]: return f"no insider purchases reported in the last {INSIDER_DAYS} days"
+        by = {}
+        for b in i["buys"]:
+            k = (b["name"], b["title"]); by[k] = by.get(k, 0) + b["usd"]
+        top = sorted(by.items(), key=lambda kv: -kv[1])[:3]
+        return (("Insider buying cluster" if i["cluster"] else "Insider buying") + f" (SEC Form 4, last {INSIDER_DAYS} days): {i['people']} insider"
+                + ("s" if i["people"] != 1 else "") + f" bought {money(i['usd'])} on the open market: "
+                + ", ".join(f"{t + ' ' if t else ''}{n.title()} {money(v)}" for (n, t), v in top))
 
     # --- the line the team reads ---
     def line(self, sym):
@@ -101,4 +160,31 @@ class Catalysts:
                     f"{x['date'][5:]}: " + (", ".join(ITEMS.get(i, "item " + i) for i in x["items"] if i != "9.01") or "exhibits only") for x in recent[:4]))
             else:
                 parts.append(f"no SEC 8-K filings in the last {FILED_DAYS} days")
+        note = self.insider_note(sym)
+        if note: parts.append(note)
         return (". ".join(parts) + ".") if parts else ""
+
+
+def money(v):
+    return f"${v / 1e6:.1f}M" if v >= 1e6 else f"${v / 1e3:.0f}k" if v >= 1e3 else f"${v:.0f}"
+
+
+def parse_form4(raw):
+    """Open-market purchases (code P, shares acquired) from a Form 4's XML."""
+    if isinstance(raw, bytes): raw = raw.decode("utf-8", "replace")
+    root = ET.fromstring(raw)
+    txt = lambda node, path: (node.findtext(path) or "").strip() if node is not None else ""
+    owners = root.findall("reportingOwner")
+    name = " & ".join(txt(o, "reportingOwnerId/rptOwnerName") for o in owners if txt(o, "reportingOwnerId/rptOwnerName"))[:80]
+    rel = owners[0].find("reportingOwnerRelationship") if owners else None
+    title = txt(rel, "officerTitle") or ("Director" if txt(rel, "isDirector") in ("1", "true") else "10% owner" if txt(rel, "isTenPercentOwner") in ("1", "true") else "")
+    out = []
+    for t in root.findall("nonDerivativeTable/nonDerivativeTransaction"):
+        if txt(t, "transactionCoding/transactionCode") != "P" or txt(t, "transactionAmounts/transactionAcquiredDisposedCode/value") != "A": continue
+        try:
+            shares, price = float(txt(t, "transactionAmounts/transactionShares/value")), float(txt(t, "transactionAmounts/transactionPricePerShare/value") or 0)
+        except ValueError:
+            continue
+        if shares <= 0 or price <= 0: continue
+        out.append({"name": name or "an insider", "title": title[:40], "date": txt(t, "transactionDate/value"), "shares": shares, "price": price, "usd": shares * price})
+    return out

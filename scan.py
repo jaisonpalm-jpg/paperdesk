@@ -44,4 +44,4 @@ def universe(get_json, auth, watched, stocks=True, crypto=True, min_price=5.0, p
 
 def describe(rows):
     return "\n".join(f"{r['symbol']} | {r['kind']} | price {r['price']:.4g} | {r['pct']:+.1f}% today"
-                     + (" | among the most active" if r["active"] else "") for r in rows)
+                     + (" | among the most active" if r["active"] else "") + (" | " + r["note"] if r.get("note") else "") for r in rows)

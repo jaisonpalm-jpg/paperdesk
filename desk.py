@@ -75,6 +75,12 @@ def get_json(url, body=None, headers=None):
         return json.load(r)
 
 
+def get_bytes(url, headers=None):
+    req = urllib.request.Request(url, headers={"User-Agent": "paperdesk", **(headers or {})})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        return r.read(2_000_000)
+
+
 def parse_time(s):
     # Alpaca sends nanoseconds; seconds are enough here.
     return datetime.strptime(s[:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc).timestamp()
@@ -1068,7 +1074,12 @@ def main():
                 if not team.scan_due(now): continue
                 auth = {"APCA-API-KEY-ID": os.environ["APCA_API_KEY_ID"], "APCA-API-SECRET-KEY": os.environ["APCA_API_SECRET_KEY"]} if stock_keys() else {}
                 watched = {s for d in desks.values() for s in d.symbols}
-                team.scan(scan.universe(get_json, auth, watched, stocks=stock_keys() and us_market_open(now), crypto=True), now)
+                rows = scan.universe(get_json, auth, watched, stocks=stock_keys() and us_market_open(now), crypto=True)
+                for r in rows:          # insider buying from SEC Form 4s, for the stocks among the candidates
+                    if r["kind"] == "stock":
+                        try: r["note"] = cats.insider_note(r["symbol"])
+                        except Exception: pass
+                team.scan(rows, now)
             except Exception as e:
                 print("Scout scan problem:", type(e).__name__, e)
 
@@ -1087,7 +1098,7 @@ def main():
     predict = Predict(PredictBook(STORE / "predict.db", alerts.add), get_json, team, candles=lambda sym: fetch_candles("1H", sym), prices=lambda sym: (lambda m: ((m["bid"] + m["ask"]) / 2, m["time"]) if m else None)(next((dk.markets[sym] for dk in desks.values() if sym in dk.markets), None)))
     predict.start()
     positioning = Positioning(get_json)
-    cats = catalysts.Catalysts(get_json, os.environ)
+    cats = catalysts.Catalysts(get_json, os.environ, get_raw=get_bytes)
     team.extra, predict.pos = (lambda sym: " ".join(x for x in (positioning.line(sym), cats.line(sym)) if x)), positioning
     team.setups = setups.Setups(fetch_bars)
     team.trust = decisions.Trust(desks).for_symbol      # the team's earned trust per desk: sizes and its own report card
