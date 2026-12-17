@@ -78,7 +78,7 @@ class CopyAddsTests(unittest.TestCase):
         with priced("SOL"): c.step(T + 60)
         self.assertIn("SOL/USD", crypto.symbols); self.assertNotIn("HYPE/USD", crypto.symbols)
         text = " ".join(e["text"] for e in c.view()["last"])
-        self.assertIn("SOL was just added", text); self.assertIn("price feed does not carry it", text)
+        self.assertIn("SOL is not on your Crypto desk", text); self.assertIn("HYPE is not on your Crypto desk", text)   # without Hyperliquid prices; the coin is still offered to the desk
 
 
 if __name__ == "__main__":

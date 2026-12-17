@@ -25,6 +25,7 @@ from autopilot import Autopilot
 import clock
 import afd
 import coins
+import hlprices
 import shortscout
 import teamshort
 import heatmap
@@ -1076,11 +1077,6 @@ def main():
                             if k == "stocks": scoreboard.follow(desk, tshort, short.flip(m), own_limits=True)   # keeps its own tighter 1.5% stop   # the team short account, flipped the same way
                         except Exception as e:
                             print("Short desk problem:", sym, type(e).__name__, e)
-                        if k == "crypto":
-                            try:
-                                scoreboard.follow(desk, copies["long"], m); scoreboard.follow(desk, copies["short"], short.flip(m))
-                            except Exception as e:
-                                print("Copy desk problem:", sym, type(e).__name__, e)
                     except Exception as e:
                         bad.append(sym)
                         why = e.read()[:200].decode("utf-8", "replace") if isinstance(e, urllib.error.HTTPError) else ""
@@ -1093,6 +1089,20 @@ def main():
             time.sleep(15)
 
     copier = copytrade.Copier(watch, copies["long"], copies["short"], alerts.add)
+    copier.prices = hlprices.Mids(get_json)
+
+    def copy_price_loop():
+        """Every 20 seconds: Hyperliquid's prices into the copy accounts, which keep the Crypto desk's risk limits."""
+        while True:
+            try:
+                for d in copies.values():
+                    if d.get("limits", {}) != desks["crypto"].get("limits", {}): d.put("limits", desks["crypto"].get("limits", {}))
+                copier.feed()
+            except Exception as e:
+                print(f"Copy desk problem: {type(e).__name__} {e}", flush=True)
+            time.sleep(20)
+
+    threading.Thread(target=copy_price_loop, daemon=True).start()
 
     def watch_loop():
         while True:

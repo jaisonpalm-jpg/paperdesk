@@ -39,6 +39,7 @@ class Copier:
     def __init__(self, watch, longs, shorts, alert=None, log=print, now=time.time):
         self.watch, self.desks, self.alert, self.log, self.now = watch, {"long": longs, "short": shorts}, alert, log, now
         self.adder = None   # (symbol, why, now) -> "added" or why not; the autopilot sets it so a followed trader's coin can go on the desk
+        self.prices = None  # an hlprices.Mids: Hyperliquid's own prices, so any market a trader uses can be copied
 
     def state(self): return self.desks["long"].get("copy_state", {"seen": {}, "owner": {}, "last": []})
 
@@ -66,22 +67,60 @@ class Copier:
         self.save(st)
         return placed
 
+    def feed(self, now=None):
+        """Price every market the copy accounts list (and any they hold) from Hyperliquid, and tick both accounts.
+        The short account sees flipped prices, as the short rule does. Called every 20 seconds."""
+        if not self.prices: return 0
+        import short
+        now = now or self.now()
+        st = self.state()
+        for key in st["owner"]:                                   # markets held after a restart, which the saved list may have lost
+            side, sym = key.split("|", 1)
+            if sym not in self.desks[side].symbols: self.desks[side].add_symbol(sym)
+            self.prices.want(sym[:-4])
+        self.prices.refresh(now)
+        n = 0
+        for side, desk in self.desks.items():
+            for sym in list(desk.symbols):
+                m = self.prices.market(sym, now)
+                if not m: continue
+                desk.tick(short.flip(m) if side == "short" else m, now); n += 1
+        return n
+
+    def ready(self, sym, now):
+        """Make sure both accounts list and price sym from Hyperliquid. False if Hyperliquid has no price for it."""
+        if not self.prices: return sym in self.desks["long"].markets
+        import short
+        self.prices.want(sym[:-4])
+        m = self.prices.market(sym, now)
+        if not m:
+            self.prices.at = 0; self.prices.refresh(now)           # a market on an exchange not fetched before: ask now
+            m = self.prices.market(sym, now)
+        if not m: return False
+        for side, desk in self.desks.items():
+            if sym not in desk.symbols: desk.add_symbol(sym)
+            if now - (desk.markets.get(sym) or {}).get("time", 0) > 60: desk.tick(short.flip(m) if side == "short" else m, now)
+        return True
+
     def copy(self, st, addr, label, r, side, what, now):
         sym, desk = f"{r['coin']}/USD", self.desks[side]
         verb = ("opened a " if what == "open" else "closed a ") + side
         if self.alert and what == "open": self.alert("watch", f"{label} {verb} on {r['coin']}", f"${r['usd']:,.0f} at {r['px']:,.4g}.")
         note = lambda why: st["last"].insert(0, {"t": now, "text": why}) or st.__setitem__("last", st["last"][:30])
         if what == "close" and (desk.qty(sym) <= 0 or st["owner"].get(f"{side}|{sym}") != addr): return 0   # nothing of theirs to close: not worth a line
-        if sym not in desk.symbols:
-            got = self.adder(sym, f"{label} traded it", now) if self.adder and what == "open" else ""
-            if got == "added": note(f"{label} {verb} on {r['coin']}: not copied this time; {r['coin']} was just added to your Crypto desk, so their next {r['coin']} trade is copied.")
-            else: note(f"{label} {verb} on {r['coin']}: not copied, {r['coin']} is not on your Crypto desk" + (f" ({got})." if got else "."))
-            return 0
+        if self.adder and what == "open" and ":" not in r["coin"] and sym not in self.desks["long"].symbols:
+            self.adder(sym, f"{label} traded it", now)              # also offer the coin to the Crypto desk, for the team and the rules
+        if not self.prices and sym not in desk.symbols:
+            note(f"{label} {verb} on {r['coin']}: not copied, {r['coin']} is not on your Crypto desk."); return 0
         if now - r["t"] > FRESH:
             note(f"{label} {verb} on {r['coin']}: not copied, seen {(now - r['t']) / 60:.0f} minutes late."); return 0
-        m = desk.markets.get(sym)
-        if not m or now - m.get("time", 0) > 300:          # the desk has stopped (or not yet started) pricing this coin
-            note(f"{label} {verb} on {r['coin']}: not copied, {r['coin']} is not on your Crypto desk right now."); return 0
+        if self.prices:
+            if not self.ready(sym, now):
+                note(f"{label} {verb} on {r['coin']}: not copied, Hyperliquid gave no price for it."); return 0
+        else:
+            m = desk.markets.get(sym)
+            if not m or now - m.get("time", 0) > 300:      # the desk has stopped (or not yet started) pricing this coin
+                note(f"{label} {verb} on {r['coin']}: not copied, {r['coin']} is not on your Crypto desk right now."); return 0
         key = f"{side}|{sym}"
         with desk.lock:
             held = desk.qty(sym) > 0
