@@ -25,6 +25,8 @@ from autopilot import Autopilot
 import clock
 import afd
 import coins
+import shortscout
+import teamshort
 import heatmap
 import hlbook
 import wxcard
@@ -659,7 +661,7 @@ def remove_market(desks, text):
     return ""
 
 
-def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, alerts=None, replays=None, leaders=None, feed=None, predict=None, shadows=None, lock=None, autopilot=None, spikes=None, missed=None, dips=None, shorts=None, copier=None, audit=None, micro=None, trial=None, heat=None):
+def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, alerts=None, replays=None, leaders=None, feed=None, predict=None, shadows=None, lock=None, autopilot=None, spikes=None, missed=None, dips=None, shorts=None, copier=None, audit=None, micro=None, trial=None, heat=None, tshort=None, scout=None):
     desks = desks if isinstance(desks, dict) else {"crypto": desks}  # name -> Desk; the first is the default page
     secret = hashlib.sha256(("desk|" + (os.environ.get("SESSION_SECRET") or password or "")).encode()).digest()
     fails = {}  # client address -> times of recent wrong passwords
@@ -738,7 +740,7 @@ def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, a
                 name = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("d", ["crypto"])[0]
                 if name not in desks or name not in shadows: return self.send(404, b"{}")
                 self.send(200, json.dumps(scoreboard.board(desks[name], shadows[name], time.time(), (spikes or {}).get(name), (dips or {}).get(name), (shorts or {}).get(name),
-                                     [("Copy longs", copier.desks["long"]), ("Copy shorts", copier.desks["short"])] if copier and name == "crypto" else None)).encode())
+                                     [("Copy longs", copier.desks["long"]), ("Copy shorts", copier.desks["short"])] if copier and name == "crypto" else [("Team shorts", tshort)] if tshort and name == "stocks" else None)).encode())
             elif self.path.startswith("/api/decisions"):
                 name = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("d", ["crypto"])[0]
                 if name not in desks: return self.send(404, b"{}")
@@ -768,6 +770,8 @@ def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, a
             elif self.path == "/api/heatmap" and heat:
                 added = {m["symbol"] for m in (autopilot.get("team_markets", []) + autopilot.get("coin_markets", []))} if autopilot else set()
                 self.send(200, json.dumps(heat.tiles(desks, added)).encode())
+            elif self.path == "/api/shortscout" and scout:
+                self.send(200, json.dumps(scout.view()).encode())
             elif self.path == "/api/micro" and micro:
                 self.send(200, json.dumps(micro.view()).encode())
             elif self.path == "/api/leaders" and leaders:
@@ -1032,6 +1036,8 @@ def main():
     dip_agent = dip.make_agent(team.news.items)
     dips = {k: Desk(STORE / f"dip_{k}.db", dip_agent, "Dip rule", list(d.symbols)) for k, d in desks.items()}
     shorts = {k: Desk(STORE / f"short_{k}.db", short.make_agent(), "Short rule", list(d.symbols)) for k, d in desks.items()}
+    tshort = Desk(STORE / "team_short.db", lambda c, h, symbol="SPY": {"action": "HOLD", "usd": 0, "why": "Starting up."}, "Team shorts", list(desks["stocks"].symbols))
+    teamshort.fund(tshort)
     copies = {"long": Desk(STORE / "copy_long.db", copytrade.agent, "Copy longs", list(desks["crypto"].symbols)),
               "short": Desk(STORE / "copy_short.db", copytrade.agent, "Copy shorts", list(desks["crypto"].symbols))}
     for c in copies.values(): copytrade.fund(c)
@@ -1067,6 +1073,7 @@ def main():
                             print("Dip desk problem:", sym, type(e).__name__, e)
                         try:
                             scoreboard.follow(desk, shorts[k], short.flip(m))   # the short rule sees every price flipped (see short.py)
+                            if k == "stocks": scoreboard.follow(desk, tshort, short.flip(m))   # the team short account, flipped the same way
                         except Exception as e:
                             print("Short desk problem:", sym, type(e).__name__, e)
                         if k == "crypto":
@@ -1136,6 +1143,15 @@ def main():
     positioning = Positioning(get_json)
     cats = catalysts.Catalysts(get_json, os.environ, get_raw=get_bytes)
     heat = heatmap.Heat(get_json, lambda: source("SPY", 1)[2] if stock_keys() else None)
+    def earnings_soon(sym):
+        e = cats.earnings(sym)
+        if not e or not e.get("date"): return False
+        days = (datetime.strptime(e["date"], "%Y-%m-%d").date() - clock_today()).days
+        return 0 <= days <= 1
+    clock_today = lambda: datetime.strptime(clock.day(time.time()), "%Y-%m-%d").date()
+    scout = shortscout.ShortScout(STORE / "shortscout.json", get_json, lambda: source("SPY", 1)[2] if stock_keys() else None,
+                                  team.setups.candles, cats.line, team, lambda sym, why, now: autopilot.admit(sym, why, now))
+    tshort.agent = teamshort.make_agent(team, scout.short_list, earnings_soon)
     book = hlbook.Book(get_json)
     team.extra, predict.pos = (lambda sym: " ".join(x for x in (positioning.line(sym), cats.line(sym), book.line(sym),
                                                                 (heat.snapshots(list(desks["stocks"].symbols)) and heat.mood()) if "/" not in sym and "_" not in sym and stock_keys() else "") if x)), positioning
@@ -1174,7 +1190,7 @@ def main():
         time.sleep(90)
         while True:
             autopilot.step()
-            for part in (lambda: audit.check(desks), lambda: audit.review(team, team.news.feeds), audit.learn, trial.review):
+            for part in (lambda: audit.check(desks), lambda: audit.review(team, team.news.feeds), audit.learn, trial.review, scout.step):
                 try: part()
                 except Exception as e: print(f"News audit problem: {type(e).__name__} {e}")
             time.sleep(60)
@@ -1198,7 +1214,7 @@ def main():
             time.sleep(60)
 
     threading.Thread(target=micro_loop, daemon=True).start()
-    serve(desks, port, watch, password, host, team, alerts, replays, Leaders(STORE / "leaders.json"), feed, predict, shadows, Lock(STORE / "lockin.json"), autopilot, spikes, missed, dips, shorts, copier, audit, micro, trial, heat).serve_forever()
+    serve(desks, port, watch, password, host, team, alerts, replays, Leaders(STORE / "leaders.json"), feed, predict, shadows, Lock(STORE / "lockin.json"), autopilot, spikes, missed, dips, shorts, copier, audit, micro, trial, heat, tshort, scout).serve_forever()
 
 
 if __name__ == "__main__":

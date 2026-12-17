@@ -283,6 +283,9 @@ body:not(.resultsview) .resultsonly{display:none!important}body.resultsview .mai
 <h3 class="subh">Day two</h3>
 <div class="small mute">The next session for each of those gainers: the gap at the open, the move from 10:00 to the close (after the half hour a morning pick has to wait), and the whole day from the earlier close. "Picked" means the morning check chose to watch it.</div>
 <div class="rscroll"><table class="rtable" id="day2table"></table></div><div class="small" id="day2verdict" role="status"></div>
+<h3 class="subh">Short scout</h3>
+<div class="small mute">At 10:05 am and 1:00 pm Eastern, plain code checks the day's biggest decliners for weak signs (below VWAP, below the opening range, a gap down, a failed breakout, weaker than SPY, a downgrade or bad filing); the Desk Lead picks at most two a day. Picks go on the stock desk and the short list, which the "Team shorts" account above trades: $500 at most a short, a 1.5% stop, nothing held overnight or into earnings.</div>
+<div id="scoutlist" class="col"></div>
 <h3 class="subh">Micro futures</h3>
 <div class="small mute" id="micronote">A separate $10,000 paper account trading one micro contract at a time on the trend rule's signals. There is no free licensed futures feed, so each contract is priced from the fund that tracks the same market (SPY for MES, QQQ for MNQ, DIA for MYM, GLD for MGC); dollar figures are close, not exact. Stock hours only, flat by 3:55 pm, a 1% stop, margin roughly at exchange levels (brokers vary) with at most half the account in use. "Same in fund" scores the same trades in the plain fund at $2,000 a trade, to show what the leverage did.</div>
 <div class="rscroll"><table class="rtable" id="microtable"></table></div><div class="small" id="microverdict" role="status"></div>
@@ -1058,6 +1061,7 @@ async function loadScore(){try{const r=await fetch('api/scoreboard?d='+encodeURI
   try{const r=await fetch('api/quickscore');if(r.ok)renderQScore(await r.json())}catch(e){}
   try{const r=await fetch('api/missed');if(r.ok){const o=await r.json();renderMissed(o);renderDay2(o)}}catch(e){}
   try{const r=await fetch('api/micro');if(r.ok)renderMicro(await r.json())}catch(e){}
+  try{const r=await fetch('api/shortscout');if(r.ok)renderScout(await r.json())}catch(e){}
   try{const r=await fetch('api/trial');if(r.ok)renderTrial(await r.json())}catch(e){}}
 function renderDecisions(o){const t=$('dectable');t.replaceChildren();
   const head=document.createElement('thead'),hr=document.createElement('tr');['','1 hour later','4 hours later'].forEach(x=>{const th=document.createElement('th');th.textContent=x;hr.append(th)});head.append(hr);t.append(head);
@@ -1085,6 +1089,10 @@ function tsaBacktest(b){
   const rows=b.rows.filter(r=>r.known>=2&&r.n).map(r=>`${r.known} days known: misses by ${pc(r.rms)} typically, leans ${r.bias>=0?'high':'low'} ${pc(Math.abs(r.bias))}`+(r.holiday_n?` (holiday weeks ${pc(r.holiday_rms)}${r.holiday_ok?'':', skipped'})`:''));
   return `Backtest over ${b.weeks} past weeks, comparing with ${m}: `+rows.join('; ')+'. '+(b.min_known?`So it bets only with ${b.min_known} or more days known, corrects for the lean, and uses the measured miss instead of an assumed one. `:'No number of known days was reliable enough (a typical miss under 2%), so it places no bets. ');
 }
+function renderScout(o){if(!o)return;const rows=[];
+  (o.list||[]).forEach(x=>rows.push(el('div',`${x.symbol} · on the short list since ${agoText(x.t)} · ${x.why}`,'small')));
+  (o.last||[]).filter(r=>!(o.list||[]).some(x=>x.symbol===r.symbol)).slice(0,5).forEach(r=>rows.push(el('div',`Seen, not picked: ${r.symbol} ${(r.pct*100).toFixed(1)}% · ${r.signs.join('; ')}`,'small mute')));
+  $('scoutlist').replaceChildren(...(rows.length?rows:[el('div','Nothing yet: the first pass runs at 10:05 am Eastern on a weekday.','small mute')]))}
 function renderMicro(o){const t=$('microtable');t.replaceChildren();if(!o)return;
   const head=document.createElement('thead'),hr=document.createElement('tr');['Contract','Fund','Per $1 of fund','Trades','Futures','Same in fund'].forEach(h=>{const th=document.createElement('th');th.textContent=h;hr.append(th)});head.append(hr);t.append(head);
   const body=document.createElement('tbody');o.rows.forEach(r=>{const tr=document.createElement('tr');

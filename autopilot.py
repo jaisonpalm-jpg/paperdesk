@@ -299,6 +299,21 @@ class Autopilot:
         if not chosen: self.event("dismiss", f"Morning check: looked at {len(rows)} of yesterday's gainers and picked none.", now)
         return added
 
+    def admit(self, sym, why, now=None, wait_open=False):
+        """Put a stock on the stock desk as a team-added market, under the usual limits. Returns "" when added or already watched, else why not."""
+        now = now or time.time()
+        if "stocks" not in self.desks: return "there is no stock desk"
+        if self.watching(sym): return ""
+        if sum(1 for m in self.get("team_markets", []) if now - m["t"] < 86400) >= MAX_ADDS_DAY: return f"the team already added {MAX_ADDS_DAY} markets today"
+        mine = [m for m in self.get("team_markets", []) if self.watching(m["symbol"])]
+        if len(mine) >= MAX_TEAM_MARKETS and not self.make_room(now): return "every team-added market holds a position"
+        err = self.add_market(self.desks, sym)
+        if err: return err.rstrip(".")
+        if wait_open: self.desks["stocks"].put(pos_key("wait_until", sym), self.open_at(now) + OPEN_WAIT)
+        tm = self.get("team_markets", []); tm.append({"symbol": sym, "t": now, "why": why[:200]}); self.put("team_markets", tm[-20:])
+        self.event("add", f"Added {sym}: {why[:160]}", now)
+        return ""
+
     @staticmethod
     def open_at(now):
         et = fx_eastern(now)

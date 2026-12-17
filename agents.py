@@ -234,9 +234,11 @@ class Team:
             return None
 
     # --- the decision: scout / news / chart -> skeptic -> lead -> (risk adviser) ---
-    def decide(self, closes, held, now=None, symbol=None, trigger=None):
+    def decide(self, closes, held, now=None, symbol=None, trigger=None, side="long"):
+        """side="short": the team short account. closes are real prices; the bots are told plainly that this account profits when
+        the price falls and answer SHORT, COVER or HOLD, which come back as BUY (open or add to the short) and SELL (cover)."""
         if not (self.configured() and self.is_on("lead")):
-            return self.fallback(closes, held)
+            return {"action": "HOLD", "usd": 0, "why": "No AI model: the short account waits."} if side == "short" else self.fallback(closes, held)
         if self.paused(now):
             month = time.strftime("%Y-%m", time.gmtime(now or time.time()))
             if self.alert and self.get("cap_alert", "") != month:  # once a month
@@ -248,13 +250,17 @@ class Team:
                  + (f"\n<data>{setups.line(closes)}</data>" if len(closes) >= 16 else "")
                  + (f"\n<data>Why you are being asked now, between the usual 15-minute checks: a headline just broke: {clean(trigger, 160)}. "
                     "Decide whether it changes anything. Most headlines do not; HOLD is a fine answer.</data>" if trigger else ""))
+        if side == "short":
+            facts = ("<data>THIS IS THE TEAM'S SHORT ACCOUNT. It profits when the price FALLS and loses when it rises. Position value is the size of "
+                     "the open short. In your JSON, use action SHORT to open or add to a short, COVER to close it, or HOLD. usd is the dollar size. "
+                     "Short only on clear weakness with a reason; stocks drift up over time and a squeeze can hurt fast.</data>\n" + facts)
         if self.setups and hasattr(self.setups, "context"):     # bigger picture, VWAP, volume, opening range, strength vs the market (code-computed)
             try:
                 more = self.setups.context(symbol or "BTC/USD")
                 if more: facts += "\n<data>" + clean(more, 900) + "</data>"
             except Exception: pass
         tr = None
-        if self.trust:
+        if self.trust and side == "long":
             try:
                 tr = self.trust(symbol or "BTC/USD")
                 if tr:
@@ -291,11 +297,12 @@ class Team:
                 raise ValueError("The reply was not JSON: " + clean(text or "nothing", 100))
             d = json.loads(text[text.index("{"):text.rindex("}") + 1])
             action = str(d["action"]).upper()
+            if side == "short": action = {"SHORT": "BUY", "COVER": "SELL", "HOLD": "HOLD", "BUY": "HOLD", "SELL": "HOLD"}.get(action, "HOLD")   # plain BUY/SELL is ambiguous here: hold
             proposal = {"action": action if action in ("BUY", "SELL", "HOLD") else "HOLD",
                         "usd": number(d.get("usd"), 0.0), "why": clean(d.get("why", ""), 300)}
             own = {"action": proposal["action"], "confidence": max(0.0, min(100.0, number(d.get("confidence"), 0.0))) if d.get("confidence") is not None else None}
             votes = []
-            if self.trial and closes:      # models that earned authority vote on this very decision (see modeltrial.py)
+            if self.trial and closes and side == "long":      # models that earned authority vote on this very decision (see modeltrial.py)
                 try:
                     votes = self.trial.votes(COMMON + " " + BY_ID["lead"]["prompt"], "\n".join(parts), symbol or "BTC/USD", float(closes[-1]), now)
                     if votes:
@@ -309,7 +316,7 @@ class Team:
             if d.get("confidence") is not None:
                 proposal = sized(proposal, number(d.get("confidence"), 0.0), held, tr)
                 proposal["confidence"] = max(0.0, min(100.0, number(d.get("confidence"), 0.0)))
-            if self.trial and closes:      # the model test: the same question, to other models, scored later (see modeltrial.py)
+            if self.trial and closes and side == "long":      # the model test: the same question, to other models, scored later (see modeltrial.py)
                 try: self.trial.offer(COMMON + " " + BY_ID["lead"]["prompt"], "\n".join(parts), symbol or "BTC/USD", float(closes[-1]), own, now, voted=bool(votes))
                 except Exception as e: print(f"Model test problem: {type(e).__name__} {e}", flush=True)
         except Exception as e:
