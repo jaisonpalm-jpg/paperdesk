@@ -37,7 +37,8 @@ button{font:inherit;cursor:pointer;color:var(--ink)}
 .btn[aria-pressed=true]{background:var(--accent);color:var(--onaccent);border-color:var(--accent)}
 .bar{height:10px;border-radius:99px;background:var(--soft);overflow:hidden}.bar>i{display:block;height:100%;background:var(--accent);border-radius:99px}
 .note{overflow-wrap:anywhere}
-.replayrow{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.replayrow label{display:flex;flex-direction:column;gap:4px;font-size:12px}.replayrow[hidden],#rstepbox[hidden]{display:none}select{font:inherit;color:var(--ink);background:var(--soft);border:1px solid var(--line);border-radius:999px;min-height:44px;padding:0 12px;min-width:0;width:100%}.rscroll{overflow-x:auto;max-width:100%}.rtable{min-width:0;width:100%;border-collapse:collapse;font-size:13px;table-layout:fixed}.rtable td,.rtable th{white-space:normal!important;font-variant-numeric:tabular-nums;}.rtable td:nth-child(2){white-space:nowrap!important}.rtable th:first-child,.rtable td:first-child{width:34%}.rtable td,.rtable th{padding:6px 4px;border-top:1px solid var(--line);text-align:right}.rtable th:first-child,.rtable td:first-child{text-align:left}.rtable th{font-weight:600;color:var(--mute);border-top:0;font-size:12px}.legend{display:flex;gap:12px;flex-wrap:wrap;font-size:12px}.legend i{display:inline-block;width:14px;height:0;border-top:3px solid;margin-right:5px;vertical-align:middle}
+.replayrow{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.replayrow label{display:flex;flex-direction:column;gap:4px;font-size:12px}.replayrow[hidden],#rstepbox[hidden]{display:none}select{font:inherit;color:var(--ink);background:var(--soft);border:1px solid var(--line);border-radius:999px;min-height:44px;padding:0 12px;min-width:0;width:100%}.rscroll{overflow-x:auto;max-width:100%}.rtable{min-width:0;width:100%;border-collapse:collapse;font-size:13px;table-layout:fixed}.rtable td,.rtable th{white-space:normal!important;font-variant-numeric:tabular-nums;}.rtable td:nth-child(2){white-space:nowrap!important}
+.stopst td{white-space:nowrap!important}.stopst th:first-child,.stopst td:first-child{width:26%}.rtable th:first-child,.rtable td:first-child{width:34%}.rtable td,.rtable th{padding:6px 4px;border-top:1px solid var(--line);text-align:right}.rtable th:first-child,.rtable td:first-child{text-align:left}.rtable th{font-weight:600;color:var(--mute);border-top:0;font-size:12px}.legend{display:flex;gap:12px;flex-wrap:wrap;font-size:12px}.legend i{display:inline-block;width:14px;height:0;border-top:3px solid;margin-right:5px;vertical-align:middle}
 .orderrow{display:grid;grid-template-columns:minmax(0,1.3fr) repeat(3,minmax(0,1fr));gap:8px;align-items:end}.orderrow label{display:flex;flex-direction:column;gap:4px;font-size:12px}.orderrow input{min-width:0;width:100%}
 .btn.buy{border-color:var(--up);color:var(--up)}.btn.sell{border-color:var(--down);color:var(--down)}.btn[data-armed]{background:var(--ink);color:var(--bg,#000);border-color:var(--ink)}.btn:disabled{opacity:.45}
 .mrow{display:flex;justify-content:space-between;gap:8px;font-size:13px;margin-bottom:4px}.meter{height:10px;border-radius:99px;background:var(--soft);overflow:hidden}.meter>i{display:block;height:100%;border-radius:99px;background:var(--up);transition:width .4s}.meter>i.warn{background:#e8b04a}.meter>i.hot{background:var(--down)}
@@ -277,6 +278,10 @@ body:not(.resultsview) .resultsonly{display:none!important}body.resultsview .mai
 <section class="card col resultsonly scorecard" id="scorecard" aria-label="Scoreboard"><div class="row"><h2>Scoreboard</h2><span class="small mute" id="scorenote"></span></div>
 <div class="small mute">Is the team any better than something simple? Separate paper accounts trade the same live prices under the same fees and limits: the trend rule rides longer moves; the spike rule buys a sudden jump on heavy trading and is out within an hour; the dip rule buys a sharp drop in a rising market when no headline explains it, and sells on a partial bounce, a further drop or after four hours. The short rule bets on a fall: it shorts a sharp drop on heavy trading in a market already trending down, and covers within two hours (paper only). A row with a "from" date started later, so it covers less time.</div>
 <div class="rscroll"><table class="rtable" id="scoretable"></table></div><div class="small" id="scoreverdict" role="status"></div>
+<div class="col" id="stopstest" hidden><div class="row"><h3 style="margin:8px 0 0;font-size:15px">Stops test</h3><span class="small mute" id="stopsnote"></span></div>
+<div class="small mute">The same team orders two ways: this desk stops out by each market's own movement (2 hourly ATRs) and sizes so a stop-out costs what the desk's old fixed stop would; a twin account keeps that fixed stop. Only trades opened since the test began count.</div>
+<div class="rscroll"><table class="rtable stopst" id="stopstable"></table></div><div class="small" id="stopsverdict" role="status"></div>
+<div class="row"><button type="button" class="btn" id="stopsmode"></button><span class="small mute" id="stopsmsg" role="status"></span></div></div>
 <h3 class="subh">Team decisions, scored</h3>
 <div class="small mute">Every decision on this desk, holds included, checked against what the price did one and four hours later. A move counts only when it is bigger than a round trip of fees (about 0.6% for crypto, 0.3% for stocks, 0.12% for currencies).</div>
 <div class="rscroll"><table class="rtable" id="dectable"></table></div><div class="small" id="decverdict" role="status"></div><div class="small" id="dectrust"></div><div class="col" id="decmisses"></div>
@@ -1004,7 +1009,20 @@ function renderScore(b){
     [r.name+(r.since&&r.since>b.since+3600?' (from '+new Date(r.since*1000).toLocaleDateString([],{month:'short',day:'numeric'})+')':''),scorePct(r.ret),scoreMoney(r.pnl),r.trades==null?'–':r.trades,r.win_rate==null?'–':Math.round(r.win_rate*100)+'%',r.dd==null?'–':(r.dd*100).toFixed(1)+'%'].forEach((v,i)=>{const td=document.createElement('td');td.textContent=v;if(i===1||i===2)td.className=(r.ret||0)>=0?'up':'down';if(i===2)td.style.whiteSpace='nowrap';tr.append(td)});body.append(tr)});
   t.append(body);
   set('scoreverdict',b.verdict);
+  renderStops(b.stops);
 }
+function renderStops(o){const box=$('stopstest');box.hidden=!o;if(!o)return;
+  const b=$('stopsmode');b.dataset.mode=o.mode==='atr'?'fixed':'atr';b.textContent=o.mode==='atr'?'Switch this desk back to the fixed stop':'Use volatility stops on this desk';
+  const t=$('stopstable');t.replaceChildren();
+  if(!o.started){set('stopsnote','');set('stopsverdict','Starts with the team\'s next order on this desk.');return}
+  set('stopsnote','Since '+new Date(o.since*1000).toLocaleDateString([],{month:'short',day:'numeric'})+(o.mode==='atr'?'':' · desk is on the fixed stop'));
+  const head=document.createElement('thead'),hr=document.createElement('tr');['','Net','Trades','Avg loss','Worst day','Stops'].forEach(h=>{const th=document.createElement('th');th.textContent=h;hr.append(th)});head.append(hr);t.append(head);
+  const body=document.createElement('tbody');
+  o.rows.forEach(r=>{const tr=document.createElement('tr');
+    [r.name==='Volatility stops'?'Volatility':'Fixed stop',scoreMoney(r.pnl),r.trades,scoreMoney(r.avg_loss),scoreMoney(r.worst_day),r.stops].forEach((v,i)=>{const td=document.createElement('td');td.textContent=v;if(i===1)td.className=(r.pnl||0)>=0?'up':'down';if(i>0)td.style.whiteSpace='nowrap';tr.append(td)});body.append(tr)});
+  t.append(body);set('stopsverdict',o.verdict)}
+$('stopsmode').onclick=async()=>{const b=$('stopsmode');if(!b.dataset.armed){b.dataset.armed='1';set('stopsmsg','Tap again to confirm.');setTimeout(()=>{delete b.dataset.armed;set('stopsmsg','')},4000);return}
+  delete b.dataset.armed;try{const r=await fetch('api/stopmode',{method:'POST',headers:{'X-Desk':'1','Content-Type':'application/json'},body:JSON.stringify({d:deskName,mode:b.dataset.mode})});const o=await r.json();set('stopsmsg',o.error||(o.mode==='atr'?'Volatility stops on.':'Back on the fixed stop, open positions included.'));loadScore()}catch(e){set('stopsmsg','That did not go through.')}};
 
 // --- lock-in ---
 let lockOn=false;

@@ -38,6 +38,7 @@ import microfut
 import catalysts
 import setups
 import newsaudit
+import riskstops
 from lockin import Lock
 
 SYMBOL = "BTC/USD"  # Bitcoin is always watched; it also keeps the original saved-state names
@@ -262,6 +263,7 @@ class Desk:
         self.lock = threading.RLock()
         self.decide_lock = threading.Lock()  # one decision at a time, whether a new candle or breaking news asked for it
         self.alert = None  # set to Alerts.add by main(); called as alert(kind, title, body)
+        self.mirror = None # another desk that takes the same team orders with the old fixed stop (see copy_in), for the stops test
         self.markets, self.error, self.thinking, self.notes = {}, "", False, {}
         self.db = sqlite3.connect(db_path, check_same_thread=False)
         self.db.execute("CREATE TABLE IF NOT EXISTS state (k TEXT PRIMARY KEY, v TEXT)")
@@ -335,7 +337,18 @@ class Desk:
 
     def execute(self, p, now, sym=SYMBOL):
         action, usd, fee = p["action"], p["usd"], fee_of(sym)
-        price, verdict = 0.0, "No order"
+        price, verdict, stop = 0.0, "No order", None
+        if self.mirror and action in ("BUY", "SELL") and not str(p.get("why", "")).startswith("Manual order") and sym in self.markets:
+            held = self.qty(sym) * self.markets[sym]["bid"]
+            frac = min(1.0, usd / held) if action == "SELL" and held > 0 and isinstance(usd, (int, float)) and usd > 0 else None
+            try: self.mirror.copy_in(dict(p), now, sym, self.markets[sym], frac)
+            except Exception as e: print("Stops-test account problem:", sym, type(e).__name__, e)
+        if action == "BUY" and self.stop_mode() == "atr" and sym in self.markets and isinstance(usd, (int, float)) and math.isfinite(usd) and usd > 0:
+            stop = riskstops.stop_for(self.markets[sym].get("candles"), fee, fx.is_fx(sym))
+            if stop:
+                k = riskstops.scale(stop, self.limit("stop_loss"))
+                usd = round(usd * k, 2)
+                p = dict(p, usd=usd, why=(str(p.get("why", "")) + f" · Volatility stop {stop:.1%}, size x{k:.2f}")[:400])
         if action in ("BUY", "SELL"):
             blocked = self.risk_check(action, usd, now, sym)
             if blocked:
@@ -353,6 +366,7 @@ class Desk:
                     cash, btc = cash - usd * (1 + fee), btc + usd / price
                     self.put(pos("cost", sym), self.get(pos("cost", sym), 0.0) + usd * (1 + fee))
                     self.put(pos("peak", sym), None)  # new average price, so watch for a new high
+                    if stop: self.put(pos("stop", sym), stop)   # the newest reading covers the whole position
                 else:
                     price = m["bid"]
                     qty = min(btc, usd / price)
@@ -360,11 +374,33 @@ class Desk:
                     usd = qty * price
                     self.put(pos("cost", sym), self.get(pos("cost", sym), 0.0) * (1 - qty / btc))
                     cash, btc = cash + usd * (1 - fee), btc - qty
+                    if btc <= 0: self.put(pos("stop", sym), None)
                 self.put("cash", cash); self.put(pos("btc", sym), btc)
                 verdict = "Filled on paper"
         elif action != "HOLD":
             verdict = "Blocked: unknown action"
         self.log(now, action, usd, price, p["why"], verdict, sym, p.get("notes"))
+
+    def stop_mode(self):
+        """'atr' (stop set from the market's own movement, orders sized to match) or 'fixed' (one stop_loss for everything)."""
+        return "atr" if self.get("stop_mode", "fixed") == "atr" else "fixed"
+
+    def stop_pct(self, sym=SYMBOL):
+        """The loss after fees at which the open position is sold."""
+        v = self.get(pos("stop", sym), None)
+        return v if self.stop_mode() == "atr" and isinstance(v, (int, float)) and v > 0 else self.limit("stop_loss")
+
+    def copy_in(self, p, now, sym, market, frac=None):
+        """Take an order the team gave another desk, as it was before any volatility sizing. A sell is the same share of this
+        desk's own position, so 'sell all' there is 'sell all' here."""
+        with self.lock:
+            if sym not in self.symbols: self.add_symbol(sym)
+            self.markets[sym] = market
+            if self.get("born", None) is None: self.put("born", now)
+            if p["action"] == "SELL" and frac is not None:
+                p = dict(p, usd=frac * self.qty(sym) * market["bid"])
+            self.execute(p, now, sym)
+            self.db.commit()
 
     def gain(self, sym=SYMBOL):
         """Open position's profit or loss as a share of what it cost, if sold now."""
@@ -379,7 +415,7 @@ class Desk:
                "symbol": {"used": qty * self.bid(sym) / eq, "limit": self.limit("max_symbol")},
                "loss": {"used": max(0.0, self.get("day_start", equity) - equity), "limit": self.limit("daily_loss")}}
         gain = self.gain(sym)
-        if gain is not None: out["stop"] = {"used": max(0.0, -gain), "limit": self.limit("stop_loss"), "gain": gain}
+        if gain is not None: out["stop"] = {"used": max(0.0, -gain), "limit": self.stop_pct(sym), "gain": gain}
         return out
 
     def manual(self, sym, side, usd, now=None):
@@ -407,7 +443,7 @@ class Desk:
         if btc <= 0 or cost <= 0: return None
         per = btc * (1 - fee_of(sym))  # what a sale returns per unit of price, after the fee
         even, peak = cost / per, self.get(pos("peak", sym), None)
-        out = {"even": even, "stop": cost * (1 - self.limit("stop_loss")) / per, "arm": cost * (1 + self.limit("take_arm")) / per}
+        out = {"even": even, "stop": cost * (1 - self.stop_pct(sym)) / per, "arm": cost * (1 + self.limit("take_arm")) / per}
         if peak: out["exit"] = max(peak * (1 - self.limit("pullback")), even)  # the trailing sell only fires above break-even
         return out
 
@@ -422,8 +458,9 @@ class Desk:
             return  # nothing can be sold while the stock or currency market is shut
         peak = self.get(pos("peak", sym), None)
         why = None
-        if gain <= -self.limit("stop_loss"):
-            why = f"Stop-loss: position down {-gain:.2%} after fees."
+        stop = self.stop_pct(sym)
+        if gain <= -stop:
+            why = f"Stop-loss: position down {-gain:.2%} after fees" + (f" (volatility stop {stop:.1%})." if stop != self.limit("stop_loss") else ".")
         elif peak or gain >= self.limit("take_arm"):
             peak = max(peak or 0, m["bid"])
             self.put(pos("peak", sym), peak)
@@ -434,7 +471,7 @@ class Desk:
         cash, btc, _ = self.account(sym)
         usd = btc * m["bid"]
         for k, v in (("cash", cash + usd * (1 - fee_of(sym))), (pos("btc", sym), 0.0), (pos("cost", sym), 0.0),
-                     (pos("peak", sym), None), (pos("cool_until", sym), now + self.limit("cool_off"))):
+                     (pos("peak", sym), None), (pos("stop", sym), None), (pos("cool_until", sym), now + self.limit("cool_off"))):
             self.put(k, v)
         self.log(now, "SELL", usd, m["bid"], why, "Filled on paper", sym)
 
@@ -779,7 +816,8 @@ def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, a
                 name = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("d", ["crypto"])[0]
                 if name not in desks or name not in shadows: return self.send(404, b"{}")
                 self.send(200, json.dumps(scoreboard.board(desks[name], shadows[name], time.time(), (spikes or {}).get(name), (dips or {}).get(name), (shorts or {}).get(name),
-                                     [("Copy longs", copier.desks["long"]), ("Copy shorts", copier.desks["short"])] if copier and name == "crypto" else [("Team shorts", tshort)] if tshort and name == "stocks" else None)).encode())
+                                     [("Copy longs", copier.desks["long"]), ("Copy shorts", copier.desks["short"])] if copier and name == "crypto" else [("Team shorts", tshort)] if tshort and name == "stocks" else None,
+                                     stops=desks[name].mirror)).encode())
             elif self.path.startswith("/api/decisions"):
                 name = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("d", ["crypto"])[0]
                 if name not in desks: return self.send(404, b"{}")
@@ -876,6 +914,16 @@ def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, a
                 except ValueError: return self.send(400, b'{"error":"Bad request."}')
                 scalper.set_on(bool(body["on"]))
                 return self.send(200, json.dumps({"error": "", **scalper.view()}).encode())
+            if self.path == "/api/stopmode":
+                try:
+                    size = int(self.headers.get("Content-Length", 0))
+                    body = json.loads(self.rfile.read(size)) if 0 < size <= 200 else {}
+                    if not isinstance(body, dict) or body.get("d") not in desks or body.get("mode") not in ("atr", "fixed"): raise ValueError
+                except ValueError: return self.send(400, b'{"error":"Bad request."}')
+                d = desks[body["d"]]
+                with d.lock:
+                    d.put("stop_mode", body["mode"]); d.db.commit()
+                return self.send(200, json.dumps({"error": "", "mode": d.stop_mode()}).encode())
             if self.path == "/api/journalrecap" and jrecap:
                 try: r = jrecap.write()
                 except Exception as e: return self.send(200, json.dumps({"error": f"The recap did not run: {type(e).__name__}"}).encode())
@@ -1086,6 +1134,10 @@ def main():
         if not desks["forex"].get("limits", {}):     # currencies move a fraction of what crypto does: start with exits sized for that
             desks["forex"].set_limits(FX_EXITS)
     shadows = {k: Desk(STORE / f"shadow_{k}.db", momentum_agent, "Trend rule", list(d.symbols)) for k, d in desks.items()}
+    for k, d in desks.items():   # the stops test: the team's desks use volatility stops; a twin takes the same orders with the old fixed stop
+        if d.get("stop_mode", None) is None:
+            with d.lock: d.put("stop_mode", "atr"); d.db.commit()
+        d.mirror = Desk(STORE / f"fixedstop_{k}.db", lambda c, h, symbol=SYMBOL: {"action": "HOLD", "usd": 0, "why": "Copies the team's orders."}, "Fixed stops", list(d.symbols))
     spike_agent = spike.make_agent(team.news.items)
     spikes = {k: Desk(STORE / f"spike_{k}.db", spike_agent, "Spike rule", list(d.symbols)) for k, d in desks.items()}
     dip_agent = dip.make_agent(team.news.items)
@@ -1122,6 +1174,10 @@ def main():
                             scoreboard.follow(desk, shadows[k], m)  # the trend-rule twin sees the same tick
                         except Exception as e:
                             print("Shadow desk problem:", sym, type(e).__name__, e)
+                        try:
+                            if desk.mirror: scoreboard.follow(desk, desk.mirror, m)   # the fixed-stop twin runs its own exits on the same prices
+                        except Exception as e:
+                            print("Stops-test account problem:", sym, type(e).__name__, e)
                         try:
                             scoreboard.follow(desk, spikes[k], m)   # and so does the spike rule
                         except Exception as e:

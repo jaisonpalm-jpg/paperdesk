@@ -6,6 +6,7 @@ Nothing here places an order. The shadow is paper money like everything else.
 """
 import time
 
+import clock
 import stats
 
 MIN_DAYS = 14        # a verdict needs at least this long...
@@ -38,7 +39,7 @@ def row(name, r, summary=None, scale=None):
     return out
 
 
-def board(live, shadow, now, spike=None, dip=None, short=None, more=None):
+def board(live, shadow, now, spike=None, dip=None, short=None, more=None, stops=None):
     t0 = shadow.get("born", None)
     if t0 is None: return {"started": False}
     a, b = live.window(t0), shadow.window(t0)
@@ -71,7 +72,7 @@ def board(live, shadow, now, spike=None, dip=None, short=None, more=None):
     n = a["summary"]["trades"]
     enough = days >= MIN_DAYS and n >= MIN_TRADES
     return {"started": True, "since": t0, "days": days, "enough": enough, "rows": rows, "verdict": verdict(team, trend, hold, days, n, enough),
-            "need": {"days": MIN_DAYS, "trades": MIN_TRADES}}
+            "need": {"days": MIN_DAYS, "trades": MIN_TRADES}, "stops": stops_test(live, stops, now) if stops is not None else None}
 
 
 def verdict(team, trend, hold, days, n, enough):
@@ -86,3 +87,40 @@ def verdict(team, trend, hold, days, n, enough):
         d = team["ret"] - other["ret"]
         parts.append(f"level with {name}" if abs(d) < POINT else f"{pts(d)} {'ahead of' if d > 0 else 'behind'} {name}")
     return "The team is " + " and ".join(parts) + ". A few weeks is still a small sample, so this is not proof of an edge either way."
+
+
+STOPS_DAYS, STOPS_TRADES = 21, 30   # judge the stops test after about three weeks and this many closed trades on each side
+
+
+def side(name, trips):
+    """One side of the stops test, from round trips that opened after the test began."""
+    s = stats.summary(trips)
+    days = {}
+    for t in trips: days[clock.day(t["t1"])] = days.get(clock.day(t["t1"]), 0.0) + t["pnl"]   # Eastern days
+    return {"name": name, "trades": s["trades"], "pnl": s["total"] if trips else None, "win_rate": s["win_rate"], "avg_win": s["avg_win"],
+            "avg_loss": s["avg_loss"], "worst": s["worst"], "worst_day": min(days.values()) if days else None,
+            "stops": sum(1 for t in trips if t["exit"] == "Stop-loss")}
+
+
+def stops_test(live, twin, now):
+    """The same team orders, two ways: the live desk with volatility stops and sizing, the twin with the old fixed stop.
+    Only trades opened after the twin started count, so positions held from before do not tilt either side."""
+    t0 = twin.get("born", None)
+    if t0 is None: return {"started": False, "mode": live.stop_mode()}
+    pick = lambda d: [t for t in d.trips_between(t0, now + 1) if t["t0"] >= t0]
+    a, b = side("Volatility stops", pick(live)), side("Old fixed stop", pick(twin))
+    days = max(0.0, (now - t0) / 86400)
+    n = min(a["trades"], b["trades"])
+    if days < STOPS_DAYS or n < STOPS_TRADES:
+        why = (f"Too early: {days:.0f} day{'' if round(days) == 1 else 's'} and {n} closed trade{'' if n == 1 else 's'} a side. "
+               f"Judge it after about {STOPS_DAYS} days and {STOPS_TRADES} trades. Watch average loss and worst day first.")
+    else:
+        bits = []
+        for key, label in (("avg_loss", "average loss"), ("worst_day", "worst day")):
+            x, y = a[key], b[key]
+            if x is not None and y is not None and y < 0:
+                bits.append(f"{label} {abs(x) / abs(y) * 100 - 100:+.0f}% vs the fixed stop")
+        net = (a["pnl"] or 0) - (b["pnl"] or 0)
+        bits.append(f"net {'+' if net >= 0 else '−'}${abs(net):,.0f} {'ahead' if net >= 0 else 'behind'}")
+        why = "Volatility stops: " + ", ".join(bits) + ". Lower losses with net at least level means keep it."
+    return {"started": True, "since": t0, "days": days, "mode": live.stop_mode(), "rows": [a, b], "verdict": why}
