@@ -117,6 +117,7 @@ class Missed:
         syms = [r["symbol"] for r in prev["rows"]]
         bars = self.bars(syms, now - 3 * 86400, "15Min")
         picked = set(self.load().get("morning", {}).get(day, []))
+        cont = set(self.load().get("cont", {}).get(day, []))
         out = []
         for r in prev["rows"]:
             b = sorted((datetime.fromisoformat(x["t"].replace("Z", "+00:00")).timestamp(), float(x["o"]), float(x["c"])) for x in bars.get(r["symbol"], []) if "t" in x and "c" in x and "o" in x)
@@ -124,7 +125,8 @@ class Missed:
             if len(sess) < 3 or not r.get("price"): continue
             base, opened, ten, close = r["price"], sess[0][1], sess[1][2], sess[-1][2]
             out.append({"symbol": r["symbol"], "change": r["change"], "gap": round(opened / base - 1, 4), "after30": round(close / ten - 1, 4),
-                        "total": round(close / base - 1, 4), "picked": r["symbol"] in picked})
+                        "total": round(close / base - 1, 4), "picked": r["symbol"] in picked,
+                        "after60": round(close / sess[3][2] - 1, 4) if len(sess) >= 5 else None, "cont": r["symbol"] in cont})
         prev["day2"] = {"date": day, "rows": out}
 
     def premarket(self, now=None):
@@ -145,6 +147,34 @@ class Missed:
                         "pm_change": round(pm / r["price"] - 1, 4) if pm and r.get("price") else None, "volume": vol,
                         "thin": not b or vol < THIN_VOLUME or len(b) < THIN_BARS})
         return out
+
+    def continuation(self, now=None):
+        """Yesterday's gainers with today's session so far, on 5-minute bars:
+        [{symbol, change, price, open, last, vwap, above (share of closes since 10:00 above VWAP), held (share of yesterday's gain still held), volume, bars}]."""
+        now = now or self.now()
+        days = self.load().get("days", [])
+        if not days or days[-1]["date"] >= clock.day(now): return []
+        rows, start = days[-1]["rows"], clock.midnight(now) + 9.5 * 3600
+        bars = self.bars([r["symbol"] for r in rows], start, "5Min")
+        out = []
+        for r in rows:
+            b = sorted((x for x in bars.get(r["symbol"], []) if all(isinstance(x.get(k), (int, float)) for k in "ohlcv") and "t" in x), key=lambda x: x["t"])
+            b = [x for x in b if datetime.fromisoformat(x["t"].replace("Z", "+00:00")).timestamp() >= start]
+            if not b or not r.get("price") or r.get("change", 0) <= 0: continue
+            pv = vol = 0.0; vw, ten = [], start + 1800
+            for x in b:
+                pv += (x["h"] + x["l"] + x["c"]) / 3 * x["v"]; vol += x["v"]
+                vw.append((datetime.fromisoformat(x["t"].replace("Z", "+00:00")).timestamp(), x["c"], pv / vol if vol else x["c"]))
+            late = [(c, v) for t, c, v in vw if t >= ten]
+            prev = r["price"] / (1 + r["change"])
+            out.append({"symbol": r["symbol"], "change": r["change"], "price": r["price"], "open": b[0]["o"], "last": b[-1]["c"], "vwap": round(vw[-1][2], 4),
+                        "above": round(sum(c > v for c, v in late) / len(late), 3) if late else 0.0,
+                        "held": round((b[-1]["c"] - prev) / (r["price"] - prev), 3), "volume": vol, "bars": len(b)})
+        return out
+
+    def mark_cont(self, day, syms):
+        with self.lock:
+            d = self.load(); m = d.get("cont", {}); m[day] = list(syms); d["cont"] = dict(sorted(m.items())[-KEEP_DAYS:]); self.save(d)
 
     def mark_picked(self, day, syms):
         with self.lock:
@@ -170,5 +200,8 @@ class Missed:
         day2 = {"recent": next((x["day2"] for x in reversed(days) if x.get("day2")), None), "n": len(two),
                 "after30": avg(two, "after30"), "up": round(sum(r["after30"] > 0 for r in two) / len(two), 2) if two else None,
                 "picked": {"n": len(pk), "after30": avg(pk, "after30")}, "rest": {"n": len(rest), "after30": avg(rest, "after30")}}
+        late = [r for r in two if r.get("after60") is not None]
+        cn, cr = [r for r in late if r.get("cont")], [r for r in late if not r.get("cont")]
+        day2["cont"] = {"n": len(cn), "after60": avg(cn, "after60")}; day2["cont_rest"] = {"n": len(cr), "after60": avg(cr, "after60")}
         return {"day2": day2, "latest": days[-1] if days else None,
                 "ten": {"days": len(days), "trend": round(sum(x["trend"] for x in days), 2), "spike": round(sum(x["spike"] for x in days), 2)}}

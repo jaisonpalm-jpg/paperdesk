@@ -42,11 +42,17 @@ MAX_COINS = 4           # coins the autopilot adds to the Crypto desk at once (f
 POPULAR_N = 2           # busiest coins added a day at most
 POPULAR_HOUR = 14       # UTC; the daily volume check
 RECAP_HOUR = 2          # UTC; 9 pm US Eastern in winter
-DEFAULTS = {"add": True, "react": True, "recap": True, "newspick": True, "coins": True, "morning": True}
+DEFAULTS = {"add": True, "react": True, "recap": True, "newspick": True, "coins": True, "morning": True, "continue": True}
 LABELS = {"add": "Approve Scout picks", "react": "Decide on breaking news", "recap": "Write a daily recap", "newspick": "Rotate in stocks from the news",
           "coins": "Add coins that followed traders and the market trade most",
-          "morning": "Morning check of yesterday's biggest gainers"}
+          "morning": "Morning check of yesterday's biggest gainers",
+          "continue": "10:30 check: add yesterday's gainers still climbing"}
 MORNING_PICKS = 2       # at most this many of yesterday's gainers watched for the day
+CONT_FROM, CONT_TO = 10 * 60 + 30, 11 * 60   # New York minutes: the continuation check runs once in this window on weekdays
+CONT_PICKS = 2          # at most this many of yesterday's gainers added by it
+CONT_HOLD = 0.6         # still holding at least this share of yesterday's gain
+CONT_ABOVE = 0.75       # this share of the 5-minute closes since 10:00 above today's VWAP
+CONT_VOL, CONT_BARS = 200_000, 10   # real trading: shares since the open, and 5-minute bars with trades
 OPEN_WAIT = 1800        # a morning pick may not be bought in the first half hour of the session
 
 BIG = re.compile(r"\b(hack(ed|s)?|exploit(ed)?|breach|stolen|sec\b|lawsuit|sues?|sued|ban(s|ned)?|approv(e|es|ed|al)|reject(s|ed)?|etf|fed\b|fomc|cpi|inflation|rate (cut|hike)|"
@@ -299,6 +305,42 @@ class Autopilot:
         if not chosen: self.event("dismiss", f"Morning check: looked at {len(rows)} of yesterday's gainers and picked none.", now)
         return added
 
+    def continuation(self, now=None):
+        """Once each weekday between 10:30 and 11:00 Eastern, plain code: yesterday's gainers (not already watched) that are still climbing
+        go on the Stocks desk, at most two. Still climbing: above today's open and today's VWAP, above VWAP for most of the time since
+        10:00, holding most of yesterday's gain, on real volume. Watching only; the team decides any buy. Returns how many were added, or None."""
+        now = now or time.time()
+        et = fx_eastern(now)
+        if not self.on("continue") or not self.movers or "stocks" not in self.desks: return None
+        if et.weekday() >= 5 or not (CONT_FROM <= et.hour * 60 + et.minute < CONT_TO): return None
+        today = et.strftime("%Y-%m-%d")
+        if self.get("cont_day", "") == today: return None
+        self.put("cont_day", today)
+        rows = self.movers.continuation(now)
+        if not rows:
+            self.event("dismiss", "10:30 check: no gainers from yesterday's session to look at.", now); return 0
+        fails, ok = {}, []
+        for r in rows:
+            if self.watching(r["symbol"]): continue
+            why = ("thin trading" if r["volume"] < CONT_VOL or r["bars"] < CONT_BARS else "below today's open" if r["last"] <= r["open"]
+                   else "below VWAP" if r["last"] <= r["vwap"] or r["above"] < CONT_ABOVE else "gave back yesterday's gain" if r["held"] < CONT_HOLD else "")
+            if why: fails[why] = fails.get(why, 0) + 1
+            else: ok.append(r)
+        ok.sort(key=lambda r: -(r["last"] / r["open"] - 1))
+        added = []
+        for r in ok[:CONT_PICKS]:
+            why = (f"10:30 check: {r['symbol']} still climbing after yesterday's {r['change'] * 100:+.1f}%: {(r['last'] / r['open'] - 1) * 100:+.1f}% from today's open"
+                   f", above VWAP {r['above'] * 100:.0f}% of the time since 10:00, holding {min(r['held'], 9.99) * 100:.0f}% of yesterday's gain, {r['volume']:,.0f} shares.")
+            err = self.admit(r["symbol"], why, now)
+            if err: self.event("skip", f"10:30 check liked {r['symbol']}, but {err}.", now); continue
+            added.append(r["symbol"]); self.say("Still climbing: " + r["symbol"], why, now)
+        self.movers.mark_cont(today, added)
+        if not added:
+            seen = sum(fails.values()) + len(ok)
+            self.event("dismiss", f"10:30 check: looked at {seen} of yesterday's gainers, none still climbing" +
+                       (" (" + ", ".join(f"{n} {k}" for k, n in sorted(fails.items(), key=lambda kv: -kv[1])) + ")." if fails else "."), now)
+        return len(added)
+
     def admit(self, sym, why, now=None, wait_open=False):
         """Put a stock on the stock desk as a team-added market, under the usual limits. Returns "" when added or already watched, else why not."""
         now = now or time.time()
@@ -530,6 +572,6 @@ class Autopilot:
 
     def step(self, now=None):
         """One pass of everything; the background loop calls this every minute. A failure in one part never stops the others."""
-        for part in (self.seed_core, self.review_picks, self.first_look, self.prune, self.prune_coins, self.popular_coins, self.morning, self.news_pick, self.react, self.recap):
+        for part in (self.seed_core, self.review_picks, self.first_look, self.prune, self.prune_coins, self.popular_coins, self.morning, self.continuation, self.news_pick, self.react, self.recap):
             try: part(now)
             except Exception as e: self.log(f"Autopilot problem: {part.__name__}: {type(e).__name__} {e}")
