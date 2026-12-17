@@ -27,7 +27,9 @@ SPEC = {
                 "sigma_scale": (1.0, 0.7, 2.5, "multiplier on how far the forecast high may be off; above 1 makes it less sure"),
                 "ens_weight": (0.5, 0.0, 1.0, "how much the roughly 80 forecast-model runs count against the single Weather Service forecast; 0 ignores the runs"),
                 "blend": (0.5, 0.0, 0.8, "share of the market's own price mixed into the rule's chance before looking for an edge; higher bets less often"),
-                "agree": (1.0, 0.0, 1.0, "1: the Weather Service curve and the model runs must each show the edge; 0: the blend alone is enough")},
+                "agree": (1.0, 0.0, 1.0, "1: the Weather Service curve and the model runs must each show the edge; 0: the blend alone is enough"),
+                "carry": (0.5, 0.0, 1.0, "how much of today's running gap (station now vs what the forecast said for now) is carried into the expected high"),
+                "veto": (1.0, 0.0, 1.0, "1: skip a bet that leans against what the forecaster's written discussion says; 0: ignore the discussion")},
 }
 REVIEW = ("You review a small paper-trading rule that bets on short crypto, stock index or daily temperature markets using plain math, no AI. "
           "You are given statistics of its settled bets: how often it won against what its own chance said, by size of edge and by time left. "

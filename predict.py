@@ -271,6 +271,7 @@ class Predict:
         self.book, self.get_json, self.team, self.now, self.log, self.prices, self.candles = book, get_json, team, now, log, prices, candles
         self.samples = {}
         self.wxcard = None    # a wxcard.Card, set by main(): how each weather source has done in each city
+        self.afd = None       # an afd.Discussions, set by main(): the forecaster's written discussion as a veto
         self.wx = weather.NYTemp(get_json, lambda: self.now())
         self.wxs, self.wx_last = {}, {}
         self.qgroups, self.qat = {}, {}
@@ -829,8 +830,11 @@ class Predict:
         n = sum(1 for key in weather.CITIES if self.provider(key).refresh_ens(now)) + sum(1 for key in weather.CITIES if self.provider(key).refresh_vc(now))
         if self.wxcard and now - getattr(self, "card_at", 0) > 1800:      # every half hour: forecasts and station highs into the scorecard
             self.card_at = now
-            for key in weather.CITIES:
-                try: self.provider(key).expected(now)
+            for key, c in weather.CITIES.items():
+                try:
+                    exp = self.provider(key).expected(now)
+                    if self.afd and exp and exp.get("used", {}).get("nws") is not None:
+                        self.afd.refresh(key, c["name"], c["station"], exp["mu"], now)
                 except Exception: pass
         return n
 
@@ -845,7 +849,7 @@ class Predict:
         held = {b["market"] for b in opened}
         placed, last = 0, {}
         for key in sorted({m.get("city") or "NYC" for m in temps}):
-            exp = self.provider(key).expected(now, params["sigma_scale"], params["ens_weight"])
+            exp = self.provider(key).expected(now, params["sigma_scale"], params["ens_weight"], params.get("carry", weather.CARRY))
             last[key] = exp
             if not st["on"] or not exp: continue
             for m in temps:
@@ -854,7 +858,8 @@ class Predict:
                 call = weather.decide(m, exp, QFEE, params)
                 if not call: continue
                 side, fair, edge = call
-                r = self.book.buy(m, side, weather.STAKE, now, True, f"Weather: {weather.CITIES[key]['name']} forecast high {exp['mu']:.0f}°F gives {fair:.0%} for this range vs {m['yes']:.0%} in the market" + (f" (blended with {exp['ens']['n']} forecast-model runs)" if exp.get("ens") else "") + (f"; Visual Crossing says {exp['vc']['high']:.0f}°F" if exp.get("vc") else ""))
+                if self.afd and params.get("veto", 1.0) >= 0.5 and self.afd.check(key, m, side, exp["mu"], now): continue
+                r = self.book.buy(m, side, weather.STAKE, now, True, f"Weather: {weather.CITIES[key]['name']} forecast high {exp['mu']:.0f}°F gives {fair:.0%} for this range vs {m['yes']:.0%} in the market" + (f" (blended with {exp['ens']['n']} forecast-model runs)" if exp.get("ens") else "") + (f"; Visual Crossing says {exp['vc']['high']:.0f}°F" if exp.get("vc") else "") + (f"; running {exp['running']:+.1f}°F vs the forecast right now" if exp.get("running") else ""))
                 st["seen"].append(m["id"])
                 if r.get("verdict") == "Filled on paper": st["n"] += 1; placed += 1; self.detail(r["id"], side, fair, edge, m["end"] - now)
         self.wx_last = last
@@ -870,6 +875,7 @@ class Predict:
         return {"on": st["on"], "n": st["n"], "max": weather.PER_DAY, "stake": weather.STAKE, "now": text, "ens_live": live, "ens_cities": len(last), "ens_error": next((p.ens_error for p in [self.wx, *self.wxs.values()] if p.ens_error), ""),
                 "vc_cities": sum(1 for p in [self.wx, *self.wxs.values()] if p.vc and time.time() - p.vc_at <= weather.VC_MAX_AGE),
                 "vc_error": next((p.vc_error for p in [self.wx, *self.wxs.values()] if p.vc_error), ""),
+                "veto": self.afd.record(self.wxcard, lambda c: weather.local(time.time(), weather.CITIES[c]["off"], weather.CITIES[c]["dst"]).date().isoformat()) if self.afd else None,
                 "card": self.wxcard.table([(k, v["name"], weather.local(time.time(), v["off"], v["dst"]).date().isoformat()) for k, v in weather.CITIES.items()]) if self.wxcard else [], "record": self.rule_record("Weather"), **self.tuning_view("weather", st)}
 
     # --- the stock index bettor ---

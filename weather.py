@@ -26,6 +26,7 @@ ENS_MIN, ENS_BIAS, ENS_MAX_OFF, ENS_KERNEL_MIN, ENS_WEIGHT = 20, 0.7, 8.0, 0.8, 
 # Visual Crossing's free no-key weather API: today's forecast high for the city, a third, independent source. No key or account;
 # use is counted per server address and the allowance is not published, so it is asked once an hour per city and backs off when refused.
 # Its terms ask for "Weather data provided by Visual Crossing" next to the weather it informs (shown under the temperature rule).
+CARRY, RUN_CAP = 0.5, 6.0   # share of today's running warm/cold gap carried into the expected high; the largest gap believed (°F)
 VC_URL = "https://weather.visualcrossing.com/VisualCrossingWebServices/rest/services/timeline/{lat},{lon}/today"
 VC_EVERY, VC_RETRY, VC_BACKOFF_MAX, VC_MAX_AGE, VC_BIAS, VC_WEIGHT = 3600, 900, 6 * 3600, 3 * 3600, 0.5, 1 / 3
 
@@ -184,7 +185,16 @@ class CityTemp:
         self.ob, self.ob_at = sorted(out), now
         return self.ob
 
-    def expected(self, now=None, sigma_scale=1.0, ens_weight=ENS_WEIGHT):
+    def running(self, fc, ob, now):
+        """How far the latest station reading (last 90 minutes) is from what the hourly forecast said for that time, in °F, or None."""
+        recent = [(t, v) for t, v in ob if now - t <= 5400]
+        if not recent or not fc: return None
+        t, v = recent[-1]
+        near = min(fc, key=lambda x: abs(x[0] + 1800 - t))             # the forecast hour that contains the reading
+        if abs(near[0] + 1800 - t) > 2700: return None
+        return max(-RUN_CAP, min(RUN_CAP, v - near[1]))
+
+    def expected(self, now=None, sigma_scale=1.0, ens_weight=ENS_WEIGHT, carry=CARRY):
         """{date, mu, sigma, seen, dist, ens} for today's final high, or None when the data cannot be had.
         With the ensemble loaded, dist blends the National Weather Service curve with one made from the forecast-model runs, whose centre is
         nudged most of the way toward the Weather Service number (it is corrected for the station; raw model grids are not)."""
@@ -200,7 +210,9 @@ class CityTemp:
         seen = max((v for t, v in ob if local(t, c["off"], c["dst"]).date() == today), default=None)
         rest = [v for t, v in fc if local(t, c["off"], c["dst"]).date() == today and t >= now - 3600]
         if not rest and seen is None: return None
-        mu = max(rest) if rest else seen
+        gap = self.running(fc, ob, now) if rest else None
+        lift = carry * gap if gap is not None else 0.0          # running warmer than forecast now usually means a warmer afternoon too
+        mu = max(rest) + lift if rest else seen
         sigma = sigma_for(lt.hour, bool(rest)) * sigma_scale
         floor = round(seen) if seen is not None else None
         date, card = today.isoformat(), getattr(self, "card", None)
@@ -214,25 +226,25 @@ class CityTemp:
         d = distribution(mu - (nst["bias"] if nst else 0.0), widen(nst), floor)
         if not d: return None
         comps.append(("nws", d, 1.0, nst))
-        if rest: raw["nws"] = mu
+        if rest: raw["nws"] = mu - lift                         # the scorecard measures each source as published
         ens = None
         highs = self.ens_highs(now) if ens_weight > 0 and rest else []
         if len(highs) >= ENS_MIN:
             mean = sum(highs) / len(highs)
-            if abs(mean - mu) <= ENS_MAX_OFF:                      # a bigger gap means the model grid or units are off: ignore it
+            if abs(mean - (mu - lift)) <= ENS_MAX_OFF:                      # a bigger gap means the model grid or units are off: ignore it
                 raw["ens"] = mean
                 est = st("ens")
-                shift = -est["bias"] if est else ENS_BIAS * (mu - mean)   # its own measured lean once known; until then nudged toward the station-corrected Weather Service
-                e = mixture([h + shift for h in highs], max(ENS_KERNEL_MIN, 0.5 * widen(est)), floor)
+                shift = -est["bias"] if est else ENS_BIAS * (mu - lift - mean)   # its own measured lean once known; until then nudged toward the station-corrected Weather Service
+                e = mixture([h + shift + lift for h in highs], max(ENS_KERNEL_MIN, 0.5 * widen(est)), floor)
                 if e:
                     comps.append(("ens", e, ens_weight / max(1e-6, 1 - ens_weight) if ens_weight < 1 else 99.0, est))
                     hs = sorted(highs)
                     ens = {"n": len(hs), "lo": hs[int(0.1 * (len(hs) - 1))] + shift, "hi": hs[int(0.9 * (len(hs) - 1))] + shift, "mean": mean + shift}
         vc = None
-        if rest and self.vc and now - self.vc_at <= VC_MAX_AGE and self.vc[0] == date and abs(self.vc[1] - mu) <= ENS_MAX_OFF:
+        if rest and self.vc and now - self.vc_at <= VC_MAX_AGE and self.vc[0] == date and abs(self.vc[1] - (mu - lift)) <= ENS_MAX_OFF:
             raw["vc"] = self.vc[1]
             vst = st("vc")
-            centre = self.vc[1] - vst["bias"] if vst else self.vc[1] + VC_BIAS * (mu - self.vc[1])
+            centre = (self.vc[1] - vst["bias"] if vst else self.vc[1] + VC_BIAS * (mu - lift - self.vc[1])) + lift
             v = distribution(centre, widen(vst), floor)
             if v:
                 comps.append(("vc", v, VC_WEIGHT / (1 - VC_WEIGHT) * sum(x[2] for x in comps), vst))     # a third of the whole, as before any record
@@ -251,7 +263,8 @@ class CityTemp:
             for k, val in dist.items(): d[k] = d.get(k, 0.0) + val * w / tot
         parts = [x[1] for x in comps] if len(comps) > 1 else None
         used = {x[0]: round(w / tot, 2) for x, w in zip(comps, weights)}
-        return {"date": date, "mu": mu, "sigma": sigma, "seen": seen, "dist": d, "ens": ens, "parts": parts, "vc": vc, "used": used}
+        return {"date": date, "mu": mu, "sigma": sigma, "seen": seen, "dist": d, "ens": ens, "parts": parts, "vc": vc, "used": used,
+                "running": round(gap, 1) if gap is not None else None}
 
 
 class NYTemp(CityTemp):

@@ -23,6 +23,7 @@ import newspicks
 import tsa as tsa_mod
 from autopilot import Autopilot
 import clock
+import afd
 import coins
 import wxcard
 import modeltrial
@@ -1125,6 +1126,7 @@ def main():
     feed = news_mod.Feed(team.news, lambda: [s for d in desks.values() for s in d.symbols])
     predict = Predict(PredictBook(STORE / "predict.db", alerts.add), get_json, team, candles=lambda sym: fetch_candles("1H", sym), prices=lambda sym: (lambda m: ((m["bid"] + m["ask"]) / 2, m["time"]) if m else None)(next((dk.markets[sym] for dk in desks.values() if sym in dk.markets), None)))
     predict.wxcard = wxcard.Card(STORE / "wxcard.json")
+    predict.afd = afd.Discussions(STORE / "afd.json", get_json, team)
     predict.start()
     positioning = Positioning(get_json)
     cats = catalysts.Catalysts(get_json, os.environ, get_raw=get_bytes)
