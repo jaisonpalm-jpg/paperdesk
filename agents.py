@@ -111,6 +111,7 @@ class Team:
         self.call, self.env, self.fallback, self.news = call, env, fallback, news
         self.alert = None  # set to Alerts.add by main(); called as alert(kind, title, body)
         self.extra = None  # set by main(): extra(symbol) -> one line of read-only context for the lead, or ''.
+        self.trial = None   # set by main(): a modeltrial.Trial that asks other models the Desk Lead's question
         self.setups = None  # set by main(): setups(symbol, closes) -> how the current setup played out before (setups.Setups), or ''.
         self.trust = None  # set by main(): trust(symbol) -> the team's earned trust on that desk (decisions.Trust.for_symbol), or None.
         self.lock = threading.RLock()
@@ -287,9 +288,25 @@ class Team:
             action = str(d["action"]).upper()
             proposal = {"action": action if action in ("BUY", "SELL", "HOLD") else "HOLD",
                         "usd": number(d.get("usd"), 0.0), "why": clean(d.get("why", ""), 300)}
+            own = {"action": proposal["action"], "confidence": max(0.0, min(100.0, number(d.get("confidence"), 0.0))) if d.get("confidence") is not None else None}
+            votes = []
+            if self.trial and closes:      # models that earned authority vote on this very decision (see modeltrial.py)
+                try:
+                    votes = self.trial.votes(COMMON + " " + BY_ID["lead"]["prompt"], "\n".join(parts), symbol or "BTC/USD", float(closes[-1]), now)
+                    if votes:
+                        import modeltrial
+                        action, conf, summary = modeltrial.blend(own["action"], own["confidence"], self.trial.live_weight(now), votes)
+                        if action != proposal["action"] and action == "SELL" and held <= 0: action = "HOLD"
+                        proposal = {**proposal, "action": action, "usd": proposal["usd"] if action == own["action"] else 0.0}
+                        d["confidence"] = conf
+                        notes["vote"] = clean(summary, 300)
+                except Exception as e: print(f"Model test problem: vote: {type(e).__name__} {e}", flush=True)
             if d.get("confidence") is not None:
                 proposal = sized(proposal, number(d.get("confidence"), 0.0), held, tr)
                 proposal["confidence"] = max(0.0, min(100.0, number(d.get("confidence"), 0.0)))
+            if self.trial and closes:      # the model test: the same question, to other models, scored later (see modeltrial.py)
+                try: self.trial.offer(COMMON + " " + BY_ID["lead"]["prompt"], "\n".join(parts), symbol or "BTC/USD", float(closes[-1]), own, now, voted=bool(votes))
+                except Exception as e: print(f"Model test problem: {type(e).__name__} {e}", flush=True)
         except Exception as e:
             why = explain(e)
             print(f"Model call problem: lead {why}", flush=True)

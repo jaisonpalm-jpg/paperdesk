@@ -272,7 +272,10 @@ body:not(.resultsview) .resultsonly{display:none!important}body.resultsview .mai
 <div class="rscroll"><table class="rtable" id="day2table"></table></div><div class="small" id="day2verdict" role="status"></div>
 <h3 class="subh">Micro futures</h3>
 <div class="small mute" id="micronote">A separate $10,000 paper account trading one micro contract at a time on the trend rule's signals. There is no free licensed futures feed, so each contract is priced from the fund that tracks the same market (SPY for MES, QQQ for MNQ, DIA for MYM, GLD for MGC); dollar figures are close, not exact. Stock hours only, flat by 3:55 pm, a 1% stop, margin roughly at exchange levels (brokers vary) with at most half the account in use. "Same in fund" scores the same trades in the plain fund at $2,000 a trade, to show what the leverage did.</div>
-<div class="rscroll"><table class="rtable" id="microtable"></table></div><div class="small" id="microverdict" role="status"></div></section>
+<div class="rscroll"><table class="rtable" id="microtable"></table></div><div class="small" id="microverdict" role="status"></div>
+<h3 class="subh">Model test</h3>
+<div class="small mute">Other AI models get the Desk Lead's exact question on a sample of live decisions; their answers are never traded, only scored four hours later, next to the live DeepSeek Desk Lead on the same decisions. "Paper" counts each buy as $1,000 held four hours after costs. The record earns authority: observer, then adviser (vote x0.5), co-lead (x1), lead (x2), one rung a week at most, each needing more evidence, a profit that is not luck, most weeks ahead, drawdowns no worse than DeepSeek's, and beating DeepSeek on the same decisions. A model drops as soon as it stops qualifying. Promoted models vote on every live decision; the risk gate and limits never change.</div>
+<div class="rscroll"><table class="rtable" id="trialtable"></table></div><div class="small" id="trialverdict" role="status"></div><div class="row" id="trialrow"></div></section>
 <section class="card col resultsonly perfcard" id="perfcard" aria-label="Performance"><div class="row"><h2>Performance</h2><span class="small mute" id="perfnote"></span></div>
 <div class="ptiles" id="ptiles"></div><div class="small tip" id="ptip" hidden></div><div class="small mute">Tap any number to see what it means. A round trip is a buy followed by selling all of it.</div>
 <svg id="curve" viewBox="0 0 300 90" preserveAspectRatio="none" role="img" aria-label="Account value over time, with what holding would have been worth" hidden></svg>
@@ -438,7 +441,7 @@ function signed(id,n,fmt){set(id,n==null?'–':(n>=0?'▲ ':'▼ ')+fmt(Math.abs
 
 
 // --- team chat ---
-const CHAT_ORDER=['scout','news','chart','setup','skeptic','riskai'];
+const CHAT_ORDER=['scout','news','chart','setup','skeptic','vote','riskai'];
 
 function renderStrip(s){const d=s.daily;if(!d)return;
   const p=(n,w)=>n+' '+w+(n===1?'':'s');
@@ -899,7 +902,7 @@ function drawFloor(){
   $('spokes').innerHTML=sp;$('nodes').innerHTML=nd;$('botrows').innerHTML='';
 }
 const pct=(v,d=0)=>v==null?'–':(v*100).toFixed(d)+'%',usd=v=>v==null?'–':(v<0?'−':'')+'$'+Math.abs(v).toLocaleString(undefined,{maximumFractionDigits:2});
-const NOTE_NAMES={scout:'Scout',news:'News',chart:'Chart',setup:'Setup record',skeptic:'Skeptic',riskai:'Risk AI'};
+const NOTE_NAMES={scout:'Scout',news:'News',chart:'Chart',setup:'Setup record',skeptic:'Skeptic',vote:'Vote',riskai:'Risk AI'};
 
 // --- scoreboard ---
 const scoreMoney=v=>v==null?'–':(v>=0?'+':'−')+'$'+Math.abs(Math.round(v)).toLocaleString(),scorePct=v=>v==null?'–':(v>=0?'+':'−')+Math.abs(v*100).toFixed(1)+'%';
@@ -987,7 +990,8 @@ async function loadScore(){try{const r=await fetch('api/scoreboard?d='+encodeURI
   try{const r=await fetch('api/decisions?d='+encodeURIComponent(deskName));if(r.ok)renderDecisions(await r.json())}catch(e){}
   try{const r=await fetch('api/quickscore');if(r.ok)renderQScore(await r.json())}catch(e){}
   try{const r=await fetch('api/missed');if(r.ok){const o=await r.json();renderMissed(o);renderDay2(o)}}catch(e){}
-  try{const r=await fetch('api/micro');if(r.ok)renderMicro(await r.json())}catch(e){}}
+  try{const r=await fetch('api/micro');if(r.ok)renderMicro(await r.json())}catch(e){}
+  try{const r=await fetch('api/trial');if(r.ok)renderTrial(await r.json())}catch(e){}}
 function renderDecisions(o){const t=$('dectable');t.replaceChildren();
   const head=document.createElement('thead'),hr=document.createElement('tr');['','1 hour later','4 hours later'].forEach(x=>{const th=document.createElement('th');th.textContent=x;hr.append(th)});head.append(hr);t.append(head);
   const body=document.createElement('tbody'),H=o.horizons;
@@ -1020,6 +1024,15 @@ function renderMicro(o){const t=$('microtable');t.replaceChildren();if(!o)return
     [r.code+(r.open?' (open '+sgn(r.open.pnl)+')':''),r.proxy,'$'+r.per_point,String(r.trades),r.trades?sgn(r.pnl):'–',r.trades?sgn(r.fund):'–'].forEach((x,i)=>{const td=document.createElement('td');td.textContent=x;if((i===4||i===5)&&r.trades)td.className=(i===4?r.pnl:r.fund)>=0?'up':'down';tr.append(td)});body.append(tr)});t.append(body);
   set('microverdict',o.trades?`Account ${usd(o.equity)} from ${usd(o.start)}; ${o.won} of ${o.trades} trades won. Futures made ${sgn(o.futures_pnl)}; the same trades in the funds made ${sgn(o.fund_pnl)}. Leverage multiplies wins and losses alike: if the funds column is negative, the futures column shows how much faster the same signals lose.`:
     'No trades yet. It trades only in stock-market hours, once the trend rule has 8 hours of 15-minute prices for a fund.')}
+function renderTrial(o){const t=$('trialtable');t.replaceChildren();if(!o)return;
+  const head=document.createElement('thead'),hr=document.createElement('tr');['Model','Rung','Scored','Buys won/lost','Paper','Worst drop','Weeks ahead','vs DeepSeek','Spent'].forEach(h=>{const th=document.createElement('th');th.textContent=h;hr.append(th)});head.append(hr);t.append(head);
+  const body=document.createElement('tbody');o.rows.forEach(r=>{const tr=document.createElement('tr'),b=r.buys||{},live=r.model==='live';
+    [r.name,live?'incumbent':r.level+(r.weight?' x'+r.weight:''),String(r.scored||0),(b.good||0)+'/'+(b.bad||0),r.scored?sgn(r.paper||0):'–',r.scored?'−$'+Math.round(r.drawdown||0):'–',r.weeks?r.weeks_up+' of '+r.weeks:'–',
+     live?'–':(r.paired?sgn((r.pair_self||0)-(r.pair_live||0))+' over '+r.paired:'–'),live?'–':'$'+(r.spent||0).toFixed(2)+' of $'+r.cap].forEach((x,i)=>{const td=document.createElement('td');td.textContent=x;
+      if(i===4&&r.scored)td.className=(r.paper||0)>=0?'up':'down';if(i===7&&r.paired)td.className=(r.pair_self-r.pair_live)>=0?'up':'down';tr.append(td)});body.append(tr)});t.append(body);
+  const mv=(o.moves||[]).map(m=>`${(o.rows.find(r=>r.model===m.model)||{}).name||m.model}: ${m.from} to ${m.to}`);
+  set('trialverdict',(o.on?'Test on. ':'Test off. ')+(o.rows.some(r=>r.scored)?'Scores fill in four hours after each answer. A rung needs at least 60 scored answers and 15 buys over two weeks, so the first promotions take a while; that is on purpose.':'No answers scored yet: each needs four hours of prices after it.')+(mv.length?' Latest changes: '+mv.join('; ')+'.':''));
+  const b=el('button',o.on?'Model test off':'Model test on','btn');b.style.minHeight='36px';b.onclick=async()=>{try{const r=await fetch('api/trial',{method:'POST',headers:{'X-Desk':'1','Content-Type':'application/json'},body:JSON.stringify({on:!o.on})});if(r.ok)renderTrial(await r.json())}catch(e){}};$('trialrow').replaceChildren(b)}
 function renderDay2(o){const t=$('day2table');t.replaceChildren();const v=o.day2,R=v&&v.recent;
   if(!R||!R.rows.length){set('day2verdict','Fills in after the second session: the first day finds the gainers, the next day shows what they did.');return}
   const pc=x=>(x>=0?'+':'')+(x*100).toFixed(1)+'%',head=document.createElement('thead'),hr=document.createElement('tr');

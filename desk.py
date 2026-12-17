@@ -24,6 +24,7 @@ import tsa as tsa_mod
 from autopilot import Autopilot
 import clock
 import coins
+import modeltrial
 import microfut
 import catalysts
 import setups
@@ -654,7 +655,7 @@ def remove_market(desks, text):
     return ""
 
 
-def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, alerts=None, replays=None, leaders=None, feed=None, predict=None, shadows=None, lock=None, autopilot=None, spikes=None, missed=None, dips=None, shorts=None, copier=None, audit=None, micro=None):
+def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, alerts=None, replays=None, leaders=None, feed=None, predict=None, shadows=None, lock=None, autopilot=None, spikes=None, missed=None, dips=None, shorts=None, copier=None, audit=None, micro=None, trial=None):
     desks = desks if isinstance(desks, dict) else {"crypto": desks}  # name -> Desk; the first is the default page
     secret = hashlib.sha256(("desk|" + (os.environ.get("SESSION_SECRET") or password or "")).encode()).digest()
     fails = {}  # client address -> times of recent wrong passwords
@@ -758,6 +759,8 @@ def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, a
             elif self.path == "/api/news" and feed:
                 self.send(200, json.dumps({**feed.snapshot(), "bot_on": bool(team and team.is_on("news")), "configured": bool(team and team.configured()),
                                              "audit": audit.report() if audit else None}).encode())
+            elif self.path == "/api/trial" and trial:
+                self.send(200, json.dumps(trial.report()).encode())
             elif self.path == "/api/micro" and micro:
                 self.send(200, json.dumps(micro.view()).encode())
             elif self.path == "/api/leaders" and leaders:
@@ -811,6 +814,15 @@ def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, a
                 return self.lock_post()
             if self.path == "/api/autopilot" and autopilot:
                 return self.autopilot_post()
+            if self.path == "/api/trial" and trial:
+                try:
+                    size = int(self.headers.get("Content-Length", 0))
+                    body = json.loads(self.rfile.read(size)) if 0 < size <= 100 else {}
+                    if not isinstance(body, dict) or not isinstance(body.get("on"), bool): raise ValueError
+                    trial.put("on", body["on"])
+                    return self.send(200, json.dumps(trial.report()).encode())
+                except (ValueError, TypeError):
+                    return self.send(400, json.dumps({"error": "Send on: true or false."}).encode())
             if self.path == "/api/order":
                 if lock and lock.active(): return self.send(200, json.dumps({"error": "Lock-in is on, so manual orders are off. The team keeps trading."}).encode())
                 return self.order_post()
@@ -1101,6 +1113,7 @@ def main():
     cats = catalysts.Catalysts(get_json, os.environ, get_raw=get_bytes)
     team.extra, predict.pos = (lambda sym: " ".join(x for x in (positioning.line(sym), cats.line(sym)) if x)), positioning
     team.setups = setups.Setups(fetch_bars)
+    team.trial = trial = modeltrial.Trial(STORE / "modeltrial.db", os.environ, get_json)
     team.trust = decisions.Trust(desks).for_symbol      # the team's earned trust per desk: sizes and its own report card
     predict.tsa = tsa_mod.TsaData(news_mod.http_get, time.time)
     fxd = desks.get("forex")
@@ -1125,7 +1138,7 @@ def main():
         time.sleep(90)
         while True:
             autopilot.step()
-            for part in (lambda: audit.check(desks), lambda: audit.review(team, team.news.feeds)):
+            for part in (lambda: audit.check(desks), lambda: audit.review(team, team.news.feeds), trial.review):
                 try: part()
                 except Exception as e: print(f"News audit problem: {type(e).__name__} {e}")
             time.sleep(60)
@@ -1149,7 +1162,7 @@ def main():
             time.sleep(60)
 
     threading.Thread(target=micro_loop, daemon=True).start()
-    serve(desks, port, watch, password, host, team, alerts, replays, Leaders(STORE / "leaders.json"), feed, predict, shadows, Lock(STORE / "lockin.json"), autopilot, spikes, missed, dips, shorts, copier, audit, micro).serve_forever()
+    serve(desks, port, watch, password, host, team, alerts, replays, Leaders(STORE / "leaders.json"), feed, predict, shadows, Lock(STORE / "lockin.json"), autopilot, spikes, missed, dips, shorts, copier, audit, micro, trial).serve_forever()
 
 
 if __name__ == "__main__":
