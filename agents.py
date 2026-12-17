@@ -3,6 +3,7 @@
 A bot that is switched off makes no model calls and costs nothing. A monthly spend cap pauses all of them."""
 import json, math, re, sqlite3, threading, time, urllib.error
 from scan import describe
+import setups
 from datetime import datetime, timezone
 
 COMMON = ("This is a PAPER trading desk: simulated money, real market prices. You only advise. "
@@ -20,6 +21,7 @@ ROLES = [
          prompt="You are the Chart and Setup Analyst. From the 15-minute closes, name the setup (trend, range, breakout, reversal) and say which side it favors, or that it favors neither."),
     dict(id="skeptic", name="Skeptic and Research Reviewer", job="Argues against the trade", on=True, kind="model",
          prompt="You are the Skeptic. Name the strongest way the chart read could be wrong, whether it points to a trade or to sitting still. "
+                "When a setup record is given, argue from it: say what the earlier cases did, and weigh a small sample as weak evidence. "
                 "Then rate how serious that risk is, from 1 (minor, normal noise) to 5 (a clear reason not to act), as 'Strength: N'. "
                 "Most risks are 2 or 3: every trade can lose, and a stop-loss limits the damage."),
     dict(id="lead", name="Desk Lead", job="Weighs the team and makes the call", on=True, kind="model",
@@ -34,7 +36,7 @@ ROLES = [
                  'Reply with JSON only: {"action":"BUY"|"SELL"|"HOLD","confidence":number,"usd":number,"why":"one sentence"}.')),
     dict(id="gate", name="Risk gate", job="Code that blocks unsafe orders", on=True, kind="code", prompt=""),
     dict(id="riskai", name="AI risk adviser", job="Flags concerns. Can never approve a trade", on=False, kind="model",
-         prompt="You are the AI risk adviser. Look at the proposed order. Reply exactly NO CONCERN, or one sentence naming the single biggest risk."),
+         prompt="You are the AI risk adviser. Look at the proposed order. An earnings report today or tomorrow, or a fresh SEC filing, counts as a real risk. Reply exactly NO CONCERN, or one sentence naming the single biggest risk."),
     dict(id="journal", name="Paper Journal and Performance Review", job="Writes up the day's trades", on=False, kind="model",
          prompt="You are the Paper Journal. Summarize the recent trades and how they did in four sentences or fewer. Do not invent trades."),
     dict(id="coach", name="Day Trading Coach", job="Turns the journal into one lesson", on=False, kind="model",
@@ -109,6 +111,7 @@ class Team:
         self.call, self.env, self.fallback, self.news = call, env, fallback, news
         self.alert = None  # set to Alerts.add by main(); called as alert(kind, title, body)
         self.extra = None  # set by main(): extra(symbol) -> one line of read-only context for the lead, or ''.
+        self.setups = None  # set by main(): setups(symbol, closes) -> how the current setup played out before (setups.Setups), or ''.
         self.trust = None  # set by main(): trust(symbol) -> the team's earned trust on that desk (decisions.Trust.for_symbol), or None.
         self.lock = threading.RLock()
         self.busy = set()  # roles with a model call in flight, so the floor can show who is working
@@ -241,6 +244,7 @@ class Team:
             return {"action": "HOLD", "usd": 0, "why": "Agents paused: monthly spend cap reached."}
         facts = (f"<data>Market: {clean(symbol or 'BTC/USD', 12)}. Position value: {held:.0f} USD. Last 32 closes of 15 minutes, oldest first: "
                  f"{[float(f'{c:.6g}') for c in closes[-32:]]}</data>"
+                 + (f"\n<data>{setups.line(closes)}</data>" if len(closes) >= 16 else "")
                  + (f"\n<data>Why you are being asked now, between the usual 15-minute checks: a headline just broke: {clean(trigger, 160)}. "
                     "Decide whether it changes anything. Most headlines do not; HOLD is a fine answer.</data>" if trigger else ""))
         tr = None
@@ -255,7 +259,7 @@ class Team:
         if self.extra:
             try:
                 ctx = self.extra(symbol or 'BTC/USD')
-                if ctx: facts += "\n<data>" + clean(ctx, 300) + "</data>"
+                if ctx: facts += "\n<data>" + clean(ctx, 700) + "</data>"
             except Exception: pass
         parts, notes = [facts], {}
         scout = self.note("scout", facts, now)
@@ -268,6 +272,11 @@ class Team:
         if news: parts.append("News: " + news); notes["news"] = clean(news, 200)
         chart = self.note("chart", "\n".join(parts), now)
         if chart: parts.append("Chart analyst: " + chart); notes["chart"] = clean(chart, 200)
+        if self.setups:
+            try:
+                rec = self.setups(symbol or "BTC/USD", closes)
+                if rec: parts.append("<data>" + clean(rec, 400) + "</data>"); notes["setup"] = clean(rec, 200)
+            except Exception: pass
         skeptic = self.note("skeptic", "\n".join(parts), now)
         if skeptic: parts.append("Skeptic: " + skeptic); notes["skeptic"] = clean(skeptic, 200)
         try:

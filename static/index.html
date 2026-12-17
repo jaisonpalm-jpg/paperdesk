@@ -428,7 +428,7 @@ function signed(id,n,fmt){set(id,n==null?'–':(n>=0?'▲ ':'▼ ')+fmt(Math.abs
 
 
 // --- team chat ---
-const CHAT_ORDER=['scout','news','chart','skeptic','riskai'];
+const CHAT_ORDER=['scout','news','chart','setup','skeptic','riskai'];
 
 function renderStrip(s){const d=s.daily;if(!d)return;
   const p=(n,w)=>n+' '+w+(n===1?'':'s');
@@ -889,7 +889,7 @@ function drawFloor(){
   $('spokes').innerHTML=sp;$('nodes').innerHTML=nd;$('botrows').innerHTML='';
 }
 const pct=(v,d=0)=>v==null?'–':(v*100).toFixed(d)+'%',usd=v=>v==null?'–':(v<0?'−':'')+'$'+Math.abs(v).toLocaleString(undefined,{maximumFractionDigits:2});
-const NOTE_NAMES={scout:'Scout',news:'News',chart:'Chart',skeptic:'Skeptic',riskai:'Risk AI'};
+const NOTE_NAMES={scout:'Scout',news:'News',chart:'Chart',setup:'Setup record',skeptic:'Skeptic',riskai:'Risk AI'};
 
 // --- scoreboard ---
 const scoreMoney=v=>v==null?'–':(v>=0?'+':'−')+'$'+Math.abs(Math.round(v)).toLocaleString(),scorePct=v=>v==null?'–':(v>=0?'+':'−')+Math.abs(v*100).toFixed(1)+'%';

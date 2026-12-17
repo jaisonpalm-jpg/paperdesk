@@ -23,6 +23,8 @@ import newspicks
 import tsa as tsa_mod
 from autopilot import Autopilot
 import coins
+import catalysts
+import setups
 import newsaudit
 from lockin import Lock
 
@@ -1078,7 +1080,9 @@ def main():
     predict = Predict(PredictBook(STORE / "predict.db", alerts.add), get_json, team, candles=lambda sym: fetch_candles("1H", sym), prices=lambda sym: (lambda m: ((m["bid"] + m["ask"]) / 2, m["time"]) if m else None)(next((dk.markets[sym] for dk in desks.values() if sym in dk.markets), None)))
     predict.start()
     positioning = Positioning(get_json)
-    team.extra, predict.pos = positioning.line, positioning
+    cats = catalysts.Catalysts(get_json, os.environ)
+    team.extra, predict.pos = (lambda sym: " ".join(x for x in (positioning.line(sym), cats.line(sym)) if x)), positioning
+    team.setups = setups.Setups(fetch_bars)
     team.trust = decisions.Trust(desks).for_symbol      # the team's earned trust per desk: sizes and its own report card
     predict.tsa = tsa_mod.TsaData(news_mod.http_get, time.time)
     fxd = desks.get("forex")
