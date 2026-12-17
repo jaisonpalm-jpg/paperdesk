@@ -522,17 +522,20 @@ $('halt').onclick=async()=>{
   refresh();
 };
 function drawBar(s){
-  $('desks').replaceChildren(...s.desks.map(d=>{const b=el('button',d==='crypto'?'Crypto':d==='stocks'?'Stocks':d==='forex'?'Forex':d);b.setAttribute('aria-pressed',d===deskName);
-    b.onclick=()=>{if(d===deskName)return;deskName=d;sym='';state=null;refresh();loadStats();loadScore();renderHeat();if(location.hash==='#calendar')loadCal()};return b}));
+  const all=el('button','All');all.setAttribute('aria-pressed',heatAll);all.title='Light up every market on the heatmap; the chart keeps the market you last opened';
+  all.onclick=()=>{heatAll=!heatAll;try{localStorage.setItem('heatAll',heatAll?'1':'')}catch(e){}heatSig='';renderHeat();drawBar(s)};
+  $('desks').replaceChildren(...s.desks.map(d=>{const b=el('button',d==='crypto'?'Crypto':d==='stocks'?'Stocks':d==='forex'?'Forex':d);b.setAttribute('aria-pressed',!heatAll&&d===deskName);
+    b.onclick=()=>{if(d===deskName&&!heatAll)return;const same=d===deskName;heatAll=false;try{localStorage.setItem('heatAll','')}catch(e){}heatSig='';
+      if(same){renderHeat();drawBar(s);return}deskName=d;sym='';state=null;refresh();loadStats();loadScore();renderHeat();if(location.hash==='#calendar')loadCal()};return b}),all);
   $('symbols').replaceChildren(...s.symbols.map(x=>{const b=el('button',short(x.symbol));b.append(el('small',x.bid?px(x.bid)+(x.open?'':' · closed'):x.note?'needs keys':'…'));
     b.setAttribute('aria-pressed',x.symbol===sym);b.onclick=()=>{sym=x.symbol;state=null;refresh();loadRange()};return b}));
 }
 function heatColor(c){if(c==null)return'#5b6573';const k=Math.min(1,Math.abs(c)/0.03),a=0.35+0.65*k;return c>=0?`rgba(22,163,74,${a})`:`rgba(220,38,38,${a})`}
-let heatData=null,heatSig='';
+let heatData=null,heatSig='',heatAll=(()=>{try{return localStorage.getItem('heatAll')==='1'}catch(e){return false}})();
 async function loadHeat(){if(document.body.classList.contains('watching'))return;try{const r=await fetch('api/heatmap');if(!r.ok)return;heatData=await r.json();heatSig=''}catch(e){return}renderHeat()}
-function renderHeat(){const o=heatData;if(!o)return;const sig=deskName+'|'+sym+'|'+o.at;if(sig===heatSig)return;heatSig=sig;
+function renderHeat(){const o=heatData;if(!o)return;const sig=deskName+'|'+sym+'|'+o.at+'|'+heatAll;if(sig===heatSig)return;heatSig=sig;
   const card=$('heatcard');card.hidden=!o.tiles.length;const pc=c=>c==null?'–':(c>=0?'+':'')+(c*100).toFixed(2)+'%';
-  $('heat').replaceChildren(...o.tiles.map(t=>{const b=el('button',null,'htile'+(t.symbol===sym?' on':'')+(t.team?' tadd':'')+(t.desk!==deskName?' dim':''));b.style.background=heatColor(t.change);
+  $('heat').replaceChildren(...o.tiles.map(t=>{const b=el('button',null,'htile'+(t.symbol===sym?' on':'')+(t.team?' tadd':'')+(!heatAll&&t.desk!==deskName?' dim':''));b.style.background=heatColor(t.change);
     const v=el('span',null,'hval');v.append(el('span',pc(t.change),'hp'),el('span',t.price?px(t.price):'–','hx'));b.append(el('b',short(t.symbol)),v);if(t.held)b.append(el('i'));
     b.title=`${t.symbol}: ${t.price?px(t.price)+', ':''}${pc(t.change)} today${t.held?' · the desk holds it':''}${t.team?' · added by the team':''}`;
     b.onclick=()=>{if(t.desk!==deskName){deskName=t.desk;loadStats();loadScore()}sym=t.symbol;state=null;refresh();loadRange();renderHeat()};return b}));
