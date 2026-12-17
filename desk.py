@@ -23,6 +23,7 @@ import newspicks
 import tsa as tsa_mod
 from autopilot import Autopilot
 import coins
+import newsaudit
 from lockin import Lock
 
 SYMBOL = "BTC/USD"  # Bitcoin is always watched; it also keeps the original saved-state names
@@ -642,7 +643,7 @@ def remove_market(desks, text):
     return ""
 
 
-def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, alerts=None, replays=None, leaders=None, feed=None, predict=None, shadows=None, lock=None, autopilot=None, spikes=None, missed=None, dips=None, shorts=None, copier=None):
+def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, alerts=None, replays=None, leaders=None, feed=None, predict=None, shadows=None, lock=None, autopilot=None, spikes=None, missed=None, dips=None, shorts=None, copier=None, audit=None):
     desks = desks if isinstance(desks, dict) else {"crypto": desks}  # name -> Desk; the first is the default page
     secret = hashlib.sha256(("desk|" + (os.environ.get("SESSION_SECRET") or password or "")).encode()).digest()
     fails = {}  # client address -> times of recent wrong passwords
@@ -744,7 +745,8 @@ def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, a
             elif self.path == "/api/predict" and predict:
                 self.send(200, json.dumps(predict.snapshot()).encode())
             elif self.path == "/api/news" and feed:
-                self.send(200, json.dumps({**feed.snapshot(), "bot_on": bool(team and team.is_on("news")), "configured": bool(team and team.configured())}).encode())
+                self.send(200, json.dumps({**feed.snapshot(), "bot_on": bool(team and team.is_on("news")), "configured": bool(team and team.configured()),
+                                             "audit": audit.report() if audit else None}).encode())
             elif self.path == "/api/leaders" and leaders:
                 self.send(200, json.dumps(leaders.snapshot()).encode())
             elif self.path == "/api/replay" and replays:
@@ -1071,6 +1073,7 @@ def main():
     if password and len(password) < 12:
         raise SystemExit("APP_PASSWORD must be at least 12 characters.")
     print(f"Paper desk on port {port}. Agent: {team.label()}. Login {'on' if password else 'off (local only)'}.")
+    audit = newsaudit.Audit(STORE / "newsaudit.db"); team.news.audit = audit
     feed = news_mod.Feed(team.news, lambda: [s for d in desks.values() for s in d.symbols])
     predict = Predict(PredictBook(STORE / "predict.db", alerts.add), get_json, team, candles=lambda sym: fetch_candles("1H", sym), prices=lambda sym: (lambda m: ((m["bid"] + m["ask"]) / 2, m["time"]) if m else None)(next((dk.markets[sym] for dk in desks.values() if sym in dk.markets), None)))
     predict.start()
@@ -1099,10 +1102,13 @@ def main():
         time.sleep(90)
         while True:
             autopilot.step()
+            for part in (lambda: audit.check(desks), lambda: audit.review(team, team.news.feeds)):
+                try: part()
+                except Exception as e: print(f"News audit problem: {type(e).__name__} {e}")
             time.sleep(60)
 
     threading.Thread(target=autopilot_loop, daemon=True).start()
-    serve(desks, port, watch, password, host, team, alerts, replays, Leaders(STORE / "leaders.json"), feed, predict, shadows, Lock(STORE / "lockin.json"), autopilot, spikes, missed, dips, shorts, copier).serve_forever()
+    serve(desks, port, watch, password, host, team, alerts, replays, Leaders(STORE / "leaders.json"), feed, predict, shadows, Lock(STORE / "lockin.json"), autopilot, spikes, missed, dips, shorts, copier, audit).serve_forever()
 
 
 if __name__ == "__main__":

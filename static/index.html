@@ -157,6 +157,8 @@ body:not(.resultsview) .resultsonly{display:none!important}body.resultsview .mai
 </main>
 <main id="newspage" aria-label="Headlines">
 <section class="card"><h2>Headlines</h2><div class="small mute" id="nbnote">Loading…</div><div class="group" id="nbchips" role="group" aria-label="Market"></div></section>
+<section class="card" id="nacard"><h2>News filter report</h2><div class="small mute" id="nasum"></div><div id="namoves" class="col"></div>
+<details id="nareview"><summary id="narevsum">Daily second look</summary><div id="narevrows" class="col"></div></details></section>
 <section class="card"><div id="nbrows" class="col"></div></section>
 </main>
 <main id="predictpage" aria-label="Predictions">
@@ -745,7 +747,19 @@ function renderNews(){
   if(d.busy&&!newsTimer)newsTimer=setInterval(loadNews,3000);
   if(!d.busy&&newsTimer){clearInterval(newsTimer);newsTimer=null}
 }
-async function loadNews(){try{const r=await fetch('api/news');if(!r.ok)throw 0;newsData=await r.json();renderNews()}catch(e){set('nbnote','Could not load the news.')}}
+function renderAudit(a){
+  $('nacard').style.display=a?'':'none';if(!a)return;
+  const c=a.catch,mp=a.move_pct,pc=(x,n)=>n?Math.round(100*x/n)+'%':'–';
+  set('nasum',`Checks the filters against real moves: when a watched market moves ${mp.crypto}% or more in an hour (${mp.fx}% for currencies), the headlines from the two hours up to the move are listed, with whether each reached the News bot and whether it would trigger a fast decision. Last 14 days: ${c.moves} sharp move${c.moves===1?'':'s'}, ${c.with_news} with headlines before them. Of ${c.heads} such headline${c.heads===1?'':'s'}, ${c.sent} (${pc(c.sent,c.heads)}) reached the News bot and ${c.big} (${pc(c.big,c.heads)}) would trigger a fast decision. Today: ${a.today.found} headlines found, ${a.today.sent} reached the News bot.`+(c.moves?'':' No sharp moves yet; this fills in as markets move.'));
+  $('namoves').replaceChildren(...a.moves.map(m=>{const box=el('div',null,'inset item');
+    box.append(el('div',`${short(m.symbol)} ${m.pct>0?'+':''}${m.pct}% in an hour · ${agoText(m.t)}`,'headline'));
+    if(!m.heads.length)box.append(el('div','No headlines for it in the two hours before. Either it moved without news, or the news never matched this market.','small mute'));
+    m.heads.forEach(h=>box.append(el('div',`${h.sent?'✓ reached the News bot':'✗ cut (not among the newest 8)'} · ${h.big?'fast decision':'no fast decision'} — ${h.title} (${h.source})`,'small')));
+    return box}));
+  const r=a.review;set('narevsum',r?`Daily second look: read ${r.read} headline${r.read===1?'':'s'} the filter left out, flagged ${r.flagged.length} · ${agoText(r.t)}`:'Daily second look: runs once a day around 6 pm Eastern');
+  $('narevrows').replaceChildren(...(r&&r.flagged.length?r.flagged.map(f=>el('div',`${f.market||'?'} · ${f.reason} — ${f.title} (${f.source}). ${f.why}`,'small inset item')):[el('div',r?'Nothing it read looked like it mattered.':'Not run yet.','small mute')]));
+}
+async function loadNews(){try{const r=await fetch('api/news');if(!r.ok)throw 0;newsData=await r.json();renderNews();renderAudit(newsData.audit)}catch(e){set('nbnote','Could not load the news.')}}
 let copySeq=0;
 async function loadWatch(){
   if(!document.body.classList.contains('watching'))return;

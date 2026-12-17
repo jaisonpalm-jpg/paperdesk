@@ -39,6 +39,8 @@ LABELS = {"add": "Approve Scout picks", "react": "Decide on breaking news", "rec
 
 BIG = re.compile(r"\b(hack(ed|s)?|exploit(ed)?|breach|stolen|sec\b|lawsuit|sues?|sued|ban(s|ned)?|approv(e|es|ed|al)|reject(s|ed)?|etf|fed\b|fomc|cpi|inflation|rate (cut|hike)|"
                  r"crash(es|ed)?|plunge[sd]?|surge[sd]?|soar(s|ed)?|tumble[sd]?|record high|all-time|bankrupt(cy)?|insolven\w+|halt(s|ed)?|delist(s|ed|ing)?|list(s|ed|ing) on|"
+                 r"drop(s|ped)?|jump(s|ed)?|rall(y|ies|ied)|sink(s)?|sank|slide[sd]?|slid|fall(s)?|fell|spike[sd]?|sell-?off|selloff|rebound(s|ed)?|skyrocket(s|ed)?|"
+                 r"rout|slump(s|ed)?|tank(s|ed)?|rocket(s|ed)?|pop(s|ped)|crater(s|ed)?|default(s|ed)?|recall(s|ed)?|probe|charged|indict(ed|ment)|"
                  r"partnership|acquir(e|es|ed)|acquisition|merger|upgrade|downgrade|earnings|guidance|tariff|sanction(s|ed)?|outage|liquidat\w+|whale|investigation|subpoena|settle(s|d|ment))\b", re.I)
 
 APPROVE = ("You are the Desk Lead of a paper-trading team deciding whether to start watching one more market that the Scout found. "

@@ -31,7 +31,10 @@ INDEX_FUNDS = {"SPY", "QQQ", "DIA", "IWM", "VOO", "VTI", "TLT"}   # broad funds:
 KEEP, DAYS, FRESH = 8, 3, 600  # headlines kept per market, days back, seconds before asking again
 COINS = {"BTC": ("bitcoin", "btc"), "ETH": ("ethereum", "ether", "eth"), "SOL": ("solana", "sol"), "XRP": ("xrp", "ripple"),
          "DOGE": ("dogecoin", "doge"), "ADA": ("cardano", "ada"), "LTC": ("litecoin", "ltc"), "AVAX": ("avalanche", "avax"),
-         "LINK": ("chainlink",), "DOT": ("polkadot",), "BCH": ("bitcoin cash", "bch")}
+         "LINK": ("chainlink",), "DOT": ("polkadot",), "BCH": ("bitcoin cash", "bch"), "SHIB": ("shiba inu", "shib"), "PEPE": ("pepe",),
+         "UNI": ("uniswap",), "AAVE": ("aave",), "SUI": ("sui",), "HYPE": ("hyperliquid", "hype token"), "TRUMP": ("trump coin", "trump memecoin", "$trump"),
+         "BNB": ("bnb", "binance coin"), "TON": ("toncoin",), "TRX": ("tron", "trx"), "ARB": ("arbitrum",), "APT": ("aptos",), "NEAR": ("near protocol",),
+         "XLM": ("stellar", "xlm"), "HBAR": ("hedera", "hbar"), "FIL": ("filecoin",), "ENA": ("ethena",), "WIF": ("dogwifhat",), "BONK": ("bonk",)}
 
 
 def http_get(url, timeout=8):
@@ -98,6 +101,7 @@ class SymbolNews:
         self.get_raw = get_raw                      # fetches a feed's bytes; None turns the free feeds off
         self.cache, self.warned, self.general, self.shown = {}, set(), {}, {}
         self.feeds = {}                             # feed name -> (fetched at, rows); shared by every market
+        self.audit = None                           # a newsaudit.Audit; records what reached the News bot and what was cut
 
     def sources(self):
         """Names of the sources that have a key, for the logs and the Settings page."""
@@ -205,6 +209,9 @@ class SymbolNews:
             out.append(f"{title} ({src}{', ' + age(max(0, now - t)) if t else ''})")
             items.append({"title": plain(title)[:300], "source": str(src)[:60], "t": t or 0, "url": url if str(url or "").startswith(("https://", "http://")) else ""})
             if len(out) == KEEP: break
+        if self.audit:
+            try: self.audit.saw(symbol, [(t, title, src) for t, title, src, url in found], {key_of(i["title"]) for i in items}, now)
+            except Exception as e: self.log(f"News audit problem: {type(e).__name__} {e}")
         self.cache[symbol] = (now, out)
         self.shown[symbol] = {"at": now, "fallback": False, "items": items}
         return out
