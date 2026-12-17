@@ -80,7 +80,7 @@ body.aboutview #deskbar,body.watching #deskbar,body.settingsview #deskbar,body.n
 #predmarkets .item{padding:10px 12px;gap:6px}#predictpage .predactions .btn{padding:6px 12px;font-size:14px;min-height:34px!important}#predmarkets .predq{line-height:1.25}
 @media(min-width:1000px){#predictpage{grid-template-columns:minmax(0,1.7fr) minmax(0,1fr);grid-template-rows:auto auto 1fr}#predictpage #predhead{grid-column:1/-1}#predictpage #predmk{grid-column:1;grid-row:2/span 2}#predictpage #predbets{grid-column:2;grid-row:2}#predictpage #predrecbox{grid-column:2;grid-row:3}#predrec{grid-template-columns:repeat(2,minmax(0,1fr))!important}}
 @media(max-width:600px){#predictpage .predsum{grid-template-columns:repeat(2,minmax(0,1fr))}#predrec{grid-template-columns:repeat(2,minmax(0,1fr))!important}}
-#watch .card{display:flex;flex-direction:column;gap:12px}#newscard,#copycard{grid-column:1/-1}
+#watch .card{display:flex;flex-direction:column;gap:12px}#watch .wcol{display:flex;flex-direction:column;gap:18px;min-width:0}#werr{grid-column:1/-1}#watch details>summary{cursor:pointer}.wline{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 0;border-top:1px solid var(--line)}.wline .btn{min-height:30px;padding:4px 10px;flex:none}.wsum{display:flex;align-items:center;justify-content:space-between;gap:8px;list-style:none}.wsum::-webkit-details-marker{display:none}.wsum .who{min-width:0}.wsum .who div{overflow:hidden;text-overflow:ellipsis}.chips{display:flex;flex-wrap:wrap;gap:6px}.chip{display:inline-flex;align-items:center;gap:4px;border:1px solid var(--line);border-radius:999px;padding:3px 4px 3px 10px;background:var(--soft)}.chip button{min-height:24px;min-width:24px;border:0;background:none;color:var(--mute);cursor:pointer;font-size:15px}
 #watch a{color:var(--accent)}
 form{display:flex;gap:8px;flex-wrap:wrap}
 input{font:inherit;color:var(--ink);background:var(--soft);border:1px solid var(--line);border-radius:999px;min-height:44px;padding:0 14px;flex:1;min-width:120px}
@@ -146,17 +146,24 @@ body:not(.resultsview) .resultsonly{display:none!important}body.resultsview .mai
 </header>
 <div id="err" role="status">Connecting…</div>
 <main id="watch" aria-label="Watchlist">
-<section class="card"><h2>Congress</h2><div class="small mute">Filings can be up to 45 days old. Data via <a href="https://www.bargo.ai" target="_blank" rel="noopener">Bargo</a>.</div>
-<form id="addmember"><input name="value" placeholder="Follow a last name" aria-label="Member name" maxlength="80" required><button class="btn">Follow</button></form>
-<div id="members" class="col"></div><h2>Latest filings</h2><div id="latest" class="col scroll"></div></section>
+<div class="wcol" aria-label="Crypto traders">
 <section class="card" id="leadcard"><h2>Top traders</h2><div class="small mute" id="leadnote">Loading…</div><div id="leaders" class="col scroll"></div></section>
-<section class="card"><h2>Trader wallets</h2><div class="small mute">Public Hyperliquid trades, including Invo traders if you have their wallet. Many are leveraged.</div>
+<section class="card" id="walletcard"><h2>Trader wallets</h2>
 <form id="addwallet"><input name="label" placeholder="Nickname" aria-label="Nickname" maxlength="40"><input name="value" placeholder="0x wallet address" aria-label="Wallet address" maxlength="42" required><button class="btn">Follow</button></form>
-<div class="row"><label class="small">Paper-copy amount, dollars<input id="copyusd" type="number" min="1" step="1" value="500" inputmode="decimal" style="width:110px;min-width:0"></label></div><div class="small" id="copymsg" role="status">A copy button appears on BTC and ETH trades. It places a paper order on the Crypto desk, through the same risk gate. Short trades can't be copied here.</div>
-<div id="wallets" class="col"></div>
-<div class="col" id="copyrule"></div></section>
-<section class="card" id="copycard"><h2>Copy test</h2><div class="small mute">What if you had bought each disclosed purchase at the next market open after it was filed? Compared with SPY (the S&amp;P 500 fund) over the same days. Equal amounts, 0.2% assumed cost. Past results don't predict future ones.</div><div id="copy" class="col"></div></section>
+<details class="winfo"><summary class="small mute">Public Hyperliquid trades, often leveraged · paper-copy amount</summary>
+<div class="row"><label class="small">Paper-copy amount, dollars<input id="copyusd" type="number" min="1" step="1" value="500" inputmode="decimal" style="width:110px;min-width:0"></label></div>
+<div class="small mute">Includes Invo traders if you have their wallet. A Copy button appears on BTC and ETH trades: it places a paper order on the Crypto desk, through the same risk gate. Short trades can't be copied here.</div></details>
+<div class="small" id="copymsg" role="status"></div>
+<div id="wallets" class="col"></div></section>
+<section class="card" id="copyrulecard"><h2>Copy rule</h2><div class="small mute">Two $10,000 paper accounts copy the wallets you follow: a new long on a coin your Crypto desk watches buys $1,000 in the copy-longs account; a short goes to the copy-shorts account. A copy closes when that trader closes, or after 24 hours, and only trades seen within 20 minutes are copied. Results are on the Scoreboard.</div><div class="col" id="copyrule"></div></section>
+</div>
+<div class="wcol" aria-label="Politicians and news">
+<section class="card" id="congresscard"><h2>Congress</h2><div class="small mute">Filings can be up to 45 days old. Data via <a href="https://www.bargo.ai" target="_blank" rel="noopener">Bargo</a>.</div>
+<form id="addmember"><input name="value" placeholder="Follow a last name" aria-label="Member name" maxlength="80" required><button class="btn">Follow</button></form>
+<div id="members" class="col"></div><h3 class="subh">Latest filings</h3><div id="latest" class="col"></div>
+<details id="copycard"><summary>How copying them would have done</summary><div class="small mute">What if you had bought each disclosed purchase at the next market open after it was filed? Compared with SPY (the S&amp;P 500 fund) over the same days. Equal amounts, 0.2% assumed cost. Past results don't predict future ones.</div><div id="copy" class="col"></div></details></section>
 <section class="card" id="newscard"><h2>Official news</h2><div class="small mute" id="newsnote"></div><div id="news" class="col scroll"></div></section>
+</div>
 <div id="werr" class="down" role="status"></div>
 </main>
 <main id="newspage" aria-label="Headlines">
@@ -808,26 +815,33 @@ async function askMove(sym){sym=(sym||$('nasym').value||'').trim().toUpperCase()
   if(o.error){set('namsg',o.error);return}set('namsg','');$('naresult').replaceChildren(showAnalysis(o))}
 $('nabtn').onclick=()=>askMove();$('nasym').onkeydown=e=>{if(e.key==='Enter')askMove()};
 async function loadNews(){try{const r=await fetch('api/news');if(!r.ok)throw 0;newsData=await r.json();renderNews();renderAudit(newsData.audit)}catch(e){set('nbnote','Could not load the news.')}}
-let copySeq=0;
+let copySeq=0;const wOpen=new Set(),wSeen=new Set();   // which wallets and members are expanded, kept across refreshes
 async function loadWatch(){
   if(!document.body.classList.contains('watching'))return;
   let w;try{const r=await fetch('api/watch');if(!r.ok)throw 0;w=await r.json()}catch(e){set('werr','Could not load the watchlist.');return}
   followed=w.wallets.map(x=>x.address);loadLeaders();
-  $('members').replaceChildren(...w.members.map(m=>{const g=el('div',null,'col');
-    g.append(head(m.name,'member',m.name),el('div',checked(m),'small mute'),...m.rows.slice(0,5).map(r=>trade(r,false)));
-    if(m.at&&!m.rows.length)g.append(el('div','No recent filings found.','mute'));return g}));
-  $('latest').replaceChildren(el('div',checked(w.latest),'small mute'),...w.latest.rows.slice(0,25).map(r=>trade(r,true)));
-  const cr=w.copy_rule;if(cr)$('copyrule').replaceChildren(el('strong','Copy rule','small'),el('div','Two paper accounts ($10,000 each) copy the wallets above: when one opens a long on a coin your Crypto desk watches, the copy-longs account buys $1,000; a short goes to the copy-shorts account. The copy closes when that trader closes, or after 24 hours. Only trades seen within 20 minutes are copied. Results are on the Scoreboard (Crypto desk).','small mute'),
-    ...(cr.last.length?cr.last.map(e=>el('div',time(e.t)+': '+e.text,'small')):[el('div','Nothing copied yet. It starts with the next trade a followed wallet makes; their older trades are not copied.','small mute')]));
-  $('wallets').replaceChildren(...(w.wallets.length?w.wallets.map(x=>{const g=el('div',null,'col');
-    const P=x.positions||[];
-    g.append(head(x.label,'wallet',x.address),el('div',checked(x),'small mute'));
-    if(P.length)g.append(el('div','Holding now: '+P.map(p=>p.coin+' '+p.side+' '+money(p.usd)+' from '+p.entry.toLocaleString()+(p.lev?' at '+p.lev+'x':'')+', '+(p.pnl>=0?'+':'−')+money(Math.abs(p.pnl))).join(' · '),'small'));
-    else if(x.at)g.append(el('div','No open positions right now.','small mute'));
-    g.append(...x.rows.slice(0,8).map(r=>{const box=el('div',null,'inset item');
-      box.append(el('strong',`${r.dir} ${r.coin}`),el('div',`${money(r.usd)} at ${r.px.toLocaleString()} · ${time(r.t)}${r.pnl?' · closed '+(r.pnl>0?'+':'−')+money(Math.abs(r.pnl)):''}`,'small mute'));
-      const cb=copyButton(r,'w'+(copySeq++));if(cb)box.append(cb);return box}));
-    return g}):[el('div','No wallets followed yet.','mute')]));
+  const tline=(r,named)=>{const row=el('div',null,'wline'),buy=r.type==='purchase',txt=el('div');
+    txt.append(el('strong',(named?(r.member||'Unknown')+' · ':'')+(buy?'Bought ':r.type==='sale'?'Sold ':'Exchanged ')+(r.ticker||r.asset||'?'),buy?'up':r.type==='sale'?'down':''),
+      el('div',`${r.amount_range||'Amount not given'} · traded ${day(r.transaction_date)} · filed ${day(r.disclosure_date)}`+(r.perf_pct!=null?` · ${r.perf_pct>=0?'+':'−'}${Math.abs(r.perf_pct).toFixed(1)}% since`:''),'small mute'));
+    row.append(txt);return row};
+  const more=(rows,n,label)=>{if(rows.length<=n)return rows;const d=el('details');d.append(el('summary',label(rows.length-n),'small'),...rows.slice(n));return [...rows.slice(0,n),d]};
+  const keep=(d,key)=>{d.open=wOpen.has(key);d.ontoggle=()=>{d.open?wOpen.add(key):wOpen.delete(key)};return d};
+  const chips=el('div',null,'chips');w.members.forEach(m=>{const c=el('span',null,'chip small'),x=el('button','×');x.setAttribute('aria-label','Unfollow '+m.name);x.onclick=()=>send('api/watch',{kind:'member',value:m.name,remove:true});c.append(el('span',m.name),x);chips.append(c)});
+  $('members').replaceChildren(...(w.members.length?[chips,...w.members.filter(m=>m.rows.length||m.at).map(m=>{const d=keep(el('details'),'m:'+m.name);
+    d.append(el('summary',`${m.name} · ${m.rows.length?m.rows.length+' recent filing'+(m.rows.length===1?'':'s'):'no recent filings'}`,'small'),el('div',checked(m),'small mute'),...m.rows.slice(0,5).map(r=>tline(r,false)));return d})]:[el('div','Follow a member of Congress by last name.','small mute')]));
+  $('latest').replaceChildren(el('div',checked(w.latest),'small mute'),...more(w.latest.rows.slice(0,25).map(r=>tline(r,true)),5,n=>`Show ${n} more`));
+  const cr=w.copy_rule;if(cr)$('copyrule').replaceChildren(...(cr.last.length?more(cr.last.map(e=>{const r=el('div',null,'wline');r.append(el('div',time(e.t)+': '+e.text,'small'));return r}),4,n=>`Show ${n} more`):[el('div','Nothing copied yet. It starts with the next trade a followed wallet makes; their older trades are not copied.','small mute')]));
+  $('wallets').replaceChildren(...(w.wallets.length?w.wallets.map((x,i)=>{const P=x.positions||[],d=el('details',null,'inset item');
+    if(!wSeen.has(x.address)){wSeen.add(x.address);if(i===0)wOpen.add('w:'+x.address)}keep(d,'w:'+x.address);
+    const sum=el('summary',null,'wsum'),who=el('div',null,'who');
+    who.append(el('strong',x.label),el('div',(P.length?'Holding '+P.map(p=>p.coin+' '+p.side+' '+money(p.usd)).join(', '):x.at?'No open positions':'Waiting for first check')+(x.rows.length?' · last trade '+time(x.rows[0].t):''),'small mute'));
+    sum.append(who,el('span','▾','mute'));d.append(sum);
+    const top=el('div',null,'row');top.append(el('div',checked(x),'small mute'));const ub=el('button','Unfollow','btn');ub.style.minHeight='30px';ub.onclick=()=>send('api/watch',{kind:'wallet',value:x.address,remove:true});top.append(ub);d.append(top);
+    if(P.length)d.append(el('div','Holding now: '+P.map(p=>p.coin+' '+p.side+' '+money(p.usd)+' from '+p.entry.toLocaleString()+(p.lev?' at '+p.lev+'x':'')+', '+(p.pnl>=0?'+':'−')+money(Math.abs(p.pnl))).join(' · '),'small'));
+    d.append(...more(x.rows.slice(0,15).map(r=>{const row=el('div',null,'wline'),txt=el('div');
+      txt.append(el('div',`${r.dir} ${r.coin}`,'small'),el('div',`${money(r.usd)} at ${r.px.toLocaleString()} · ${time(r.t)}${r.pnl?' · closed '+(r.pnl>0?'+':'−')+money(Math.abs(r.pnl)):''}`,'small mute'));
+      row.append(txt);const cb=copyButton(r,'w'+(copySeq++));if(cb){if(cb.tagName==='BUTTON')cb.textContent=cb.textContent.replace('Paper-buy','Copy').replace('Paper-sell all','Sell');else cb.textContent='Short: not copyable';row.append(cb)}return row}),5,n=>`Show ${n} more`));
+    return d}):[el('div','No wallets followed yet. Follow one above, or from Top traders.','small mute')]));
   const pct=v=>(v>=0?'+':'−')+Math.abs(v*100).toFixed(1)+'%';
   const rows=w.copy.rows.map(c=>{const box=el('div',null,'inset item');box.append(el('strong',c.name));
     if(!c.n)box.append(el('div',`Nothing to judge yet${c.skipped?' ('+c.skipped+' too new or unpriced)':''}.`,'small mute'));
