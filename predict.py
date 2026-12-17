@@ -270,6 +270,7 @@ class Predict:
     def __init__(self, book, get_json, team=None, now=time.time, log=print, prices=None, candles=None):
         self.book, self.get_json, self.team, self.now, self.log, self.prices, self.candles = book, get_json, team, now, log, prices, candles
         self.samples = {}
+        self.wxcard = None    # a wxcard.Card, set by main(): how each weather source has done in each city
         self.wx = weather.NYTemp(get_json, lambda: self.now())
         self.wxs, self.wx_last = {}, {}
         self.qgroups, self.qat = {}, {}
@@ -817,14 +818,21 @@ class Predict:
 
     def provider(self, key):
         """The weather source for one city. New York keeps the long-standing one."""
-        if key == "NYC": return self.wx
+        if key == "NYC": self.wx.card = self.wxcard; return self.wx
         if key not in self.wxs: self.wxs[key] = weather.CityTemp(self.get_json, lambda: self.now(), key)
+        self.wxs[key].card = self.wxcard
         return self.wxs[key]
 
     def ens_tick(self, now=None):
         """Refresh the forecast-model runs for every city (each one waits its own 30 minutes). Called from a background loop."""
         now = now or self.now()
-        return sum(1 for key in weather.CITIES if self.provider(key).refresh_ens(now)) + sum(1 for key in weather.CITIES if self.provider(key).refresh_vc(now))
+        n = sum(1 for key in weather.CITIES if self.provider(key).refresh_ens(now)) + sum(1 for key in weather.CITIES if self.provider(key).refresh_vc(now))
+        if self.wxcard and now - getattr(self, "card_at", 0) > 1800:      # every half hour: forecasts and station highs into the scorecard
+            self.card_at = now
+            for key in weather.CITIES:
+                try: self.provider(key).expected(now)
+                except Exception: pass
+        return n
 
     def weather_step(self, now):
         st = self.weather_state()
@@ -861,7 +869,8 @@ class Predict:
         live = sum(1 for e in last.values() if e and e.get("ens"))
         return {"on": st["on"], "n": st["n"], "max": weather.PER_DAY, "stake": weather.STAKE, "now": text, "ens_live": live, "ens_cities": len(last), "ens_error": next((p.ens_error for p in [self.wx, *self.wxs.values()] if p.ens_error), ""),
                 "vc_cities": sum(1 for p in [self.wx, *self.wxs.values()] if p.vc and time.time() - p.vc_at <= weather.VC_MAX_AGE),
-                "vc_error": next((p.vc_error for p in [self.wx, *self.wxs.values()] if p.vc_error), ""), "record": self.rule_record("Weather"), **self.tuning_view("weather", st)}
+                "vc_error": next((p.vc_error for p in [self.wx, *self.wxs.values()] if p.vc_error), ""),
+                "card": self.wxcard.table([(k, v["name"], weather.local(time.time(), v["off"], v["dst"]).date().isoformat()) for k, v in weather.CITIES.items()]) if self.wxcard else [], "record": self.rule_record("Weather"), **self.tuning_view("weather", st)}
 
     # --- the stock index bettor ---
     def index_state(self):

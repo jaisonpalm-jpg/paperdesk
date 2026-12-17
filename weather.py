@@ -103,7 +103,8 @@ def f_of(c):
 
 class CityTemp:
     def __init__(self, get_json, now=time.time, city="NYC"):
-        self.get_json, self.now, self.city = get_json, now, CITIES[city]
+        self.get_json, self.now, self.city, self.key = get_json, now, CITIES[city], city
+        self.card = None   # a wxcard.Card, set by Predict: each source's record in this city
         self.point = f"https://api.weather.gov/points/{self.city['lat']},{self.city['lon']}"
         self.obs_url = f"https://api.weather.gov/stations/{self.city['station']}/observations?limit=40"
         self.hourly_url, self.grid_at, self.fc, self.fc_at, self.ob, self.ob_at = None, 0.0, [], 0.0, [], 0.0
@@ -202,29 +203,55 @@ class CityTemp:
         mu = max(rest) if rest else seen
         sigma = sigma_for(lt.hour, bool(rest)) * sigma_scale
         floor = round(seen) if seen is not None else None
-        d = distribution(mu, sigma, floor)
+        date, card = today.isoformat(), getattr(self, "card", None)
+        for day in {local(t, c["off"], c["dst"]).date() for t, _ in ob}:            # what each station recorded, for the scorecard
+            hi = max(v for t, v in ob if local(t, c["off"], c["dst"]).date() == day)
+            if card: card.observe(self.key, day.isoformat(), hi)
+        st = (lambda s: card.ready(self.key, s, date)) if card else (lambda s: None)
+        widen = lambda s: max(sigma, 1.25 * s["mae"] * sigma / sigma_for(9)) if s else sigma     # a source that misses more gets a wider curve
+        comps, raw = [], {}                                     # (source, distribution, base weight, record)
+        nst = st("nws") if rest else None
+        d = distribution(mu - (nst["bias"] if nst else 0.0), widen(nst), floor)
         if not d: return None
-        ens, parts = None, None
+        comps.append(("nws", d, 1.0, nst))
+        if rest: raw["nws"] = mu
+        ens = None
         highs = self.ens_highs(now) if ens_weight > 0 and rest else []
         if len(highs) >= ENS_MIN:
             mean = sum(highs) / len(highs)
             if abs(mean - mu) <= ENS_MAX_OFF:                      # a bigger gap means the model grid or units are off: ignore it
-                shift = ENS_BIAS * (mu - mean)
-                e = mixture([h + shift for h in highs], max(ENS_KERNEL_MIN, 0.5 * sigma), floor)
+                raw["ens"] = mean
+                est = st("ens")
+                shift = -est["bias"] if est else ENS_BIAS * (mu - mean)   # its own measured lean once known; until then nudged toward the station-corrected Weather Service
+                e = mixture([h + shift for h in highs], max(ENS_KERNEL_MIN, 0.5 * widen(est)), floor)
                 if e:
-                    parts = [d, e]
-                    d = blend(d, e, min(1.0, ens_weight))
+                    comps.append(("ens", e, ens_weight / max(1e-6, 1 - ens_weight) if ens_weight < 1 else 99.0, est))
                     hs = sorted(highs)
                     ens = {"n": len(hs), "lo": hs[int(0.1 * (len(hs) - 1))] + shift, "hi": hs[int(0.9 * (len(hs) - 1))] + shift, "mean": mean + shift}
         vc = None
-        if rest and self.vc and now - self.vc_at <= VC_MAX_AGE and self.vc[0] == today.isoformat() and abs(self.vc[1] - mu) <= ENS_MAX_OFF:
-            centre = self.vc[1] + VC_BIAS * (mu - self.vc[1])       # nudged toward the station-corrected Weather Service number, like the runs
-            v = distribution(centre, sigma, floor)
+        if rest and self.vc and now - self.vc_at <= VC_MAX_AGE and self.vc[0] == date and abs(self.vc[1] - mu) <= ENS_MAX_OFF:
+            raw["vc"] = self.vc[1]
+            vst = st("vc")
+            centre = self.vc[1] - vst["bias"] if vst else self.vc[1] + VC_BIAS * (mu - self.vc[1])
+            v = distribution(centre, widen(vst), floor)
             if v:
-                parts = (parts or [distribution(mu, sigma, floor)]) + [v]
-                d = blend(d, v, VC_WEIGHT)
+                comps.append(("vc", v, VC_WEIGHT / (1 - VC_WEIGHT) * sum(x[2] for x in comps), vst))     # a third of the whole, as before any record
                 vc = {"high": self.vc[1], "centre": centre}
-        return {"date": today.isoformat(), "mu": mu, "sigma": sigma, "seen": seen, "dist": d, "ens": ens, "parts": parts, "vc": vc}
+        if card and raw: card.forecast(self.key, date, raw, lt.hour)
+        scored = [x for x in comps if x[3]]
+        if len(scored) == len(comps) and len(comps) > 1:         # every source has a record here: weight by accuracy, drop the clearly worse
+            best = min(x[3]["mae"] for x in comps)
+            comps = [x for x in comps if x[3]["mae"] <= 1.5 * max(best, 0.5)]
+            weights = [1 / max(x[3]["mae"], 0.5) ** 2 for x in comps]
+        else:
+            weights = [x[2] for x in comps]
+        tot = sum(weights)
+        d = {}
+        for (_, dist, _, _), w in zip(comps, weights):
+            for k, val in dist.items(): d[k] = d.get(k, 0.0) + val * w / tot
+        parts = [x[1] for x in comps] if len(comps) > 1 else None
+        used = {x[0]: round(w / tot, 2) for x, w in zip(comps, weights)}
+        return {"date": date, "mu": mu, "sigma": sigma, "seen": seen, "dist": d, "ens": ens, "parts": parts, "vc": vc, "used": used}
 
 
 class NYTemp(CityTemp):
