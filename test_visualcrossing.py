@@ -26,7 +26,7 @@ class VisualCrossingTests(unittest.TestCase):
         e = w.expected(NOW)
         self.assertEqual(e["vc"]["high"], 44.4); self.assertEqual(len(e["parts"]), 2)              # Weather Service + Visual Crossing, no model runs loaded
         self.assertIsNotNone(weather.decide(market(44, 45, 0.20, 0.18, 0.22), e, 0.035, {"blend": 0.5}))
-        far = weather.NYTemp(with_vc(api({14: 43, 15: 44, 16: 42}, [(9, 38), (13, 42)]), 50.5)); far.refresh_vc(NOW)
+        far = weather.NYTemp(with_vc(api({14: 43, 15: 44, 16: 42}, [(9, 38), (13, 42)]), 53.0)); far.refresh_vc(NOW)
         self.assertIsNone(far.expected(NOW)["vc"])                                                  # more than 8 degrees off: ignored as broken
 
     def test_disagreement_blocks_a_bet(self):
