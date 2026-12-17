@@ -1150,7 +1150,7 @@ def main():
         return 0 <= days <= 1
     clock_today = lambda: datetime.strptime(clock.day(time.time()), "%Y-%m-%d").date()
     scout = shortscout.ShortScout(STORE / "shortscout.json", get_json, lambda: source("SPY", 1)[2] if stock_keys() else None,
-                                  team.setups.candles, cats.line, team, lambda sym, why, now: autopilot.admit(sym, why, now))
+                                  lambda sym: team.setups.candles(sym) if team.setups else [], cats.line, team, lambda sym, why, now: autopilot.admit(sym, why, now))
     tshort.agent = teamshort.make_agent(team, scout.short_list, earnings_soon)
     book = hlbook.Book(get_json)
     team.extra, predict.pos = (lambda sym: " ".join(x for x in (positioning.line(sym), cats.line(sym), book.line(sym),
