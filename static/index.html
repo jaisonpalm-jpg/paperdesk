@@ -86,7 +86,7 @@ form{display:flex;gap:8px;flex-wrap:wrap}
 input{font:inherit;color:var(--ink);background:var(--soft);border:1px solid var(--line);border-radius:999px;min-height:44px;padding:0 14px;flex:1;min-width:120px}
 .btn{min-height:40px;padding:0 14px;border-radius:999px;border:1px solid var(--line);background:var(--soft);font-weight:600}
 .item{overflow-wrap:anywhere}
-@keyframes bob{50%{transform:translateY(-7px)}}
+@keyframes bob{50%{transform:translateY(-7px)}}@keyframes breathe{50%{transform:translateY(2px)}}@keyframes zz{0%{opacity:0;transform:translate(0,0)}25%{opacity:.85}100%{opacity:0;transform:translate(9px,-16px)}}.sleep .bob{animation:breathe 4.8s ease-in-out infinite}.zz text{fill:var(--mute);font-weight:700;opacity:0;animation:zz 3.6s ease-in infinite}.zz text:nth-child(2){animation-delay:1.2s}.zz text:nth-child(3){animation-delay:2.4s}
 @keyframes flow{to{stroke-dashoffset:-36}}
 @keyframes ping{0%{transform:scale(.7);opacity:.9}100%{transform:scale(1.7);opacity:0}}
 @keyframes blink{96%{transform:scaleY(.15)}}
@@ -294,10 +294,10 @@ body:not(.resultsview) .resultsonly{display:none!important}body.resultsview .mai
 <aside class="side">
 <section class="card col floorcard"><div class="row"><h2>Team floor</h2><span class="row" style="gap:10px"><strong class="small" style="color:var(--accent)" id="fstate">–</strong><button class="btn" id="floorlockbtn" style="min-height:34px;padding:0 12px" aria-expanded="false">Lock in</button></span></div>
 <div id="floorlock" hidden><div class="small mute">Turn off manual orders and Halt so the team can work. Tap a length twice to lock in.</div><div class="group" id="floorpick" role="group" aria-label="Lock for"><button data-d="1">1 day</button><button data-d="7">7 days</button><button data-d="30">30 days</button></div><div class="small" id="floorlockmsg" role="status"></div></div>
-<div id="floor"><svg id="floorsvg" viewBox="0 0 300 190" role="img" aria-label="Team floor: the agent team and what each bot is doing. Bots that are on are lit; bots that are off are dim; moving bars mean a bot is working.">
+<div id="floor"><svg id="floorsvg" viewBox="0 0 300 190" role="img" aria-label="Team floor: the agent team and what each bot is doing. Bots that are on are lit; bots that are off are dim; moving bars mean a bot is working; sleeping bots mean this market is closed.">
 <g id="spokes" fill="none" stroke-width="2"></g>
 <g id="hubg" transform="translate(150 150)"><circle class="ping" r="20" fill="none" stroke-width="2" style="stroke:var(--accent)"/><circle r="18" style="fill:var(--glow);stroke:var(--accent)"/><text y="4" text-anchor="middle" font-size="12" font-weight="700" style="fill:var(--ink)" id="hub">BTC</text></g>
-<defs><g id="bot"><path d="M0 -22V-30" stroke-width="2" style="stroke:var(--accent)"/><circle cy="-32" r="3" style="fill:var(--accent)"/><rect x="-24" y="-22" width="48" height="40" rx="19" stroke-width="1.5" style="fill:var(--soft);stroke:var(--accent)"/><rect class="eye" x="-12" y="-10" width="7" height="10" rx="3.5" style="fill:var(--accent)"/><rect class="eye" x="5" y="-10" width="7" height="10" rx="3.5" style="fill:var(--accent)"/><path d="M-8 9H8" stroke-width="2" stroke-linecap="round" style="stroke:var(--mute)"/></g></defs>
+<defs><g id="bot"><path d="M0 -22V-30" stroke-width="2" style="stroke:var(--accent)"/><circle cy="-32" r="3" style="fill:var(--accent)"/><rect x="-24" y="-22" width="48" height="40" rx="19" stroke-width="1.5" style="fill:var(--soft);stroke:var(--accent)"/><rect class="eye" x="-12" y="-10" width="7" height="10" rx="3.5" style="fill:var(--accent)"/><rect class="eye" x="5" y="-10" width="7" height="10" rx="3.5" style="fill:var(--accent)"/><path d="M-8 9H8" stroke-width="2" stroke-linecap="round" style="stroke:var(--mute)"/></g><g id="botz"><path d="M0 -22V-30" stroke-width="2" style="stroke:var(--accent);opacity:.45"/><circle cy="-32" r="3" style="fill:var(--accent);opacity:.45"/><rect x="-24" y="-22" width="48" height="40" rx="19" stroke-width="1.5" style="fill:var(--soft);stroke:var(--accent)"/><path d="M-13 -5q3.5 3.5 7 0M6 -5q3.5 3.5 7 0" fill="none" stroke-width="2" stroke-linecap="round" style="stroke:var(--accent)"/><circle cy="9" r="2.2" fill="none" stroke-width="1.5" style="stroke:var(--mute)"/></g></defs>
 <g id="nodes"></g><g id="botrows"></g>
 </svg></div><div class="inset" id="activity">Connecting…</div><button id="halt">Halt all agents</button></section>
 <section class="team" id="team" aria-label="Agent team">
@@ -492,10 +492,11 @@ async function refresh(){
   const ys=s.candles.slice(-48).map(x=>x[4]);
   if(ys.length>1){const lo=Math.min(...ys),hi=Math.max(...ys);
     $('spark').innerHTML='<path fill="none" stroke-width="2" vector-effect="non-scaling-stroke" style="stroke:var(--accent)" d="M'+ys.map((y,i)=>i/(ys.length-1)*240+' '+(44-(y-lo)/((hi-lo)||1)*40)).join('L')+'"/>'}
-  $('floor').className=running?'run':'';
+  const sleeping=!halted&&s.open===false;if(sleepNow!==sleeping){sleepNow=sleeping;floorSig='';drawFloor()}
+  $('floor').className=sleeping?'sleep':running?'run':'';
   if(thinkNow!==!!s.thinking){thinkNow=!!s.thinking;drawFloor()}
   if(s.thinking)loadTeam();
-  set('fstate',halted?'Paused':s.ready&&!s.open?'Market closed':!running?'Waiting':s.thinking?'Thinking':'Watching');
+  set('fstate',halted?'Paused':s.open===false?'Market closed':!running?'Waiting':s.thinking?'Thinking':'Watching');
   set('activity',halted?'Team is halted':s.ready&&!s.open?'US stock market is closed. Orders wait for 9:30 am New York time.':!running?'Waiting for good prices':s.thinking?'The team is deciding':'The team is watching for the next 15-minute candle');
   $('rows').replaceChildren(...s.log.map(e=>{const tr=document.createElement('tr');
     [time(e.t),short(e.symbol||'BTC/USD'),e.action,e.price?(e.usd/e.price).toFixed(4):'–',e.price?px(e.price):'–',e.verdict,e.why].forEach((v,i)=>{const td=document.createElement('td');td.textContent=v;if(i===5)td.className=tone(e);tr.append(td)});
@@ -872,10 +873,11 @@ let crew=null;const openRows=new Set();
 const WORD={scout:'Scanning',news:'Reading',chart:'Reading',skeptic:'Doubting',lead:'Deciding',gate:'Checking',riskai:'Reviewing',journal:'Writing',coach:'Coaching'};
 let thinkNow=false,floorSig='';
 const spread=(c,i)=>c===1?150:c===2?100+i*100:c===3?80+i*70:70+i*(160/3);
+let sleepNow=false;   // the market on screen is closed: the bots nap
 function drawFloor(){
   if(!crew)return;const ag=crew.agents,live=a=>a.state==='on'||a.state==='locked';
   const anyBusy=ag.some(a=>a.busy),busy=a=>live(a)&&(a.busy||(a.id==='gate'&&thinkNow&&!anyBusy));
-  const sig=ag.map(a=>a.id+a.state+(busy(a)?1:0)).join();
+  const sig=(sleepNow?'z':'')+ag.map(a=>a.id+a.state+(busy(a)?1:0)).join();
   if(sig===floorSig)return;floorSig=sig;
   const on=ag.filter(live),n=on.length;let seats=[];
   if(n<=4){[['top',150],['side',262],['bottom',150],['side',38]].slice(0,n).forEach(q=>seats.push(q))}
@@ -887,13 +889,13 @@ function drawFloor(){
   const wide=n>4,tx0=wide?70:92,tx1=wide?230:208,nb=wide?5:7,TY=112,BY=192,cl=x=>Math.max(tx0+8,Math.min(tx1-8,x));
   let sp=`<rect x="${tx0}" y="${TY}" width="${tx1-tx0}" height="${BY-TY}" rx="18" stroke-width="1" style="fill:var(--soft);stroke:var(--line)"/>`,nd='',hasLow=false,hasSide=false;
   on.forEach((a,k)=>{
-    const [side,x]=seats[k],lvl=busy(a)?'busy':'idle',word=lvl==='busy'?(WORD[a.id]||'Working'):a.kind==='code'?'Ready':'Waiting';
+    const [side,x]=seats[k],lvl=busy(a)?'busy':'idle',word=lvl==='busy'?(WORD[a.id]||'Working'):sleepNow?'Asleep':a.kind==='code'?'Ready':'Waiting';
     const y=side==='top'?80:side==='bottom'?232:152,up=side==='top';let bars='',ln='';
     if(side==='bottom')hasLow=true;if(side==='side')hasSide=true;
     if(side==='top')ln=`M${x} ${y+12}L${cl(x)} ${TY}`;else if(side==='bottom')ln=`M${x} ${y-24}L${cl(x)} ${BY}`;else ln=x<150?`M${x+14} 152L${tx0} 152`:`M${x-14} 152L${tx1} 152`;
     sp+=`<path class="flow" d="${ln}" style="stroke:var(--accent)" stroke-width="2"/>`;
     for(let i=0;i<nb;i++)bars+=`<rect class="bar" x="${(-(nb*8-3)/2+i*8).toFixed(1)}" y="-10" width="5" height="20" rx="2.5" style="fill:var(--accent);animation-duration:${(lvl==='busy'?.7+((i*7+k*3)%5)*.15:2.6+((i*7+k*3)%5)*.4).toFixed(2)}s;animation-delay:-${(((i*3+k)%6)*.17).toFixed(2)}s"/>`;
-    nd+=`<g transform="translate(${x.toFixed(1)} ${y})"><g transform="scale(.6)"><g class="bob"><use href="#bot"/></g></g><text y="${up?-30:32}" text-anchor="middle" font-size="12" style="fill:var(--ink)">${SHORT[a.id]||a.name}</text><g class="lv-${lvl}" transform="translate(0 ${up?-48:48})">${bars}</g><text y="${up?-68:70}" text-anchor="middle" font-size="11" style="fill:var(--mute)">${word}</text></g>`});
+    nd+=`<g transform="translate(${x.toFixed(1)} ${y})"><g transform="scale(.6)"><g class="bob"><use href="${sleepNow?'#botz':'#bot'}"/></g>${sleepNow&&live(a)?'<g class="zz" transform="translate(16 -34)"><text font-size="10">z</text><text font-size="8" x="5" y="-4">z</text><text font-size="7" x="9" y="-8">z</text></g>':''}</g><text y="${up?-30:32}" text-anchor="middle" font-size="12" style="fill:var(--ink)">${SHORT[a.id]||a.name}</text><g class="lv-${lvl}" transform="translate(0 ${up?-48:48})">${bars}</g><text y="${up?-68:70}" text-anchor="middle" font-size="11" style="fill:var(--mute)">${word}</text></g>`});
   let h=hasLow?314:hasSide?240:210;
   const off=ag.filter(a=>!live(a)).map(a=>SHORT[a.id]||a.name);
   if(off.length){nd+=`<text x="14" y="${h+6}" font-size="11" style="fill:var(--mute)">Off · ${off.join(', ')}</text>`;h+=26}
