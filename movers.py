@@ -24,7 +24,11 @@ from desk import momentum_agent, us_market_open, STOCK_FEE
 
 SCREENER = "https://data.alpaca.markets/v1beta1/screener/stocks"
 BARS = "https://data.alpaca.markets/v2/stocks/bars"
-TOP, MIN_PRICE, STAKE, KEEP_DAYS = 8, 5.0, 2000.0, 10
+TOP, MIN_PRICE, STAKE, KEEP_DAYS = 30, 5.0, 2000.0, 10
+RISING_MIN = 0.10      # a rising gainer is kept from +10%; a fading one (up on the day, trending down) at any gain
+CONT_HOLD = 0.6        # still climbing: holding at least this share of yesterday's gain,
+CONT_ABOVE = 0.75      # above today's VWAP for this share of the 5-minute closes since 10:00,
+CONT_VOL, CONT_BARS = 200_000, 10   # and real trading: shares since the open, and 5-minute bars with trades
 THIN_VOLUME, THIN_BARS = 20_000, 6   # pre-market shares and 5-minute bars below which a pre-market price is called thin
 AFTER = 21 * 3600 + 15 * 60          # UTC: 4:15 pm New York in winter, 5:15 pm in summer; the session is over either way
 
@@ -71,12 +75,51 @@ def why_missed(sym, watched, ig, lacked, news, scout_first, scans, pick, yesterd
         if n == 0: out.append("No news in the 24 hours before the run, so the news pick and the breaking-news check had nothing to catch.")
         elif n == 1: out.append(f"One article before the run (\"{first[:90]}\"); the news pick needs 2 or more.")
         else: out.append(f"{n} articles before the run (first: \"{first[:90]}\"); the news pick runs only once, around 10 am.")
-    out.append("Among yesterday's gainers, so the morning and 10:30 checks looked at it." if sym in yesterday else
-               "Not among yesterday's gainers, so the morning and 10:30 checks couldn't see it.")
+    out.append("Among yesterday's gainers, so the morning check and the live still-climbing check looked at it." if sym in yesterday else
+               "Not among yesterday's gainers, so only live discovery's emerging test could find it.")
     if flag:
-        out.append(f"The early scanner flagged it at {hm(flag['t'])} at {flag['price']:.2f}, " + ("before the run started." if flag["t"] <= ig["t"] else "after the run started."))
+        out.append(f"Live discovery found it at {hm(flag['t'])} at {flag['price']:.2f}, " + ("before the run started" if flag["t"] <= ig["t"] else "after the run started")
+                   + (", and it went on the desk." if flag.get("added") else f" ({flag['note']})." if flag.get("note") else "."))
     elif ig["kind"] == "intraday":
-        out.append("Before the run, the early scanner's test " + ("would have passed, but no pass ran at that moment (passes are 15 minutes apart, 10:00 to 3:45)." if not lacked else "lacked: " + "; ".join(lacked) + "."))
+        out.append("Before the run, live discovery's emerging test " + ("would have passed, but no pass caught it (passes are 5 minutes apart, 10:00 to 3:30, and it only looks at the top 50 gainers and most active)." if not lacked else "lacked: " + "; ".join(lacked) + "."))
+    return out
+
+
+def trend(bars15, day):
+    """'rising' when the session closed above its open and its VWAP, else 'fading'; None without session bars. bars15: raw 15-minute bars."""
+    b = [x for x in premove.parse(bars15) if datetime.fromtimestamp(x["t"], timezone.utc).strftime("%Y-%m-%d") == day and us_market_open(x["t"] + 899)]
+    if len(b) < 4: return None
+    vol = sum(x["v"] for x in b)
+    vwap = sum((x["h"] + x["l"] + x["c"]) / 3 * x["v"] for x in b) / vol if vol else b[-1]["c"]
+    return "rising" if b[-1]["c"] > b[0]["o"] and b[-1]["c"] >= vwap else "fading"
+
+
+def climbing(r):
+    """'' when one of yesterday's gainers is still climbing today (see continuation()), else the first thing it lacks."""
+    if r["volume"] < CONT_VOL or r["bars"] < CONT_BARS: return "thin trading"
+    if r["last"] <= r["open"]: return "below today's open"
+    if r["last"] <= r["vwap"] or r["above"] < CONT_ABOVE: return "below VWAP"
+    if r["held"] < CONT_HOLD: return "gave back yesterday's gain"
+    return ""
+
+
+def climb_rows(rows, bars, start):
+    """Yesterday's gainers with today's session so far, from raw 5-minute bars: [{symbol, change, price, open, last, vwap,
+    above (share of closes since 10:00 above VWAP), held (share of yesterday's gain still held), volume, bars}]."""
+    out = []
+    for r in rows:
+        b = sorted((x for x in bars.get(r["symbol"], []) if all(isinstance(x.get(k), (int, float)) for k in "ohlcv") and "t" in x), key=lambda x: x["t"])
+        b = [x for x in b if datetime.fromisoformat(x["t"].replace("Z", "+00:00")).timestamp() >= start]
+        if not b or not r.get("price") or r.get("change", 0) <= 0: continue
+        pv = vol = 0.0; vw, ten = [], start + 1800
+        for x in b:
+            pv += (x["h"] + x["l"] + x["c"]) / 3 * x["v"]; vol += x["v"]
+            vw.append((datetime.fromisoformat(x["t"].replace("Z", "+00:00")).timestamp(), x["c"], pv / vol if vol else x["c"]))
+        late = [(c, v) for t, c, v in vw if t >= ten]
+        prev = r["price"] / (1 + r["change"])
+        out.append({"symbol": r["symbol"], "change": r["change"], "price": r["price"], "open": b[0]["o"], "last": b[-1]["c"], "vwap": round(vw[-1][2], 4),
+                    "above": round(sum(c > v for c, v in late) / len(late), 3) if late else 0.0,
+                    "held": round((b[-1]["c"] - prev) / (r["price"] - prev), 3), "volume": vol, "bars": len(b)})
     return out
 
 
@@ -186,14 +229,17 @@ class Missed:
             b = [x for x in b if isinstance(x.get("c"), (int, float))]
             if len(b) >= 2 and b[-1].get("t", "").startswith(day) and b[-1]["c"] >= MIN_PRICE and b[-2]["c"] > 0:
                 moves.append((b[-1]["c"] / b[-2]["c"] - 1, s, b[-1]["c"]))
-        top = [m for m in sorted(moves, reverse=True) if m[0] > 0][:TOP]
+        up = [m for m in sorted(moves, reverse=True) if m[0] > 0][:60]
+        if not up: return None
+        intraday = self.bars([s for _, s, _ in up], now - 8 * 86400, "15Min")
+        kind = {s: trend(intraday.get(s), day) for _, s, _ in up}
+        top = [m for m in up if (kind[m[1]] in ("rising", None) and m[0] >= RISING_MIN) or kind[m[1]] == "fading"][:TOP]   # no session bars: kept from +10%
         if not top: return None
-        intraday = self.bars([s for _, s, _ in top], now - 8 * 86400, "15Min")
         watched = {s for d in self.desks.values() for s in d.symbols}
         rows = []
         for change, s, price in top:
             b = sorted((datetime.fromisoformat(x["t"].replace("Z", "+00:00")).timestamp(), float(x["c"]), x.get("v")) for x in intraday.get(s, []) if "t" in x and "c" in x)
-            rows.append({"symbol": s, "change": round(change, 4), "price": price, "watched": s in watched,
+            rows.append({"symbol": s, "change": round(change, 4), "price": price, "watched": s in watched, "dir": kind[s],
                          "trend": simulate(momentum_agent, b, day), "spike": simulate(self.spike, b, day, extras=True)})
         prev = next((x for x in reversed(self.load().get("days", [])) if x["date"] < day), None)
         if prev:
@@ -252,26 +298,17 @@ class Missed:
         days = self.load().get("days", [])
         if not days or days[-1]["date"] >= clock.day(now): return []
         rows, start = days[-1]["rows"], clock.midnight(now) + 9.5 * 3600
-        bars = self.bars([r["symbol"] for r in rows], start, "5Min")
-        out = []
-        for r in rows:
-            b = sorted((x for x in bars.get(r["symbol"], []) if all(isinstance(x.get(k), (int, float)) for k in "ohlcv") and "t" in x), key=lambda x: x["t"])
-            b = [x for x in b if datetime.fromisoformat(x["t"].replace("Z", "+00:00")).timestamp() >= start]
-            if not b or not r.get("price") or r.get("change", 0) <= 0: continue
-            pv = vol = 0.0; vw, ten = [], start + 1800
-            for x in b:
-                pv += (x["h"] + x["l"] + x["c"]) / 3 * x["v"]; vol += x["v"]
-                vw.append((datetime.fromisoformat(x["t"].replace("Z", "+00:00")).timestamp(), x["c"], pv / vol if vol else x["c"]))
-            late = [(c, v) for t, c, v in vw if t >= ten]
-            prev = r["price"] / (1 + r["change"])
-            out.append({"symbol": r["symbol"], "change": r["change"], "price": r["price"], "open": b[0]["o"], "last": b[-1]["c"], "vwap": round(vw[-1][2], 4),
-                        "above": round(sum(c > v for c, v in late) / len(late), 3) if late else 0.0,
-                        "held": round((b[-1]["c"] - prev) / (r["price"] - prev), 3), "volume": vol, "bars": len(b)})
-        return out
+        return climb_rows(rows, self.bars([r["symbol"] for r in rows], start, "5Min"), start)
+
+    def yesterday(self, now=None):
+        """Yesterday's gainers (rising and fading) for today's live checks, or [] when the record is from today."""
+        now = now or self.now()
+        days = self.load().get("days", [])
+        return days[-1]["rows"] if days and days[-1]["date"] < clock.day(now) else []
 
     def mark_cont(self, day, syms):
         with self.lock:
-            d = self.load(); m = d.get("cont", {}); m[day] = list(syms); d["cont"] = dict(sorted(m.items())[-KEEP_DAYS:]); self.save(d)
+            d = self.load(); m = d.get("cont", {}); m[day] = sorted(set(m.get(day, [])) | set(syms)); d["cont"] = dict(sorted(m.items())[-KEEP_DAYS:]); self.save(d)
 
     def mark_picked(self, day, syms):
         with self.lock:

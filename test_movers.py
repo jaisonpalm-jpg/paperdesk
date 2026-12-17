@@ -53,7 +53,7 @@ class RunTests(unittest.TestCase):
             if "1Day" in url:
                 d = lambda c0, c1: [{"t": iso(OPEN - 86400), "c": c0}, {"t": iso(OPEN), "c": c1}]
                 return {"bars": {"LLY": d(800, 880), "PENY": d(2, 4), "NVDA": d(150, 147)}}
-            return {"bars": {"LLY": [{"t": iso(t), "c": c, "v": v} for t, c, v in session_bars(jump_at=8, jump=0.03, vol_x=6)]}}
+            return {"bars": {"LLY": [{"t": iso(t), "o": c, "h": c, "l": c, "c": c, "v": v} for t, c, v in session_bars(jump_at=8, jump=0.03, vol_x=6)]}}
         desks = {"stocks": Desk(":memory:", lambda c, h: {"action": "HOLD", "usd": 0, "why": "-"}, "t", ["SPY", "NVDA"])}
         return movers.Missed(Path(tempfile.mkdtemp()) / "m.json", get, {"k": "v"}, desks, log=lambda *a: None)
 
@@ -61,7 +61,7 @@ class RunTests(unittest.TestCase):
         m = self.make()
         self.assertIsNone(m.step(OPEN + 3600))                                              # still trading
         rec = m.step(AFTER); self.assertEqual([r["symbol"] for r in rec["rows"]], ["LLY"])   # PENY is under $5, NVDA fell, funds are skipped
-        r = rec["rows"][0]; self.assertAlmostEqual(r["change"], 0.1); self.assertFalse(r["watched"]); self.assertEqual(r["spike"]["trades"], 1)
+        r = rec["rows"][0]; self.assertAlmostEqual(r["change"], 0.1); self.assertIn(r["dir"], ("rising", "fading")); self.assertFalse(r["watched"]); self.assertEqual(r["spike"]["trades"], 1)
         n = len(self.calls); self.assertIsNone(m.step(AFTER + 600)); self.assertEqual(len(self.calls), n)
         v = m.view(); self.assertEqual(v["latest"]["date"], "2026-12-14"); self.assertEqual(v["ten"]["days"], 1)
 
@@ -72,6 +72,29 @@ class RunTests(unittest.TestCase):
     def test_weekends_and_missing_keys_do_nothing(self):
         m = self.make(); self.assertIsNone(m.step(AFTER - 2 * 86400))                       # Saturday
         m.auth = {}; self.assertIsNone(m.step(AFTER))
+
+
+class TrendTests(unittest.TestCase):
+    def bars(self, path):
+        return [{"t": iso(OPEN + 900 * i), "o": path(max(0, i - 1)), "h": path(i) + 0.1, "l": path(i) - 0.1, "c": path(i), "v": 1000} for i in range(26)]
+
+    def test_rising_and_fading(self):
+        self.assertEqual(movers.trend(self.bars(lambda i: 100 + i), "2026-12-14"), "rising")
+        self.assertEqual(movers.trend(self.bars(lambda i: 110 - i * 0.5), "2026-12-14"), "fading")      # opened strong, slid all day
+        self.assertIsNone(movers.trend([], "2026-12-14"))
+
+    def test_the_record_keeps_big_risers_and_any_fader(self):
+        rows = {"BIG": (0.15, lambda i: 100 + i), "SMALLUP": (0.04, lambda i: 100 + i * 0.2), "FADE": (0.03, lambda i: 110 - i * 0.5), "BIGFADE": (0.2, lambda i: 120 - i)}
+        def get(url, body=None, headers=None):
+            if "/movers" in url: return {"gainers": [{"symbol": s} for s in rows]}
+            if "most-actives" in url: return {"most_actives": []}
+            if "1Day" in url: return {"bars": {s: [{"t": iso(OPEN - 86400), "c": 100.0}, {"t": iso(OPEN), "c": 100 * (1 + ch)}] for s, (ch, _) in rows.items()}}
+            if "15Min" in url: return {"bars": {s: self.bars(p) for s, (_, p) in rows.items()}}
+            return {"bars": {}}
+        m = movers.Missed(Path(tempfile.mkdtemp()) / "m.json", get, {"k": "v"}, {}, log=lambda *a: None)
+        rec = m.run(AFTER)
+        got = {r["symbol"]: r["dir"] for r in rec["rows"]}
+        self.assertEqual(got, {"BIGFADE": "fading", "BIG": "rising", "FADE": "fading"})          # SMALLUP: rising but under 10%
 
 
 if __name__ == "__main__":

@@ -89,7 +89,7 @@ class AutopsyTests(unittest.TestCase):
         text = " ".join(run["why"])
         self.assertIn("Reached the Scout's list at 1:30 PM, after the run started", text)
         self.assertIn("One article before the run", text); self.assertIn("Not among yesterday's gainers", text)
-        self.assertIn("early scanner's test", text)
+        self.assertIn("live discovery's emerging test", text)
         self.assertEqual(gap["kind"], "gap"); self.assertIn("gap up", " ".join(gap["why"])); self.assertIn("Among yesterday's gainers", " ".join(gap["why"]))
         self.assertEqual(ctrl["symbols"], ["BUSY", "FLAT"]); self.assertEqual(ctrl["n"], 2)
         rec = {"date": "2026-12-15", "rows": rows, "trend": 0, "spike": 0, "control": ctrl}
@@ -115,11 +115,11 @@ class EarlyScannerTests(unittest.TestCase):
         self.now = OPEN + 1800; self.assertEqual(d.step(self.now), 0)                    # 10:00, the first pass: nothing yet
         flagged = None
         for k in range(1, 20):
-            self.now = OPEN + 1800 + 900 * k
+            self.now = OPEN + 1800 + 900 * k                                             # checked every 15 minutes here
             d.last = 0; d.step(self.now)
             if d.flags("2026-12-15"): flagged = d.flags("2026-12-15"); break
         self.assertIsNotNone(flagged); self.assertIn("RUN", flagged); self.assertNotIn("FLAT", flagged)
-        f = flagged["RUN"]; self.assertLess(f["t"], OPEN + 4 * 3600)
+        f = flagged["RUN"]; self.assertLess(f["t"], OPEN + 4 * 3600); self.assertEqual((f["kind"], f["added"], f["note"]), ("emerging", False, "log only"))
         d.score("2026-12-15", {"RUN": (12.0, 12.1)})
         s = d.summary(); self.assertEqual((s["n"], s["up"]), (1, 1)); self.assertGreater(s["avg"], 0)
 

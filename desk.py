@@ -1210,7 +1210,8 @@ def main():
     import movers
     missed = movers.Missed(STORE / "missed.json", get_json, keys, desks)
     import discover
-    missed.disc = discover.Discovery(STORE / "discover.json", get_json, keys, missed.bars, watched=lambda: {s for d in desks.values() for s in d.symbols})
+    missed.disc = discover.Discovery(STORE / "discover.json", get_json, keys, missed.bars, watched=lambda: {s for d in desks.values() for s in d.symbols},
+                                     yesterday=missed.yesterday)
     missed.picks = team.picks
 
     def extras_loop():
@@ -1225,6 +1226,7 @@ def main():
     autopilot = Autopilot(STORE / "autopilot.json", team, desks, team.news, add_market, remove_market, shadows, alerts.add, stocks=newspicks.Source(get_json, keys), popular=lambda: coins.popular(get_json))
     autopilot.copy_desks = list(copier.desks.values()); copier.adder = autopilot.add_coin
     autopilot.movers, autopilot.context = missed, cats.line
+    missed.disc.on_found = autopilot.discovered          # live discovery puts stocks on the desk; the team still decides any buy
 
     scalper = scalp_mod.Scalp(STORE / "scalp.json", get_json)
 

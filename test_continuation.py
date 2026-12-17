@@ -1,6 +1,7 @@
 import tempfile, unittest
 from pathlib import Path
 from unittest import mock
+import discover, movers
 from autopilot import Autopilot
 from desk import Desk, add_market, remove_market
 from test_autopilot import FakeTeam, FakeNews, market
@@ -41,21 +42,31 @@ class ContinuationTests(unittest.TestCase):
         self.assertGreater(r["RUN"]["above"], 0.9); self.assertAlmostEqual(r["RUN"]["held"], 1.3, 2)     # 12.60 vs a 10.00 -> 12.00 gain
         self.assertLess(r["FADE"]["held"], 0.6); self.assertEqual(r["THIN"]["volume"], 6500)
 
-    def test_adds_only_the_one_still_climbing_on_real_volume(self):
+    def test_still_climbing_test(self):
+        ap, _ = self.make()
+        why = {r["symbol"]: movers.climbing(r) for r in ap.movers.continuation(T1030)}
+        self.assertEqual(why["RUN"], ""); self.assertEqual(why["FADE"], "below today's open"); self.assertEqual(why["THIN"], "thin trading")
+
+    def test_live_discovery_adds_under_its_own_allowance_and_the_team_still_decides(self):
         ap, stocks = self.make()
         with mock.patch("desk.fetch_market", lambda sym: market(sym)):
-            self.assertIsNone(ap.continuation(T1030 - 3600))      # 9:31 is too early
-            self.assertEqual(ap.continuation(T1030), 1)
-            self.assertIsNone(ap.continuation(T1030 + 60))        # once a day
-        self.assertIn("RUN", stocks.symbols); self.assertNotIn("FADE", stocks.symbols); self.assertNotIn("THIN", stocks.symbols)
-        self.assertEqual(ap.movers.load()["cont"]["2026-12-15"], ["RUN"])
-        self.assertIn("still climbing", " ".join(e["text"] for e in ap.get("events", [])))
+            self.assertEqual(ap.discovered("RUN", "Live discovery: RUN still climbing", "climbing", T1030), "")
+            self.assertIn("RUN", stocks.symbols); self.assertIn("RUN", ap.get("first_look", {}))           # a decision once its candles are in
+            self.assertEqual(ap.movers.load()["cont"]["2026-12-15"], ["RUN"])
+            for i, s in enumerate(("AAA", "BBB", "CCC")): self.assertEqual(ap.discovered(s, "Live discovery: x", "emerging", T1030 + i), "")
+            self.assertIn("already added 4", ap.discovered("DDD", "Live discovery: x", "emerging", T1030 + 9))
+            self.assertEqual(ap.adds_today(T1030 + 10), 0)                    # the team's own allowance is untouched
+            self.assertEqual(ap.admit("EEE", "Scout pick", T1030 + 11), "")
+        ap.set_on("emerging", False); self.assertIn("setting is off", ap.discovered("FFF", "x", "emerging", T1030 + 20))
 
-    def test_none_climbing_says_why_and_the_setting_turns_it_off(self):
-        ap, stocks = self.make(); ap.movers.save({**ap.movers.load(), "days": [{**ap.movers.load()["days"][0], "rows": ROWS[1:3]}]})
-        self.assertEqual(ap.continuation(T1030), 0)
-        last = ap.get("events", [])[-1]["text"]; self.assertIn("none still climbing", last); self.assertIn("thin trading", last)
-        ap2, _ = self.make(); ap2.set_on("continue", False); self.assertIsNone(ap2.continuation(T1030))
+    def test_the_live_scanner_hands_yesterdays_climbers_to_the_autopilot(self):
+        ap, stocks = self.make(); got = []
+        d = discover.Discovery(Path(tempfile.mkdtemp()) / "d.json", lambda *a: {}, {}, ap.movers.bars, watched=lambda: set(stocks.symbols),
+                               yesterday=ap.movers.yesterday, on_found=lambda s, why, kind, now: got.append((s, kind)) or "", log=lambda *a: None)
+        d.universe = lambda: []
+        self.assertEqual(d.step(T1030), 2); self.assertEqual(got, [("RUN", "climbing")])                    # LLY is logged for scoring, not handed over
+        f = d.flags("2026-12-15"); self.assertTrue(f["RUN"]["added"]); self.assertEqual((f["LLY"]["added"], f["LLY"]["note"]), (False, "already on the desk"))
+        d.last = 0; self.assertEqual(d.step(T1030 + 300), 0)                                                # never flagged twice in a day
 
     def test_day_two_scores_the_1030_adds_from_1030(self):
         sess = [OPEN + 900 * i for i in range(26)]

@@ -19,6 +19,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
+import clock
 import scoreboard
 from fx import eastern as _eastern
 
@@ -42,17 +43,14 @@ MAX_COINS = 4           # coins the autopilot adds to the Crypto desk at once (f
 POPULAR_N = 2           # busiest coins added a day at most
 POPULAR_HOUR = 14       # UTC; the daily volume check
 RECAP_HOUR = 2          # UTC; 9 pm US Eastern in winter
-DEFAULTS = {"add": True, "react": True, "recap": True, "newspick": True, "coins": True, "morning": True, "continue": True}
+DEFAULTS = {"add": True, "react": True, "recap": True, "newspick": True, "coins": True, "morning": True, "climbing": True, "emerging": True}
 LABELS = {"add": "Approve Scout picks", "react": "Decide on breaking news", "recap": "Write a daily recap", "newspick": "Rotate in stocks from the news",
           "coins": "Add coins that followed traders and the market trade most",
           "morning": "Morning check of yesterday's biggest gainers",
-          "continue": "10:30 check: add yesterday's gainers still climbing"}
+          "emerging": "Live: add today's emerging movers (unusual volume, buyers, speeding up)",
+          "climbing": "Live: add yesterday's gainers still climbing"}
 MORNING_PICKS = 2       # at most this many of yesterday's gainers watched for the day
-CONT_FROM, CONT_TO = 10 * 60 + 30, 11 * 60   # New York minutes: the continuation check runs once in this window on weekdays
-CONT_PICKS = 2          # at most this many of yesterday's gainers added by it
-CONT_HOLD = 0.6         # still holding at least this share of yesterday's gain
-CONT_ABOVE = 0.75       # this share of the 5-minute closes since 10:00 above today's VWAP
-CONT_VOL, CONT_BARS = 200_000, 10   # real trading: shares since the open, and 5-minute bars with trades
+DISC_PER_DAY = 4        # stocks live discovery may add in 24 hours, apart from the team's other adds
 OPEN_WAIT = 1800        # a morning pick may not be bought in the first half hour of the session
 
 BIG = re.compile(r"\b(hack(ed|s)?|exploit(ed)?|breach|stolen|sec\b|lawsuit|sues?|sued|ban(s|ned)?|approv(e|es|ed|al)|reject(s|ed)?|etf|fed\b|fomc|cpi|inflation|rate (cut|hike)|"
@@ -150,7 +148,7 @@ class Autopilot:
                 "events": list(reversed(self.get("events", [])))[:12], "recaps": list(reversed(self.get("recaps", [])))[:7],
                 "team_markets": [m for m in self.get("team_markets", []) + self.get("coin_markets", []) if self.watching(m["symbol"])],
                 "core": self.core(), "core_size": len(CORE),
-                "limits": {"coins": MAX_COINS, "popular_day": POPULAR_N, "adds_day": MAX_ADDS_DAY, "team_markets": MAX_TEAM_MARKETS, "keep_days": KEEP_DAYS,
+                "limits": {"coins": MAX_COINS, "popular_day": POPULAR_N, "adds_day": MAX_ADDS_DAY, "discovery_day": DISC_PER_DAY, "team_markets": MAX_TEAM_MARKETS, "keep_days": KEEP_DAYS,
                            "react_gap_min": int(self.desks_react_gap() / 60), "react_day": self.desks_react_day()},
                 "ready": bool(self.team.configured() and self.team.is_on("lead"))}
 
@@ -176,7 +174,7 @@ class Autopilot:
                 self.event("dismiss", f"Let {sym} go: the Scout's pick was over {PICK_FRESH // 3600} hours old.", now)
                 continue
             if now - self.get("tried", {}).get(sym, 0) < RETRY: continue
-            if sum(1 for m in self.get("team_markets", []) if now - m["t"] < 86400) >= MAX_ADDS_DAY:
+            if self.adds_today(now) >= MAX_ADDS_DAY:
                 self.team.set_pick(sym, "dismissed", by="Team")
                 self.event("dismiss", f"Let {sym} go: the team already added {MAX_ADDS_DAY} markets today.", now)
                 continue
@@ -289,7 +287,7 @@ class Autopilot:
             if self.watching(sym):
                 self.desks["stocks"].put(pos_key("wait_until", sym), self.open_at(now) + OPEN_WAIT)
                 self.event("add", f"Morning check: {sym} is already watched; no buys before 10:00. {why}", now); continue
-            if sum(1 for m in self.get("team_markets", []) if now - m["t"] < 86400) >= MAX_ADDS_DAY:
+            if self.adds_today(now) >= MAX_ADDS_DAY:
                 self.event("dismiss", f"Morning check liked {sym}, but the team already added {MAX_ADDS_DAY} markets today.", now); continue
             mine = [m for m in self.get("team_markets", []) if self.watching(m["symbol"])]
             if len(mine) >= MAX_TEAM_MARKETS and not self.make_room(now):
@@ -305,55 +303,37 @@ class Autopilot:
         if not chosen: self.event("dismiss", f"Morning check: looked at {len(rows)} of yesterday's gainers and picked none.", now)
         return added
 
-    def continuation(self, now=None):
-        """Once each weekday between 10:30 and 11:00 Eastern, plain code: yesterday's gainers (not already watched) that are still climbing
-        go on the Stocks desk, at most two. Still climbing: above today's open and today's VWAP, above VWAP for most of the time since
-        10:00, holding most of yesterday's gain, on real volume. Watching only; the team decides any buy. Returns how many were added, or None."""
+    def discovered(self, sym, why, kind, now=None):
+        """Live discovery found sym ('emerging' today, or yesterday's gainer 'climbing'). Puts it on the Stocks desk to watch, under its own
+        daily allowance and the 8-at-once limit; the team still decides any buy with its usual entry signals and the risk gate.
+        Returns "" when it went on the desk (or was already watched), else why not."""
         now = now or time.time()
-        et = fx_eastern(now)
-        if not self.on("continue") or not self.movers or "stocks" not in self.desks: return None
-        if et.weekday() >= 5 or not (CONT_FROM <= et.hour * 60 + et.minute < CONT_TO): return None
-        today = et.strftime("%Y-%m-%d")
-        if self.get("cont_day", "") == today: return None
-        self.put("cont_day", today)
-        rows = self.movers.continuation(now)
-        if not rows:
-            self.event("dismiss", "10:30 check: no gainers from yesterday's session to look at.", now); return 0
-        fails, ok = {}, []
-        for r in rows:
-            if self.watching(r["symbol"]): continue
-            why = ("thin trading" if r["volume"] < CONT_VOL or r["bars"] < CONT_BARS else "below today's open" if r["last"] <= r["open"]
-                   else "below VWAP" if r["last"] <= r["vwap"] or r["above"] < CONT_ABOVE else "gave back yesterday's gain" if r["held"] < CONT_HOLD else "")
-            if why: fails[why] = fails.get(why, 0) + 1
-            else: ok.append(r)
-        ok.sort(key=lambda r: -(r["last"] / r["open"] - 1))
-        added = []
-        for r in ok[:CONT_PICKS]:
-            why = (f"10:30 check: {r['symbol']} still climbing after yesterday's {r['change'] * 100:+.1f}%: {(r['last'] / r['open'] - 1) * 100:+.1f}% from today's open"
-                   f", above VWAP {r['above'] * 100:.0f}% of the time since 10:00, holding {min(r['held'], 9.99) * 100:.0f}% of yesterday's gain, {r['volume']:,.0f} shares.")
-            err = self.admit(r["symbol"], why, now)
-            if err: self.event("skip", f"10:30 check liked {r['symbol']}, but {err}.", now); continue
-            added.append(r["symbol"]); self.say("Still climbing: " + r["symbol"], why, now)
-        self.movers.mark_cont(today, added)
-        if not added:
-            seen = sum(fails.values()) + len(ok)
-            self.event("dismiss", f"10:30 check: looked at {seen} of yesterday's gainers, none still climbing" +
-                       (" (" + ", ".join(f"{n} {k}" for k, n in sorted(fails.items(), key=lambda kv: -kv[1])) + ")." if fails else "."), now)
-        return len(added)
+        if not self.on(kind): return "that live discovery setting is off"
+        err = self.admit(sym, why, now, src="discovery")
+        if err: return err
+        self.say(("Emerging: " if kind == "emerging" else "Still climbing: ") + sym, why.replace("Live discovery: ", ""), now)
+        if kind == "climbing" and self.movers: self.movers.mark_cont(clock.day(now), [sym])
+        return ""
 
-    def admit(self, sym, why, now=None, wait_open=False):
+    def adds_today(self, now, src=None):
+        """Team adds in the last 24 hours: live discovery's (src='discovery') or everything else's."""
+        return sum(1 for m in self.get("team_markets", []) if now - m["t"] < 86400 and (m.get("src") == "discovery") == (src == "discovery"))
+
+    def admit(self, sym, why, now=None, wait_open=False, src=None):
         """Put a stock on the stock desk as a team-added market, under the usual limits. Returns "" when added or already watched, else why not."""
         now = now or time.time()
         if "stocks" not in self.desks: return "there is no stock desk"
         if self.watching(sym): return ""
-        if sum(1 for m in self.get("team_markets", []) if now - m["t"] < 86400) >= MAX_ADDS_DAY: return f"the team already added {MAX_ADDS_DAY} markets today"
+        cap = DISC_PER_DAY if src == "discovery" else MAX_ADDS_DAY
+        if self.adds_today(now, src) >= cap: return f"{'live discovery' if src == 'discovery' else 'the team'} already added {cap} stocks today"
         mine = [m for m in self.get("team_markets", []) if self.watching(m["symbol"])]
         if len(mine) >= MAX_TEAM_MARKETS and not self.make_room(now): return "every team-added market holds a position"
         err = self.add_market(self.desks, sym)
         if err: return err.rstrip(".")
         if wait_open: self.desks["stocks"].put(pos_key("wait_until", sym), self.open_at(now) + OPEN_WAIT)
-        tm = self.get("team_markets", []); tm.append({"symbol": sym, "t": now, "why": why[:200]}); self.put("team_markets", tm[-20:])
-        self.event("add", f"Added {sym}: {why[:160]}", now)
+        tm = self.get("team_markets", []); tm.append({"symbol": sym, "t": now, "why": why[:200], **({"src": src} if src else {})}); self.put("team_markets", tm[-20:])
+        fl = dict(self.get("first_look", {})); fl[sym] = {"t": now, "why": why[:200]}; self.put("first_look", fl)    # a decision as soon as its candles are in
+        self.event("add", f"Added {sym}: {why[:200]}", now)
         return ""
 
     @staticmethod
@@ -488,7 +468,7 @@ class Autopilot:
             msg = f"Swapped {weakest} (moving {moves[weakest]['range5']:.1%} a day) for {pick} (moving {cand['range5']:.1%}) from the news. {why}"
             self.event("add", msg, now); self.say(f"Team swapped {weakest} for {pick}", msg, now); return "swap"
         mine = [m for m in self.get("team_markets", []) if self.watching(m["symbol"])]
-        if len(mine) >= MAX_TEAM_MARKETS or sum(1 for m in self.get("team_markets", []) if now - m["t"] < 86400) >= MAX_ADDS_DAY:
+        if len(mine) >= MAX_TEAM_MARKETS or self.adds_today(now) >= MAX_ADDS_DAY:
             self.event("skip", f"News pick {pick}: every core stock is still moving and the team-added list is full, so nothing changed.", now); return "none"
         err = self.add_market(self.desks, pick)
         if err: self.event("skip", f"Could not add {pick}: {err}", now); return "none"
@@ -572,6 +552,6 @@ class Autopilot:
 
     def step(self, now=None):
         """One pass of everything; the background loop calls this every minute. A failure in one part never stops the others."""
-        for part in (self.seed_core, self.review_picks, self.first_look, self.prune, self.prune_coins, self.popular_coins, self.morning, self.continuation, self.news_pick, self.react, self.recap):
+        for part in (self.seed_core, self.review_picks, self.first_look, self.prune, self.prune_coins, self.popular_coins, self.morning, self.news_pick, self.react, self.recap):
             try: part(now)
             except Exception as e: self.log(f"Autopilot problem: {part.__name__}: {type(e).__name__} {e}")
