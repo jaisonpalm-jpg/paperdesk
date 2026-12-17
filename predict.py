@@ -933,20 +933,33 @@ class Predict:
     def tsa_step(self, now):
         """Weekly TSA markets: bet when the days already published plus estimates for the rest beat the price in both readings of the rules."""
         st = self.tsa_state()
-        if not st["on"] or st["n"] >= tsa.PER_DAY or not self.tsa or not self.tsa.counts: return 0
+        say = lambda **k: setattr(self, "tsa_note", {"at": now, **k})
+        if not st["on"]: say(state="off"); return 0
+        if st["n"] >= tsa.PER_DAY: say(state="cap"); return 0
+        if not self.tsa or not self.tsa.counts: say(state="loading"); return 0
         with self.lock: quick = [m for m in self.qfeed if m.get("group") == "weekly"]
-        if not quick or now - self.qat.get("weekly", 0) > QSTALE_BY["weekly"]: return 0
+        if not quick or now - self.qat.get("weekly", 0) > QSTALE_BY["weekly"]: say(state="nomarkets"); return 0
         opened = self.book.bets("open")
         mine, held, placed = [b for b in opened if str(b.get("why", "")).startswith("TSA:")], {b["market"] for b in opened}, 0
+        reasons, info, best, skipped = {}, {}, None, 0
         for m in quick:
-            if len(mine) + placed >= tsa.MAX_OPEN or st["n"] >= tsa.PER_DAY: break
-            if m["id"] in held or m["id"] in st["seen"]: continue
-            call = tsa.decide(m, self.tsa.counts, QFEE, cal=self.tsa.cal)
-            if not call: continue
+            if len(mine) + placed >= tsa.MAX_OPEN:
+                say(state="full", open=len(mine) + placed); break
+            if st["n"] >= tsa.PER_DAY: break
+            if m["id"] in held or m["id"] in st["seen"]: skipped += 1; continue
+            why = {}
+            call = tsa.decide(m, self.tsa.counts, QFEE, cal=self.tsa.cal, why=why)
+            if not call:
+                r = why.get("reason", "other"); reasons[r] = reasons.get(r, 0) + 1
+                if not info and "known" in why: info = {k: why[k] for k in ("end", "known", "need", "next", "holiday") if k in why}
+                if r == "edge" and (best is None or why["edge"] > best): best, info["need_edge"] = why["edge"], why["need_edge"]
+                continue
             side, fair, edge, known = call
             r = self.book.buy(m, side, tsa.STAKE, now, True, f"TSA: {known} of 7 days published; {fair:.0%} chance of {side.lower()} in both readings of which days count, vs {m['yes']:.0%} yes in the market")
             st["seen"].append(m["id"])
             if r.get("verdict") == "Filled on paper": st["n"] += 1; placed += 1; self.detail(r["id"], side, fair, edge, m["end"] - now)
+        if not (getattr(self, "tsa_note", None) or {}).get("at") == now or placed:
+            say(state="checked", markets=len(quick), skipped=skipped, placed=placed, reasons=reasons, best=best, **info)
         self.book.put("tsarule", st)
         return placed
 
@@ -996,7 +1009,7 @@ class Predict:
     def tsa_status(self):
         st, d = self.tsa_state(), self.tsa
         return {"on": st["on"], "n": st["n"], "max": tsa.PER_DAY, "stake": tsa.STAKE, "ready": bool(d and d.counts), "latest": d.latest() if d else None,
-                "error": d.error if d else "", "record": self.rule_record("TSA"), "backtest": self.tsa_backtest()}
+                "error": d.error if d else "", "record": self.rule_record("TSA"), "backtest": self.tsa_backtest(), "note": getattr(self, "tsa_note", None)}
 
     def tsa_backtest(self):
         c = self.tsa.cal if self.tsa else None

@@ -196,27 +196,34 @@ def is_holiday_week(end):
     return any(holiday_of(end - timedelta(days=i)) for i in range(7))
 
 
-def decide(m, counts, fee, params=None, cal=None):
+def decide(m, counts, fee, params=None, cal=None, why=None):
     """(side, fair, edge, note) when both readings beat the price by MIN_EDGE after the fee, else None.
     With a backtest (cal): no bet before its fewest reliable published days, none at all if no number of days was reliable,
     and none in a holiday week unless holiday weeks tested as reliable. Without one: at least 3 days, and no holiday weeks."""
     p = params or {}
     end, strike = week_end(m["id"]), m.get("strike")
-    if not end or not strike: return None
+    note = (lambda **k: why.update(k)) if why is not None else (lambda **k: None)
+    if not end or not strike: note(reason="unreadable"); return None
     strike = strike * 1e6 if strike < 100 else strike     # Kalshi may quote the threshold in millions
     c = chance_above(counts, strike, end, m.get("expires"), cal)
-    if not c: return None
+    if not c: note(reason="data", end=end.isoformat()); return None
     lo, hi, known = c
+    need = (cal.get("min_known") if cal else 3)
+    nxt = next((published(d) for d in (end - timedelta(days=6 - i) for i in range(7)) if d not in counts), None)
+    note(end=end.isoformat(), known=known, need=need, next=nxt, holiday=is_holiday_week(end))
     if cal:
-        if cal.get("min_known") is None or known < cal["min_known"]: return None
-        if is_holiday_week(end) and not cal.get("holiday_ok", {}).get(str(known)): return None
-    elif known < 3 or is_holiday_week(end): return None
+        if cal.get("min_known") is None: note(reason="unreliable"); return None
+        if known < cal["min_known"]: note(reason="days"); return None
+        if is_holiday_week(end) and not cal.get("holiday_ok", {}).get(str(known)): note(reason="holiday"); return None
+    elif known < 3: note(reason="days"); return None
+    elif is_holiday_week(end): note(reason="holiday"); return None
     b = p.get("blend", BLEND)                              # lean toward the market's price, as the temperature rule does
     lo, hi = (1 - b) * lo + b * m["yes"], (1 - b) * hi + b * m["yes"]
     edge_need, floor = p.get("min_edge", MIN_EDGE), p.get("min_price", MIN_PRICE)
     yes_cost, no_cost = m["ask"] / (1 - fee), (1 - m["bid"]) / (1 - fee)
     if lo - yes_cost >= edge_need and m["ask"] >= floor: return "YES", lo, lo - yes_cost, known
     if (1 - hi) - no_cost >= edge_need and 1 - m["bid"] >= floor: return "NO", 1 - hi, (1 - hi) - no_cost, known
+    note(reason="edge", edge=max(lo - yes_cost, (1 - hi) - no_cost), need_edge=edge_need)
     return None
 
 

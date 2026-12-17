@@ -73,6 +73,18 @@ class CalibratedDecideTests(unittest.TestCase):
         self.assertIsNone(tsa.decide(m, counts, 0.035, cal=self.cal()))
         self.assertIsNotNone(tsa.decide(m, counts, 0.035, cal=self.cal(hol_ok=True)))
 
+    def test_says_why_it_passed(self):
+        counts = history(date(2026, 10, 13))                                                # Mon-Tue known
+        why = {}; self.assertIsNone(tsa.decide(mkt(2.15, .60, .64), counts, 0.035, cal=self.cal(3), why=why))
+        self.assertEqual((why["reason"], why["known"], why["need"]), ("days", 2, 3))
+        self.assertEqual(why["next"], tsa.published(date(2026, 10, 14)))                   # Wednesday's number comes next
+        counts = history(date(2026, 10, 14)); mean = sum(WEEKDAY_SHAPE) / 7 * 1.03
+        why = {}; self.assertIsNone(tsa.decide(mkt(round(mean, 2), .48, .52), counts, 0.035, cal=self.cal(3), why=why))
+        self.assertEqual(why["reason"], "edge"); self.assertLess(why["edge"], why["need_edge"])
+        sun = date(2026, 12, 20); m = {**mkt(2.15, .60, .64), "id": "K:KXTSAW-26DEC20-A2.15"}
+        why = {}; tsa.decide(m, history(date(2026, 12, 17)), 0.035, cal=self.cal(), why=why)
+        self.assertEqual(why["reason"], "holiday"); self.assertTrue(why["holiday"])
+
 
 if __name__ == "__main__":
     unittest.main()
