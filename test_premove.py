@@ -100,25 +100,25 @@ class AutopsyTests(unittest.TestCase):
 
 class EarlyScannerTests(unittest.TestCase):
     def test_flags_once_on_a_pass_and_scores_after_the_close(self):
-        five = {"RUN": runner(), "FLAT": flat()}
+        five = {"RUN": runner(), "FLAT": flat(), "CHEAP": [{**b, **{k: b[k] / 20 for k in "ohlc"}} for b in runner()]}
         def get(url, body=None, headers=None):
             if "movers" in url: return {"gainers": [{"symbol": "RUN", "price": 10.5}, {"symbol": "PENY", "price": 0.5}]}
-            if "most-actives" in url: return {"most_actives": [{"symbol": "FLAT", "price": 50}, {"symbol": "SPY", "price": 600}]}
-            if "timeframe=1Day" in url: return {"bars": {"RUN": daily(10.0, 20000), "FLAT": daily(50.0)}}
+            if "most-actives" in url: return {"most_actives": [{"symbol": "FLAT"}, {"symbol": "SPY"}, {"symbol": "CHEAP"}]}
+            if "timeframe=1Day" in url: return {"bars": {"RUN": daily(10.0, 20000), "FLAT": daily(50.0), "CHEAP": daily(0.5, 20000)}}
             if "timeframe=5Min" in url:
                 upto = datetime.fromisoformat(url.split("start=")[1].split("&")[0].replace("%3A", ":").replace("Z", "+00:00")).timestamp()
                 return {"bars": {s: [b for b in v if datetime.fromisoformat(b["t"].replace("Z", "+00:00")).timestamp() + 300 <= self.now] for s, v in five.items()}}
             return {}
         bars = lambda syms, start, tf: movers.Missed.bars(type("M", (), {"get_json": staticmethod(get), "auth": {}})(), syms, start, tf)
         d = discover.Discovery(Path(tempfile.mkdtemp()) / "d.json", get, {}, bars, log=lambda *a: None)
-        self.assertEqual(d.universe(), ["FLAT", "RUN"])                                  # no penny stocks, no funds
+        self.assertEqual(d.universe(), ["CHEAP", "FLAT", "RUN"])                         # no funds; the most-active list carries no price
         self.now = OPEN + 1800; self.assertEqual(d.step(self.now), 0)                    # 10:00, the first pass: nothing yet
         flagged = None
         for k in range(1, 20):
             self.now = OPEN + 1800 + 900 * k                                             # checked every 15 minutes here
             d.last = 0; d.step(self.now)
             if d.flags("2026-12-15"): flagged = d.flags("2026-12-15"); break
-        self.assertIsNotNone(flagged); self.assertIn("RUN", flagged); self.assertNotIn("FLAT", flagged)
+        self.assertIsNotNone(flagged); self.assertIn("RUN", flagged); self.assertNotIn("FLAT", flagged); self.assertNotIn("CHEAP", flagged)   # same pattern, under $5
         f = flagged["RUN"]; self.assertLess(f["t"], OPEN + 4 * 3600); self.assertEqual((f["kind"], f["added"], f["note"]), ("emerging", False, "log only"))
         d.score("2026-12-15", {"RUN": (12.0, 12.1)})
         s = d.summary(); self.assertEqual((s["n"], s["up"]), (1, 1)); self.assertGreater(s["avg"], 0)

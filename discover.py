@@ -101,6 +101,7 @@ class Discovery:
         for s in syms:
             if s in done: continue
             m = premove.measure(premove.parse(raw.get(s)), now, open_t, adv.get(s))
+            if not m or m["price"] < MIN_PRICE: continue          # the most-active list has no price: the $5 floor is checked here
             if premove.early(m)[0]:
                 found.append(("emerging", s, m["price"], m, f"{s} emerging: up {m['move_open'] * 100:+.1f}% from the open on {m['rvol']:.1f}x normal volume, "
                               f"money flow {m['cmf']:+.2f}, {m['upvol'] * 100:.0f}% of the last 30 minutes' volume in up bars, speeding up.", -m["rvol"]))
