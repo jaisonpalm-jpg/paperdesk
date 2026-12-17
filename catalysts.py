@@ -20,6 +20,9 @@ import news as news_mod
 TICKERS = "https://www.sec.gov/files/company_tickers.json"
 SUBMISSIONS = "https://data.sec.gov/submissions/CIK{:010d}.json"
 FINNHUB = "https://finnhub.io/api/v1/calendar/earnings"
+RECS = "https://finnhub.io/api/v1/stock/recommendation"
+GRADES = "https://finnhub.io/api/v1/stock/upgrade-downgrade"
+RECS_EVERY, GRADES_EVERY, GRADE_DAYS = 12 * 3600, 3 * 3600, 7
 EARN_EVERY, FILE_EVERY, MAP_EVERY = 6 * 3600, 1800, 86400
 FILED_DAYS, EARN_DAYS = 3, 14
 INSIDER_DAYS, INSIDER_MAX = 30, 15         # Form 4s looked at per company: the last 30 days, at most 15
@@ -43,6 +46,7 @@ class Catalysts:
     def __init__(self, get_json, env, now=time.time, log=print, get_raw=None):
         self.get_json, self.env, self.now, self.log = get_json, env, now, log
         self.get_raw = get_raw          # (url, headers) -> bytes, for Form 4 XML; None turns insider buying off
+        self.grades_off = False         # set when Finnhub refuses upgrades/downgrades (a paid feature)
         self.cache, self.lock, self.warned = {}, threading.Lock(), set()
 
     def ua(self):
@@ -71,6 +75,57 @@ class Catalysts:
             rows = sorted((r for r in rows if r.get("symbol") == sym and r.get("date")), key=lambda r: r["date"])
             return rows[0] if rows else {}
         return self.cached(("earnings", sym), EARN_EVERY, get)
+
+    # --- analysts (Finnhub) ---
+    def analysts(self, sym):
+        """The two latest monthly recommendation counts, newest first, or None."""
+        key = self.env.get("FINNHUB_API_KEY")
+        if not key: return None
+        def get():
+            rows = self.get_json(RECS + f"?symbol={sym}", None, {"X-Finnhub-Token": key}) or []
+            return sorted((r for r in rows if isinstance(r, dict) and r.get("period")), key=lambda r: r["period"], reverse=True)[:2]
+        return self.cached(("recs", sym), RECS_EVERY, get)
+
+    def grades(self, sym):
+        """Upgrades and downgrades in the last GRADE_DAYS, or None. If Finnhub refuses (a paid feature), it is not asked again."""
+        key = self.env.get("FINNHUB_API_KEY")
+        if not key or self.grades_off: return None
+        def get():
+            now = self.now()
+            try:
+                rows = self.get_json(GRADES + f"?symbol={sym}&from={day(now - GRADE_DAYS * 86400)}&to={day(now)}", None, {"X-Finnhub-Token": key})
+            except Exception as e:
+                if getattr(e, "code", None) in (401, 403):
+                    self.grades_off = True; self.log("Catalyst note: Finnhub's upgrades and downgrades need a paid plan; using recommendation counts only.")
+                    return None
+                raise
+            if isinstance(rows, dict) and rows.get("error"):
+                self.grades_off = True; self.log(f"Catalyst note: Finnhub upgrades and downgrades unavailable ({str(rows["error"])[:80]}).")
+                return None
+            return [r for r in (rows or []) if isinstance(r, dict)][:5]
+        return self.cached(("grades", sym), GRADES_EVERY, get)
+
+    def analyst_note(self, sym):
+        parts = []
+        try: recs = self.analysts(sym)
+        except Exception: recs = None
+        if recs:
+            r = recs[0]
+            buy, hold, sell = (r.get("strongBuy", 0) or 0) + (r.get("buy", 0) or 0), r.get("hold", 0) or 0, (r.get("sell", 0) or 0) + (r.get("strongSell", 0) or 0)
+            text = f"Analysts ({str(r['period'])[:7]}): {buy} buy ({r.get('strongBuy', 0) or 0} strong), {hold} hold, {sell} sell"
+            if len(recs) > 1:
+                p = recs[1]
+                pb, ph, ps = (p.get("strongBuy", 0) or 0) + (p.get("buy", 0) or 0), p.get("hold", 0) or 0, (p.get("sell", 0) or 0) + (p.get("strongSell", 0) or 0)
+                text += f"; the month before {pb} buy, {ph} hold, {ps} sell"
+            parts.append(text)
+        try: g = self.grades(sym)
+        except Exception: g = None
+        if g:
+            words = {"up": "upgraded", "down": "downgraded", "init": "started coverage", "main": "kept", "reit": "reiterated"}
+            parts.append("This week: " + "; ".join(f"{str(x.get('company', 'an analyst'))[:30]} {words.get(x.get('action'), str(x.get('action', '')))}"
+                                                   + (f" from {x['fromGrade']}" if x.get("fromGrade") and x.get("action") in ("up", "down") else "")
+                                                   + (f" to {x['toGrade']}" if x.get("toGrade") else "") for x in g[:3]))
+        return ". ".join(parts)
 
     # --- SEC filings ---
     def cik(self, sym):
@@ -161,6 +216,8 @@ class Catalysts:
             else:
                 parts.append(f"no SEC 8-K filings in the last {FILED_DAYS} days")
         note = self.insider_note(sym)
+        if note: parts.append(note)
+        note = self.analyst_note(sym)
         if note: parts.append(note)
         return (". ".join(parts) + ".") if parts else ""
 
