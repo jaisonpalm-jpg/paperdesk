@@ -22,6 +22,7 @@ import copytrade
 import newspicks
 import tsa as tsa_mod
 import journalrecap
+import scalp as scalp_mod
 from autopilot import Autopilot
 import clock
 import afd
@@ -670,7 +671,7 @@ def remove_market(desks, text):
     return ""
 
 
-def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, alerts=None, replays=None, leaders=None, feed=None, predict=None, shadows=None, lock=None, autopilot=None, spikes=None, missed=None, dips=None, shorts=None, copier=None, audit=None, micro=None, trial=None, heat=None, tshort=None, scout=None, jrecap=None):
+def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, alerts=None, replays=None, leaders=None, feed=None, predict=None, shadows=None, lock=None, autopilot=None, spikes=None, missed=None, dips=None, shorts=None, copier=None, audit=None, micro=None, trial=None, heat=None, tshort=None, scout=None, jrecap=None, scalper=None):
     desks = desks if isinstance(desks, dict) else {"crypto": desks}  # name -> Desk; the first is the default page
     secret = hashlib.sha256(("desk|" + (os.environ.get("SESSION_SECRET") or password or "")).encode()).digest()
     fails = {}  # client address -> times of recent wrong passwords
@@ -779,6 +780,8 @@ def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, a
             elif self.path == "/api/heatmap" and heat:
                 added = {m["symbol"] for m in (autopilot.get("team_markets", []) + autopilot.get("coin_markets", []))} if autopilot else set()
                 self.send(200, json.dumps(heat.tiles(desks, added)).encode())
+            elif self.path == "/api/scalp" and scalper:
+                self.send(200, json.dumps(scalper.view()).encode())
             elif self.path == "/api/journalrecap" and jrecap:
                 self.send(200, json.dumps(jrecap.view()).encode())
             elif self.path == "/api/shortscout" and scout:
@@ -836,6 +839,14 @@ def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, a
                 return self.lock_post()
             if self.path == "/api/autopilot" and autopilot:
                 return self.autopilot_post()
+            if self.path == "/api/scalp" and scalper:
+                try:
+                    size = int(self.headers.get("Content-Length", 0))
+                    body = json.loads(self.rfile.read(size)) if 0 < size <= 200 else {}
+                    if not isinstance(body, dict) or "on" not in body: raise ValueError
+                except ValueError: return self.send(400, b'{"error":"Bad request."}')
+                scalper.set_on(bool(body["on"]))
+                return self.send(200, json.dumps({"error": "", **scalper.view()}).encode())
             if self.path == "/api/journalrecap" and jrecap:
                 try: r = jrecap.write()
                 except Exception as e: return self.send(200, json.dumps({"error": f"The recap did not run: {type(e).__name__}"}).encode())
@@ -1210,9 +1221,21 @@ def main():
     autopilot.copy_desks = list(copier.desks.values()); copier.adder = autopilot.add_coin
     autopilot.movers, autopilot.context = missed, cats.line
 
+    scalper = scalp_mod.Scalp(STORE / "scalp.json", get_json)
+
+    def scalp_loop():
+        """The code-only BTC scalp test: one Hyperliquid order-book read every 2 seconds."""
+        time.sleep(30)
+        while True:
+            t = time.time()
+            try: scalper.poll(t)
+            except Exception as e: print(f"Scalp test problem: {type(e).__name__} {e}")
+            time.sleep(max(0.2, scalp_mod.EVERY - (time.time() - t)))
+
+    threading.Thread(target=scalp_loop, daemon=True).start()
     names = {"crypto": "Crypto desk", "stocks": "Stocks desk", "forex": "Forex desk"}
     jrecap = journalrecap.Recap(STORE / "journal_recap.json",
-                                lambda: {**{names.get(k, k.title()): d for k, d in desks.items()}, "Team shorts": tshort, "Copy longs": copier.desks["long"], "Copy shorts": copier.desks["short"]},
+                                lambda: {**{names.get(k, k.title()): d for k, d in desks.items()}, "Team shorts": tshort, "Copy longs": copier.desks["long"], "Copy shorts": copier.desks["short"], "BTC scalp test": scalper},
                                 lambda: predict.book.calendar() if predict else [], team)
 
     def autopilot_loop():
@@ -1243,7 +1266,7 @@ def main():
             time.sleep(60)
 
     threading.Thread(target=micro_loop, daemon=True).start()
-    serve(desks, port, watch, password, host, team, alerts, replays, Leaders(STORE / "leaders.json"), feed, predict, shadows, Lock(STORE / "lockin.json"), autopilot, spikes, missed, dips, shorts, copier, audit, micro, trial, heat, tshort, scout, jrecap).serve_forever()
+    serve(desks, port, watch, password, host, team, alerts, replays, Leaders(STORE / "leaders.json"), feed, predict, shadows, Lock(STORE / "lockin.json"), autopilot, spikes, missed, dips, shorts, copier, audit, micro, trial, heat, tshort, scout, jrecap, scalper).serve_forever()
 
 
 if __name__ == "__main__":

@@ -290,6 +290,9 @@ body:not(.resultsview) .resultsonly{display:none!important}body.resultsview .mai
 <h3 class="subh">Micro futures</h3>
 <div class="small mute" id="micronote">A separate $10,000 paper account trading one micro contract at a time on the trend rule's signals. There is no free licensed futures feed, so each contract is priced from the fund that tracks the same market (SPY for MES, QQQ for MNQ, DIA for MYM, GLD for MGC); dollar figures are close, not exact. Stock hours only, flat by 3:55 pm, a 1% stop, margin roughly at exchange levels (brokers vary) with at most half the account in use. "Same in fund" scores the same trades in the plain fund at $2,000 a trade, to show what the leverage did.</div>
 <div class="rscroll"><table class="rtable" id="microtable"></table></div><div class="small" id="microverdict" role="status"></div>
+<h3 class="subh">BTC scalp test</h3>
+<div class="small mute" id="scalpnote"></div><div class="row" id="scalprow"></div>
+<div class="rscroll"><table class="rtable" id="scalptable"></table></div><div class="small" id="scalpverdict" role="status"></div><div id="scalprecent" class="col"></div>
 <h3 class="subh">Model test</h3>
 <div class="small mute">Other AI models get the Desk Lead's exact question on a sample of live decisions; their answers are never traded, only scored four hours later, next to the live DeepSeek Desk Lead on the same decisions. "Paper" counts each buy as $1,000 held four hours after costs. The record earns authority: observer, then adviser (vote x0.5), co-lead (x1), lead (x2), one rung a week at most, each needing more evidence, a profit that is not luck, most weeks ahead, drawdowns no worse than DeepSeek's, and beating DeepSeek on the same decisions. A model drops as soon as it stops qualifying. Promoted models vote on every live decision; the risk gate and limits never change.</div>
 <div class="rscroll"><table class="rtable" id="trialtable"></table></div><div class="small" id="trialverdict" role="status"></div><div class="row" id="trialrow"></div></section>
@@ -1079,6 +1082,7 @@ async function loadScore(){try{const r=await fetch('api/scoreboard?d='+encodeURI
   try{const r=await fetch('api/quickscore');if(r.ok)renderQScore(await r.json())}catch(e){}
   try{const r=await fetch('api/missed');if(r.ok){const o=await r.json();renderMissed(o);renderDay2(o)}}catch(e){}
   try{const r=await fetch('api/micro');if(r.ok)renderMicro(await r.json())}catch(e){}
+  try{const r=await fetch('api/scalp');if(r.ok)renderScalp(await r.json())}catch(e){}
   try{const r=await fetch('api/shortscout');if(r.ok)renderScout(await r.json())}catch(e){}
   try{const r=await fetch('api/trial');if(r.ok)renderTrial(await r.json())}catch(e){}}
 function renderDecisions(o){const t=$('dectable');t.replaceChildren();
@@ -1132,6 +1136,20 @@ function renderScout(o){if(!o)return;const rows=[];
   (o.list||[]).forEach(x=>rows.push(el('div',`${x.symbol} · on the short list since ${agoText(x.t)} · ${x.why}`,'small')));
   (o.last||[]).filter(r=>!(o.list||[]).some(x=>x.symbol===r.symbol)).slice(0,5).forEach(r=>rows.push(el('div',`Seen, not picked: ${r.symbol} ${(r.pct*100).toFixed(1)}% · ${r.signs.join('; ')}`,'small mute')));
   $('scoutlist').replaceChildren(...(rows.length?rows:[el('div','Nothing yet: the first pass runs at 10:05 am Eastern on a weekday.','small mute')]))}
+function renderScalp(o){if(!o)return;const R=o.rule,pc=x=>(x*100).toFixed(x<0.001?3:2)+'%',T=o.totals,D=o.today;
+  set('scalpnote',`A separate $${o.start.toLocaleString()} paper account, plain code, no AI. Every 2 seconds it reads Hyperliquid's BTC order book. It goes long when the price breaks above its ${R.look/60}-minute high and buyers hold ${R.lean*100}%+ of the dollars near the price (short on the mirror image), $${o.size.toLocaleString()} a trade, filled at the ask or bid. Out at +${pc(R.take)}, −${pc(R.stop)} or after ${R.hold/60} minutes; one trade at a time, ${R.cool}s pause after each, ${o.max} a day, done for the day after −$${R.day_loss} at app fees. Each trade is scored before fees, at Hyperliquid's taker fee (${pc(R.fees.hl)} a fill) and at this app's crypto fee (${pc(R.fees.app)} a fill).`);
+  const st=!o.on?'Off.':!o.fresh?'Waiting for Hyperliquid prices.':o.stopped?'Done for today: hit the daily loss limit.':o.pos?`${o.pos.side==='long'?'Long':'Short'} from ${Number(o.pos.entry).toLocaleString()} since ${new Date(o.pos.t*1000).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})}; BTC now ${Number(o.pos.side==='long'?o.last.bid:o.last.ask).toLocaleString()}.`:o.warming?`Collecting price history: ready in about ${Math.ceil(o.warming/60)} min.`:`Watching BTC at ${Number((o.last.bid+o.last.ask)/2).toLocaleString()}, buyers ${Math.round(o.last.share*100)}% near the price. ${o.n} of ${o.max} trades today.`;
+  const b=el('button',o.on?'Scalp test off':'Scalp test on','btn');b.style.minHeight='36px';b.onclick=async()=>{try{await fetch('api/scalp',{method:'POST',headers:{'X-Desk':'1'},body:JSON.stringify({on:!o.on})})}catch(e){}try{const r=await fetch('api/scalp');if(r.ok)renderScalp(await r.json())}catch(e){}};
+  $('scalprow').replaceChildren(el('div','Status: '+st,'small'),b);
+  const t=$('scalptable');t.replaceChildren();const head=document.createElement('thead'),hr=document.createElement('tr');['','Today','All time'].forEach(h=>{const th=document.createElement('th');th.textContent=h;hr.append(th)});head.append(hr);t.append(head);
+  const body=document.createElement('tbody'),row=(label,f,cls)=>{const tr=document.createElement('tr');[label,f(D),f(T)].forEach((x,i)=>{const td=document.createElement('td');td.textContent=x;if(i&&cls)td.className=cls(i===1?D:T);tr.append(td)});body.append(tr)};
+  row('Trades',x=>String(x.trades));
+  [['Before fees','gross'],['At Hyperliquid fees','hl'],['At app fees','app']].forEach(([l,k])=>row(l,x=>x.trades?`${sgn(x[k])} (${x.won[k]} won)`:'–',x=>x.trades?(x[k]>=0?'up':'down'):''));
+  row('Exits',x=>x.trades?`${x.exits['Take profit']} profit · ${x.exits['Stop-loss']} stop · ${x.exits['Time stop']} time`:'–');
+  t.append(body);
+  set('scalpverdict',T.trades?`Account ${usd(o.equity)} at app fees. `+(T.trades<30?'Under 30 trades: too early to judge. ':T.gross<=0?'No edge so far: it loses even before fees. ':T.hl<=0?'A small edge before fees that costs wipe out, even at Hyperliquid\'s low fee. ':T.app<=0?'It makes money at Hyperliquid\'s fee but not at this app\'s: scalping only works with very low fees. ':'It is profitable even at this app\'s fee so far; keep watching as trades build up. '):'No scalps yet.');
+  $('scalprecent').replaceChildren(...o.recent.slice(0,6).map(x=>{const r=el('div',null,'prow');r.append(el('span',`${x.side==='long'?'Long':'Short'} ${Number(x.entry).toLocaleString()} → ${Number(x.exit).toLocaleString()} · ${x.why} · ${Math.round((x.t1-x.t0)/60*10)/10} min · ${new Date(x.t1*1000).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})}`,'small'),el('span',`${sgn(x.gross)} before fees, ${sgn(x.app)} after`,'small '+(x.app>=0?'up':'down')));return r}));
+}
 function renderMicro(o){const t=$('microtable');t.replaceChildren();if(!o)return;
   const head=document.createElement('thead'),hr=document.createElement('tr');['Contract','Fund','Per $1 of fund','Trades','Futures','Same in fund'].forEach(h=>{const th=document.createElement('th');th.textContent=h;hr.append(th)});head.append(hr);t.append(head);
   const body=document.createElement('tbody');o.rows.forEach(r=>{const tr=document.createElement('tr');
