@@ -1438,7 +1438,8 @@ def main():
     threading.Thread(target=scalp_loop, daemon=True).start()
     names = {"crypto": "Crypto desk", "stocks": "Stocks desk", "forex": "Forex desk"}
     jrecap = journalrecap.Recap(STORE / "journal_recap.json",
-                                lambda: {**{names.get(k, k.title()): d for k, d in desks.items()}, "Team shorts": tshort, "Copy longs": copier.desks["long"], "Copy shorts": copier.desks["short"], "BTC scalp test": scalper},
+                                lambda: {**{names.get(k, k.title()): d for k, d in desks.items()}, "Team shorts": tshort, "Copy longs": copier.desks["long"], "Copy shorts": copier.desks["short"], "BTC scalp test": scalper,
+                                                **{f"Setup rule + veto ({k})": x for k, x in setupdesks.items()}},
                                 lambda: predict.book.calendar() if predict else [], team)
 
     kinds = {"crypto": "crypto", "stocks": "stocks", "forex": "forex"}
