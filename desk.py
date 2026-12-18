@@ -42,6 +42,7 @@ import newsaudit
 import accounts as accounts_mod
 import quickrule
 import tuning
+import botbrief
 import breakdown
 import guards
 import riskstops
@@ -807,6 +808,7 @@ def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, a
     desks = desks if isinstance(desks, dict) else {"crypto": desks}  # name -> Desk; the first is the default page
     secret = hashlib.sha256(("desk|" + (os.environ.get("SESSION_SECRET") or password or "")).encode()).digest()
     fails = {}  # client address -> times of recent wrong passwords
+    gate = botbrief.Gate()   # bots' brief keys: guessing and flooding are turned away
 
     def sign(exp):
         return f"{exp}.{hmac.new(secret, str(exp).encode(), hashlib.sha256).hexdigest()}"
@@ -853,9 +855,32 @@ def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, a
             cookie = f"desk={sign(int(time.time()) + SESSION_DAYS * 86400)}; Path=/; HttpOnly; SameSite=Strict; Max-Age={SESSION_DAYS * 86400}{secure}"
             self.send(303, b"", headers=[("Location", "/"), ("Set-Cookie", cookie)])
 
+        def addr(self):
+            return (self.headers.get("X-Forwarded-For") or self.client_address[0]).split(",")[-1].strip()
+
+        def bot_of(self, given):
+            """The bot whose brief key this is, or None (and the address is counted toward a lockout)."""
+            if gate.blocked(self.addr()): return None
+            label = botbrief.who(os.environ, given)
+            if not label: gate.failed(self.addr()); time.sleep(0.5)
+            return label
+
+        def bot_brief(self, label, text):
+            if not team: return "The team is not running."
+            if not text.strip(): return "Nothing to send."
+            if gate.too_soon(label): return "This bot sent an update less than a minute ago."
+            team.set_brief(text, source=label)
+            print(f"Brief received from the {label} bot ({len(text)} characters).")
+            return ""
+
         def do_GET(self):
             if self.path == "/healthz":
                 return self.send(200, b"ok", "text/plain")
+            if urllib.parse.urlsplit(self.path).path == "/brief/post":   # a bot's one-box page: needs its brief key, not the password
+                key = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("key", [""])[0]
+                label = self.bot_of(key)
+                if not label: return self.send(404, b"Not found", "text/plain")
+                return self.send(200, botbrief.page(label, key).encode(), "text/html; charset=utf-8", headers=[("Cache-Control", "no-store"), ("Referrer-Policy", "no-referrer")])
             if self.path in FILES:
                 name, kind = FILES[self.path]
                 return self.send(200, (HERE / "static" / name).read_bytes(), kind)
@@ -959,6 +984,29 @@ def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, a
         def do_POST(self):
             if self.path == "/login":
                 return self.login()
+            if self.path in ("/brief/post", "/api/brief/push"):        # bots: their brief key only, never the password
+                try:
+                    size = int(self.headers.get("Content-Length", 0))
+                    if not 0 < size <= botbrief.MAX_BODY * 3: raise ValueError
+                    raw = self.rfile.read(size).decode("utf-8", "replace")
+                except ValueError:
+                    return self.send(400, b'{"error":"Bad request."}')
+                if self.path == "/brief/post":
+                    form = urllib.parse.parse_qs(raw)
+                    key, text = form.get("key", [""])[0], form.get("text", [""])[0]
+                else:
+                    auth = self.headers.get("Authorization", "")
+                    key = auth[7:] if auth.lower().startswith("bearer ") else self.headers.get("X-Brief-Key", "")
+                    try: body = json.loads(raw)
+                    except ValueError: body = None
+                    text = body.get("text", "") if isinstance(body, dict) else raw
+                label = self.bot_of(key)
+                if not label: return self.send(404, b"Not found", "text/plain")
+                err = self.bot_brief(label, str(text)[:botbrief.MAX_BODY])
+                if self.path == "/brief/post":
+                    return self.send(200 if not err else 429, botbrief.page(label, key, err or "Sent. The team will read it on its next look at each market.").encode(),
+                                     "text/html; charset=utf-8", headers=[("Cache-Control", "no-store"), ("Referrer-Policy", "no-referrer")])
+                return self.send(200 if not err else 429, json.dumps({"ok": not err, "error": err, "source": label}).encode())
             if not self.authed():
                 return self.send(401, b"{}")
             # custom header stops other websites from posting to the desk

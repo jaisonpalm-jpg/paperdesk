@@ -265,7 +265,9 @@ body:not(.deskhome) .heatallbtn{display:none}.deskname{color:var(--accent)}
 <section class="card col teamonly" id="briefcard" aria-label="Your brief for the team"><div class="row"><h2>Your brief for the team</h2><span class="small mute" id="briefnote"></span></div>
 <div class="small mute">Paste a premarket brief or an alert from another monitor. Every bot reads it as background for the rest of today (Eastern), clearly marked as your notes: it can inform a decision but never orders one, and the risk gate and exits are unchanged. It clears itself at midnight.</div>
 <label class="small mute" for="brieftext">Brief</label><textarea id="brieftext" rows="6" maxlength="20000" style="width:100%;font:inherit;background:transparent;color:inherit;border:1px solid var(--line);border-radius:12px;padding:10px"></textarea>
-<div class="row"><button type="button" class="btn" id="briefsave">Give it to the team</button><button type="button" class="btn" id="briefclear">Clear</button><span class="small" id="briefmsg" role="status"></span></div></section>
+<div class="row"><button type="button" class="btn" id="briefsave">Give it to the team</button><button type="button" class="btn" id="briefclear">Clear</button><span class="small" id="briefmsg" role="status"></span></div>
+<div id="briefbots" class="col"></div>
+<details class="small mute"><summary>Connect a bot without your password</summary><p>Each bot gets its own key that can only send its brief: it cannot log in, read the desk, trade or change anything. In Railway, add a variable named BRIEF_KEY_ and the bot's name (for example BRIEF_KEY_GROK) set to a long random value of 24 characters or more, and let the app redeploy. Then give the bot this page to paste into: this site's address followed by /brief/post?key= and that value. A bot that can send web requests can instead post to /api/brief/push with the header "Authorization: Bearer" and the value. Each bot's latest update replaces only its own; delete the variable to cut a bot off.</p></details></section>
 <section class="card col teamonly" id="recapcard" aria-label="Daily recap"><div class="row"><h2>Daily recap</h2><button class="btn" id="recapbtn" style="min-height:36px;padding:0 14px">Write one now</button></div>
 <div id="recaplatest"><div class="small mute">The team writes one each evening (9 pm Eastern in winter). Tap the button to see one now.</div></div>
 <details id="recapold" hidden><summary>Earlier recaps</summary><div id="recapolds" class="col"></div></details><div class="small" id="recapmsg" role="status"></div></section>
@@ -1040,7 +1042,10 @@ function deskHome(){const h=location.hash;return !h||h==='#'||h==='#desk'}
 function deskLabels(){const n={crypto:'Crypto',stocks:'Stocks',forex:'Forex'}[deskName]||deskName;document.querySelectorAll('.deskname').forEach(e=>e.textContent=' · '+n+' desk')}
 
 function briefShow(o){if(!o)return;const t=$('brieftext');if(document.activeElement!==t)t.value=o.live?o.text:'';
-  set('briefnote',o.live?'Saved '+new Date(o.t*1000).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})+(o.cut?' · cut to '+o.max.toLocaleString()+' characters':'')+' · in use today':'None today')}
+  set('briefnote',o.live?'Saved '+new Date(o.t*1000).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})+(o.cut?' · cut to '+o.max.toLocaleString()+' characters':'')+' · in use today':'None today');
+  const box=$('briefbots');box.replaceChildren();(o.bots||[]).forEach(b=>{const d=el('details',null,'small');const sm=el('summary');
+    sm.append(el('b',b.source+' bot'),document.createTextNode(' · '+new Date(b.t*1000).toLocaleString([],{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})+(b.live?' · in use today':' · from an earlier day, not in use')));
+    d.append(sm,el('div',b.text,'mute'));d.querySelector('div').style.whiteSpace='pre-wrap';box.append(d)})}
 async function loadBrief(){try{const r=await fetch('api/brief');if(r.ok)briefShow(await r.json())}catch(e){}}
 async function saveBrief(text){set('briefmsg','Saving…');try{const r=await fetch('api/brief',{method:'POST',headers:{'X-Desk':'1','Content-Type':'application/json'},body:JSON.stringify({text})});const o=await r.json();if(!r.ok)throw 0;briefShow(o);$('brieftext').value=o.text||'';set('briefmsg',text?'The team will read it on its next look at each market.':'Cleared.')}catch(e){set('briefmsg','That did not save.')}}
 $('briefsave').onclick=()=>saveBrief($('brieftext').value.trim());
