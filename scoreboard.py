@@ -4,6 +4,7 @@ A second real desk (the "shadow") trades the same live prices with the simple tr
 The scoreboard compares the team, that shadow and plain buy-and-hold, all measured from the moment the shadow started.
 Nothing here places an order. The shadow is paper money like everything else.
 """
+import re
 import time
 
 import clock
@@ -72,7 +73,8 @@ def board(live, shadow, now, spike=None, dip=None, short=None, more=None, stops=
     n = a["summary"]["trades"]
     enough = days >= MIN_DAYS and n >= MIN_TRADES
     return {"started": True, "since": t0, "days": days, "enough": enough, "rows": rows, "verdict": verdict(team, trend, hold, days, n, enough),
-            "need": {"days": MIN_DAYS, "trades": MIN_TRADES}, "stops": stops_test(live, stops, now) if stops is not None else None}
+            "need": {"days": MIN_DAYS, "trades": MIN_TRADES}, "stops": stops_test(live, stops, now) if stops is not None else None,
+            "confidence": confidence(live.trips_between(0, now + 1))}
 
 
 def verdict(team, trend, hold, days, n, enough):
@@ -124,3 +126,38 @@ def stops_test(live, twin, now):
         bits.append(f"net {'+' if net >= 0 else '−'}${abs(net):,.0f} {'ahead' if net >= 0 else 'behind'}")
         why = "Volatility stops: " + ", ".join(bits) + ". Lower losses with net at least level means keep it."
     return {"started": True, "since": t0, "days": days, "mode": live.stop_mode(), "rows": [a, b], "verdict": why}
+
+
+CONF_BUCKETS = [(0, 60, "Under 60"), (60, 70, "60-69"), (70, 80, "70-79"), (80, 101, "80 and up")]
+CONF_NEED = 100           # closed team trades before the check gives a verdict
+CONF_RE = re.compile(r"\(confidence (\d{1,3})\)")
+
+
+def confidence(trips):
+    """Does the team's confidence mean anything? Its closed trades grouped by the confidence it gave when it bought:
+    how often each group won and what it made per dollar. If the confident trades do no better, sizing by confidence only adds noise."""
+    rows = []
+    for t in trips:
+        m = CONF_RE.search(str(t.get("why") or ""))
+        if m: rows.append((int(m.group(1)), t))
+    out = []
+    for lo, hi, name in CONF_BUCKETS:
+        ts = [t for c, t in rows if lo <= c < hi]
+        if not ts: continue
+        basis = sum(t.get("basis") or 0 for t in ts)
+        out.append({"name": name, "n": len(ts), "win_rate": sum(t["pnl"] > 0 for t in ts) / len(ts), "net": round(sum(t["pnl"] for t in ts), 2),
+                    "per_dollar": sum(t["pnl"] for t in ts) / basis if basis else None, "avg_size": round(basis / len(ts), 2)})
+    n = len(rows)
+    if n < CONF_NEED:
+        verdict = f"Too early: {n} of {CONF_NEED} closed team trades with a confidence. Then this shows whether confident calls really win more."
+    else:
+        big = [b for b in out if b["n"] >= 10]
+        if len(big) < 2: verdict = "Most trades fall in one confidence group, so there is nothing to compare yet."
+        else:
+            lo_b, hi_b = big[0], big[-1]
+            better = hi_b["win_rate"] > lo_b["win_rate"] + 0.05 and (hi_b["per_dollar"] or 0) > (lo_b["per_dollar"] or 0)
+            worse = hi_b["win_rate"] < lo_b["win_rate"] - 0.05 and (hi_b["per_dollar"] or 0) < (lo_b["per_dollar"] or 0)
+            verdict = (f"Confidence pays: {hi_b['name']} won {hi_b['win_rate']:.0%} against {lo_b['win_rate']:.0%} for {lo_b['name']}. Keep sizing by it." if better else
+                       f"Confidence is backwards: {hi_b['name']} won {hi_b['win_rate']:.0%} against {lo_b['win_rate']:.0%} for {lo_b['name']}. Equal sizes would do better." if worse else
+                       f"Confidence does not separate winners: {hi_b['name']} won {hi_b['win_rate']:.0%}, {lo_b['name']} {lo_b['win_rate']:.0%}. Equal sizes would do as well and are simpler.")
+    return {"n": n, "need": CONF_NEED, "rows": out, "verdict": verdict}

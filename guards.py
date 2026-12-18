@@ -32,6 +32,9 @@ LINK = 0.7                # moves together this closely or more...
 MAX_LINKED = 2            # ...and a desk holds at most this many such positions before a third is refused
 MIN_POINTS = 30           # fewer shared 15-minute returns than this: unknown, allowed
 
+# --- fee filter ---
+FEE_MOVE = 1.0            # a market's typical hourly move must be at least this many times the round-trip fees for a new position
+
 # --- time stop ---
 HOLD = {"crypto": 12 * 3600, "stocks": 24 * 3600, "fx": 24 * 3600}
 

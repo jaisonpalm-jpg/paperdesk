@@ -45,6 +45,7 @@ import tuning
 import breakdown
 import guards
 import riskstops
+import setupveto
 from lockin import Lock
 
 SYMBOL = "BTC/USD"  # Bitcoin is always watched; it also keeps the original saved-state names
@@ -281,6 +282,7 @@ class Desk:
         self.guard_kind = None   # "crypto", "stocks" or "fx": which regime and time stop apply
         self.guard_links = False # refuse a new position that moves with positions already held
         self.time_stop = None    # seconds a position may go nowhere before it is sold
+        self.fee_filter = False  # refuse a new position in a market too quiet to beat the fees
         self.mirror = None # another desk that takes the same team orders with the old fixed stop (see copy_in), for the stops test
         self.markets, self.error, self.thinking, self.notes = {}, "", False, {}
         self.db = sqlite3.connect(db_path, check_same_thread=False)
@@ -337,6 +339,11 @@ class Desk:
         if now < self.get(pos("cool_until", sym), 0): return "cooling off after an exit"
         if now < self.get(pos("wait_until", sym), 0): return "waiting out the opening half hour (morning pick)"
         if usd > self.limit("max_order"): return "over max order size"
+        if qty <= 0 and self.fee_filter:
+            a = riskstops.atr_pct(m.get("candles"))
+            cost = 2 * fee_of(sym)
+            if a is not None and cost > 0 and a < guards.FEE_MOVE * cost:
+                return f"too quiet to beat the fees (typical hourly move {a:.2%}, fees {cost:.2%} a round trip)"
         if qty <= 0 and (self.regime or self.guard_links):
             held = [s for s in self.symbols if s != sym and self.qty(s) > 0]
             r = self.regime.get(self.guard_kind) if self.regime else None
@@ -796,7 +803,7 @@ def remove_market(desks, text):
     return ""
 
 
-def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, alerts=None, replays=None, leaders=None, feed=None, predict=None, shadows=None, lock=None, autopilot=None, spikes=None, missed=None, dips=None, shorts=None, copier=None, audit=None, micro=None, trial=None, heat=None, tshort=None, scout=None, jrecap=None, scalper=None, results=None, books=None):
+def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, alerts=None, replays=None, leaders=None, feed=None, predict=None, shadows=None, lock=None, autopilot=None, spikes=None, missed=None, dips=None, shorts=None, copier=None, audit=None, micro=None, trial=None, heat=None, tshort=None, scout=None, jrecap=None, scalper=None, results=None, books=None, setupdesks=None):
     desks = desks if isinstance(desks, dict) else {"crypto": desks}  # name -> Desk; the first is the default page
     secret = hashlib.sha256(("desk|" + (os.environ.get("SESSION_SECRET") or password or "")).encode()).digest()
     fails = {}  # client address -> times of recent wrong passwords
@@ -875,8 +882,8 @@ def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, a
                 name = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("d", ["crypto"])[0]
                 if name not in desks or name not in shadows: return self.send(404, b"{}")
                 self.send(200, json.dumps(scoreboard.board(desks[name], shadows[name], time.time(), (spikes or {}).get(name), (dips or {}).get(name), (shorts or {}).get(name),
-                                     [("Copy longs", copier.desks["long"]), ("Copy shorts", copier.desks["short"])] if copier and name == "crypto" else [("Team shorts", tshort)] if tshort and name == "stocks" else None,
-                                     stops=desks[name].mirror)).encode())
+                                     ([("Setup rule + veto", setupdesks[name])] if setupdesks and name in setupdesks else []) + ([("Copy longs", copier.desks["long"]), ("Copy shorts", copier.desks["short"])] if copier and name == "crypto" else [("Team shorts", tshort)] if tshort and name == "stocks" else []) or None,
+                                     stops=desks[name].mirror) | {"setupveto": setupdesks[name].agent.view() if setupdesks and name in setupdesks else None}).encode())
             elif self.path.startswith("/api/decisions"):
                 name = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("d", ["crypto"])[0]
                 if name not in desks: return self.send(404, b"{}")
@@ -1208,8 +1215,25 @@ def main():
         kind = {"crypto": "crypto", "stocks": "stocks"}.get(k, "fx")
         for x in (d, d.mirror):
             x.regime = regime if kind != "fx" else None
-            x.guard_kind, x.guard_links, x.time_stop = kind, True, guards.HOLD[kind]
+            x.guard_kind, x.guard_links, x.time_stop, x.fee_filter = kind, True, guards.HOLD[kind], True
     threading.Thread(target=regime.loop, daemon=True).start()
+
+    def setup_context(sym):
+        c = team.setups.candles(sym) if team.setups else []
+        now = time.time()
+        return "\n".join(x for x in (setups.line([x[4] for x in c][-200:]), setups.bigger(c, sym, now), setups.today_line(c, sym, now)) if x)
+
+    setupdesks = {}
+    for k in ("crypto", "stocks"):   # code finds the setup, the Skeptic may only veto: the same guards and exits as the team
+        if k not in desks: continue
+        a = setupveto.Agent(lambda sym: team.setups.candles(sym) if team.setups else [],
+                            lambda system, user, now: team.ask("skeptic", user, now, system=system), setup_context)
+        x = Desk(STORE / f"setupveto_{k}.db", a, "Setup rule + veto", list(desks[k].symbols))
+        a.store = x
+        if x.get("stop_mode", None) is None:
+            with x.lock: x.put("stop_mode", "atr"); x.db.commit()
+        x.regime, x.guard_kind, x.guard_links, x.time_stop, x.fee_filter = regime, k, True, guards.HOLD[k], True
+        setupdesks[k] = x
     spike_agent = spike.make_agent(team.news.items)
     spikes = {k: Desk(STORE / f"spike_{k}.db", spike_agent, "Spike rule", list(d.symbols)) for k, d in desks.items()}
     dip_agent = dip.make_agent(team.news.items)
@@ -1252,6 +1276,12 @@ def main():
                             if desk.mirror: scoreboard.follow(desk, desk.mirror, m)   # the fixed-stop twin runs its own exits on the same prices
                         except Exception as e:
                             print("Stops-test account problem:", sym, type(e).__name__, e)
+                        try:
+                            if k in setupdesks:
+                                scoreboard.follow(desk, setupdesks[k], m)   # code finds the setup, the Skeptic may veto
+                                setupdesks[k].agent.score_vetoes(lambda s: (desk.markets.get(s) or {}).get("bid"), time.time())
+                        except Exception as e:
+                            print("Setup-rule account problem:", sym, type(e).__name__, e)
                         try:
                             scoreboard.follow(desk, spikes[k], m)   # and so does the spike rule
                         except Exception as e:
@@ -1424,6 +1454,8 @@ def main():
             out.append(("AI team", f"AI team · {kinds.get(k, k)}", team_what, d))
             if d.mirror: out.append(("AI team", f"Fixed-stop twin · {kinds.get(k, k)}", "The same team orders with the old fixed stop and no volatility sizing, for the stops test.", d.mirror))
         out.append(("AI team", "Team shorts", "The team's own short picks on stocks.", tshort))
+        for k, x in setupdesks.items():
+            out.append(("AI team", f"Setup rule + veto · {kinds.get(k, k)}", "Code finds a pullback in an uptrend; the team's Skeptic may only veto it. Same stops, guards and exits as the team.", x))
         for label, group in (("Trend rule", shadows), ("Spike rule", spikes), ("Dip rule", dips), ("Short rule", shorts)):
             for k, d in group.items(): out.append(("Comparison rules", f"{label} · {kinds.get(k, k)}", rule_what[label], d))
         out += [("Other tests", "Copy longs", "Copies the longs of watched Hyperliquid wallets, skipping any already 0.5% past the trader's fill, with the volatility stop.", copier.desks["long"]),
@@ -1438,7 +1470,8 @@ def main():
                 "Spike rule": "Entry: buys a sudden jump on heavy volume. No AI", "Dip rule": "Entry: buys a sharp drop that looks overdone. No AI",
                 "Short rule": "Entry: bets on falls with a plain price rule. No AI",
                 "Copy longs": f"Entry: copies a followed wallet's new long within {copytrade.FRESH // 60} minutes, unless the price is already {copytrade.LATE:.1%} past their fill; closes when they close or after {copytrade.HOLD_MAX // 3600} hours",
-                "Copy shorts": "Entry: paused, no new copies; open copies close when the trader closes or after 24 hours"}
+                "Copy shorts": "Entry: paused, no new copies; open copies close when the trader closes or after 24 hours",
+                "Setup rule + veto": f"Entry: buys ${setupveto.STAKE:,.0f} when the 15-minute and hourly trends are up, RSI is {setupveto.RSI_LO}-{setupveto.RSI_HI}, the price is at or above today's VWAP and the last candle closed up, unless the Skeptic vetoes it; sells when the 15-minute trend turns down"}
 
     def desk_account(group, name, what, d, status):
         def one():
@@ -1532,7 +1565,7 @@ def main():
             time.sleep(60)
 
     threading.Thread(target=micro_loop, daemon=True).start()
-    serve(desks, port, watch, password, host, team, alerts, replays, Leaders(STORE / "leaders.json"), feed, predict, shadows, Lock(STORE / "lockin.json"), autopilot, spikes, missed, dips, shorts, copier, audit, micro, trial, heat, tshort, scout, jrecap, scalper, results, all_accounts).serve_forever()
+    serve(desks, port, watch, password, host, team, alerts, replays, Leaders(STORE / "leaders.json"), feed, predict, shadows, Lock(STORE / "lockin.json"), autopilot, spikes, missed, dips, shorts, copier, audit, micro, trial, heat, tshort, scout, jrecap, scalper, results, all_accounts, setupdesks).serve_forever()
 
 
 if __name__ == "__main__":

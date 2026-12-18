@@ -305,6 +305,12 @@ body.acctview .layout,body.acctview #deskbar,body.acctview #topband,body.acctvie
 <div class="small mute">The same team orders two ways: this desk stops out by each market's own movement (2 hourly ATRs) and sizes so a stop-out costs what the desk's old fixed stop would; a twin account keeps that fixed stop. Only trades opened since the test began count.</div>
 <div class="rscroll"><table class="rtable stopst" id="stopstable"></table></div><div class="small" id="stopsverdict" role="status"></div>
 <div class="row"><button type="button" class="btn" id="stopsmode"></button><span class="small mute" id="stopsmsg" role="status"></span></div></div>
+<div class="col" id="conftest" hidden><h3 style="margin:8px 0 0;font-size:15px">Does the team's confidence pay?</h3>
+<div class="small mute">The team sizes each buy by its confidence. Its closed trades, grouped by the confidence it gave: if confident calls do not win more, sizing by confidence only adds noise.</div>
+<div class="rscroll"><table class="rtable stopst" id="conftable"></table></div><div class="small" id="confverdict" role="status"></div></div>
+<div class="col" id="setuptest" hidden><h3 style="margin:8px 0 0;font-size:15px">Setup rule + veto</h3>
+<div class="small mute">Code finds a pullback in an uptrend and buys unless the team's Skeptic vetoes it; its results are the "Setup rule + veto" row above. Each veto is checked 4 hours later: a rise means the veto cost a gain, a fall that it saved a loss.</div>
+<div class="small" id="setupvetos"></div></div>
 <h3 class="subh">Team decisions, scored</h3>
 <div class="small mute">Every decision on this desk, holds included, checked against what the price did one and four hours later. A move counts only when it is bigger than a round trip of fees (about 0.6% for crypto, 0.3% for stocks, 0.12% for currencies).</div>
 <div class="rscroll"><table class="rtable" id="dectable"></table></div><div class="small" id="decverdict" role="status"></div><div class="small" id="dectrust"></div><div class="col" id="decmisses"></div>
@@ -1085,8 +1091,15 @@ function renderScore(b){
     [r.name+(r.since&&r.since>b.since+3600?' (from '+new Date(r.since*1000).toLocaleDateString([],{month:'short',day:'numeric'})+')':''),scorePct(r.ret),scoreMoney(r.pnl),r.trades==null?'–':r.trades,r.win_rate==null?'–':Math.round(r.win_rate*100)+'%',r.dd==null?'–':(r.dd*100).toFixed(1)+'%'].forEach((v,i)=>{const td=document.createElement('td');td.textContent=v;if(i===1||i===2)td.className=(r.ret||0)>=0?'up':'down';if(i===2)td.style.whiteSpace='nowrap';tr.append(td)});body.append(tr)});
   t.append(body);
   set('scoreverdict',b.verdict);
-  renderStops(b.stops);
+  renderStops(b.stops);renderConf(b.confidence);renderSetupVeto(b.setupveto);
 }
+function renderConf(o){const box=$('conftest');box.hidden=!o;if(!o)return;const t=$('conftable');t.replaceChildren();
+  if(o.rows.length){const head=document.createElement('thead'),hr=document.createElement('tr');['Confidence','Trades','Won','Per $100','Net'].forEach(h=>{const th=document.createElement('th');th.textContent=h;hr.append(th)});head.append(hr);t.append(head);
+    const body=document.createElement('tbody');o.rows.forEach(r=>{const tr=document.createElement('tr');[r.name,r.n,Math.round(r.win_rate*100)+'%',r.per_dollar==null?'–':(r.per_dollar>=0?'+':'−')+'$'+Math.abs(r.per_dollar*100).toFixed(2),scoreMoney(r.net)].forEach((v,i)=>{const td=document.createElement('td');td.textContent=v;if(i===4)td.className=r.net>=0?'up':'down';tr.append(td)});body.append(tr)});t.append(body)}
+  set('confverdict',o.verdict)}
+function renderSetupVeto(o){const box=$('setuptest');box.hidden=!o;if(!o)return;
+  const avg=o.avg_after==null?'':` On average the price then moved ${(o.avg_after>=0?'+':'−')+Math.abs(o.avg_after*100).toFixed(2)}% in the next 4 hours (${o.avg_after<0?'the vetoes are saving losses':'the vetoes are costing gains'}).`;
+  set('setupvetos',o.vetoes?`${o.vetoes} veto${o.vetoes===1?'':'es'} so far, ${o.scored} checked.`+avg+(o.last.length?' Latest: '+o.last[0].symbol.replace('/USD','')+', '+o.last[0].reason:''):'No vetoes yet.')}
 function renderStops(o){const box=$('stopstest');box.hidden=!o;if(!o)return;
   const b=$('stopsmode');b.dataset.mode=o.mode==='atr'?'fixed':'atr';b.textContent=o.mode==='atr'?'Switch this desk back to the fixed stop':'Use volatility stops on this desk';
   const t=$('stopstable');t.replaceChildren();
