@@ -262,6 +262,10 @@ body:not(.deskhome) .heatallbtn{display:none}.deskname{color:var(--accent)}
 <div class="layout">
 <div class="main">
 <section class="card col teamonly alertscard" id="alertscard" aria-label="Alerts"><div class="row"><h2>Alerts</h2><span class="small mute" id="alertpush"></span></div><div id="alertlist"></div></section>
+<section class="card col teamonly" id="briefcard" aria-label="Your brief for the team"><div class="row"><h2>Your brief for the team</h2><span class="small mute" id="briefnote"></span></div>
+<div class="small mute">Paste a premarket brief or an alert from another monitor. Every bot reads it as background for the rest of today (Eastern), clearly marked as your notes: it can inform a decision but never orders one, and the risk gate and exits are unchanged. It clears itself at midnight.</div>
+<label class="small mute" for="brieftext">Brief</label><textarea id="brieftext" rows="6" maxlength="20000" style="width:100%;font:inherit;background:transparent;color:inherit;border:1px solid var(--line);border-radius:12px;padding:10px"></textarea>
+<div class="row"><button type="button" class="btn" id="briefsave">Give it to the team</button><button type="button" class="btn" id="briefclear">Clear</button><span class="small" id="briefmsg" role="status"></span></div></section>
 <section class="card col teamonly" id="recapcard" aria-label="Daily recap"><div class="row"><h2>Daily recap</h2><button class="btn" id="recapbtn" style="min-height:36px;padding:0 14px">Write one now</button></div>
 <div id="recaplatest"><div class="small mute">The team writes one each evening (9 pm Eastern in winter). Tap the button to see one now.</div></div>
 <details id="recapold" hidden><summary>Earlier recaps</summary><div id="recapolds" class="col"></div></details><div class="small" id="recapmsg" role="status"></div></section>
@@ -1034,13 +1038,20 @@ setInterval(()=>{if(location.hash==='#accounts')loadAccounts()},60000);
 
 function deskHome(){const h=location.hash;return !h||h==='#'||h==='#desk'}
 function deskLabels(){const n={crypto:'Crypto',stocks:'Stocks',forex:'Forex'}[deskName]||deskName;document.querySelectorAll('.deskname').forEach(e=>e.textContent=' · '+n+' desk')}
+
+function briefShow(o){if(!o)return;const t=$('brieftext');if(document.activeElement!==t)t.value=o.live?o.text:'';
+  set('briefnote',o.live?'Saved '+new Date(o.t*1000).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})+(o.cut?' · cut to '+o.max.toLocaleString()+' characters':'')+' · in use today':'None today')}
+async function loadBrief(){try{const r=await fetch('api/brief');if(r.ok)briefShow(await r.json())}catch(e){}}
+async function saveBrief(text){set('briefmsg','Saving…');try{const r=await fetch('api/brief',{method:'POST',headers:{'X-Desk':'1','Content-Type':'application/json'},body:JSON.stringify({text})});const o=await r.json();if(!r.ok)throw 0;briefShow(o);$('brieftext').value=o.text||'';set('briefmsg',text?'The team will read it on its next look at each market.':'Cleared.')}catch(e){set('briefmsg','That did not save.')}}
+$('briefsave').onclick=()=>saveBrief($('brieftext').value.trim());
+$('briefclear').onclick=()=>saveBrief('');
 function view(){const h=location.hash,on=h==='#watch',cfg=h==='#settings',nw=h==='#headlines',pr=h==='#predict',ag=h==='#agents',jr=h==='#journal',ca=h==='#calendar',rs=h==='#results';document.body.classList.toggle('resultsview',rs);document.body.classList.toggle('aboutview',h==='#about');document.body.classList.toggle('acctview',h==='#accounts');document.body.classList.toggle('deskhome',deskHome());deskLabels();if(state)drawBar(state);document.body.classList.toggle('teamview',ag);document.body.classList.toggle('journalview',jr);document.body.classList.toggle('calview',ca);document.body.classList.toggle('watching',on);document.body.classList.toggle('settingsview',cfg);document.body.classList.toggle('newsview',nw);document.body.classList.toggle('predictview',pr);
   document.querySelectorAll('.tabbar a').forEach(a=>a.getAttribute('href')===h?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current'));
   const inMore=!!document.querySelector('#moremenu a[href="'+h+'"]');$('morebtn').toggleAttribute('aria-current',inMore);$('moremenu').hidden=true;$('morebtn').setAttribute('aria-expanded','false');
   if(cfg){scrollTo(0,0);loadSettings()}
   else if(nw){scrollTo(0,0);loadNews()}
   else if(pr){scrollTo(0,0);loadPredict()}
-  else if(ag){scrollTo(0,0);loadAuto()}
+  else if(ag){scrollTo(0,0);loadAuto();loadBrief()}
   else if(jr){scrollTo(0,0);loadRecap()}
   else if(rs){scrollTo(0,0);loadBD()}
   else if(h==='#accounts'){scrollTo(0,0);loadAccounts()}

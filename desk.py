@@ -919,6 +919,8 @@ def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, a
                 self.send(200, json.dumps(scalper.view()).encode())
             elif self.path == "/api/journalrecap" and jrecap:
                 self.send(200, json.dumps(jrecap.view()).encode())
+            elif self.path == "/api/brief" and team:
+                self.send(200, json.dumps(team.brief_view()).encode())
             elif self.path == "/api/accounts" and books:
                 self.send(200, json.dumps(books()).encode())
             elif self.path == "/api/breakdown" and results:
@@ -986,6 +988,13 @@ def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, a
                 except ValueError: return self.send(400, b'{"error":"Bad request."}')
                 scalper.set_on(bool(body["on"]))
                 return self.send(200, json.dumps({"error": "", **scalper.view()}).encode())
+            if self.path == "/api/brief" and team:
+                try:
+                    size = int(self.headers.get("Content-Length", 0))
+                    body = json.loads(self.rfile.read(size)) if 0 < size <= 20_000 else {}
+                    if not isinstance(body, dict) or not isinstance(body.get("text", ""), str): raise ValueError
+                except ValueError: return self.send(400, b'{"error":"Bad request."}')
+                return self.send(200, json.dumps(team.set_brief(body.get("text", ""))).encode())
             if self.path == "/api/stopmode":
                 try:
                     size = int(self.headers.get("Content-Length", 0))
