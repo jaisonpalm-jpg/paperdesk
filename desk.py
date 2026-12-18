@@ -38,6 +38,7 @@ import microfut
 import catalysts
 import setups
 import newsaudit
+import guards
 import riskstops
 from lockin import Lock
 
@@ -191,6 +192,14 @@ def fetch_bars(sym, start_ts, end_ts):
     return out
 
 
+def fetch_daily(sym, days):
+    """Daily closes for the last `days` days, oldest first, for the market regime."""
+    base, extra, headers, _ = source(sym, 1)
+    start = datetime.fromtimestamp(time.time() - days * 86400, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    q = urllib.parse.urlencode({"symbols": sym, "timeframe": "1Day", "start": start, "limit": 1000, **extra})
+    return [float(x["c"]) for x in sorted(get_json(f"{base}/bars?{q}", None, headers)["bars"].get(sym, []), key=lambda x: x["t"])]
+
+
 def market_from(sym, quote, bars):
     """One market's price and candles from an Alpaca quote and its 15-minute bars (any order; the last 200 are used)."""
     bars = sorted(bars, key=lambda x: parse_time(x["t"]))[-200:]
@@ -263,6 +272,10 @@ class Desk:
         self.lock = threading.RLock()
         self.decide_lock = threading.Lock()  # one decision at a time, whether a new candle or breaking news asked for it
         self.alert = None  # set to Alerts.add by main(); called as alert(kind, title, body)
+        self.regime = None       # guards.Regime: size new buys by the market's mood (team desks and their twin only)
+        self.guard_kind = None   # "crypto", "stocks" or "fx": which regime and time stop apply
+        self.guard_links = False # refuse a new position that moves with positions already held
+        self.time_stop = None    # seconds a position may go nowhere before it is sold
         self.mirror = None # another desk that takes the same team orders with the old fixed stop (see copy_in), for the stops test
         self.markets, self.error, self.thinking, self.notes = {}, "", False, {}
         self.db = sqlite3.connect(db_path, check_same_thread=False)
@@ -319,6 +332,15 @@ class Desk:
         if now < self.get(pos("cool_until", sym), 0): return "cooling off after an exit"
         if now < self.get(pos("wait_until", sym), 0): return "waiting out the opening half hour (morning pick)"
         if usd > self.limit("max_order"): return "over max order size"
+        if qty <= 0 and (self.regime or self.guard_links):
+            held = [s for s in self.symbols if s != sym and self.qty(s) > 0]
+            r = self.regime.get(self.guard_kind) if self.regime else None
+            if r and r["label"] == "risk-off" and len(held) >= guards.RISK_OFF_MAX:
+                return f"market is risk-off and {len(held)} positions are already open"
+            if self.guard_links:
+                links = guards.linked(sym, held, self.markets)
+                if len(links) >= guards.MAX_LINKED:
+                    return "moves with positions already held (" + ", ".join(f"{h.replace('/USD', '')} {c:.2f}" for h, c in links[:3]) + ")"
         if usd * (1 + fee_of(sym)) > cash: return "not enough paper cash"
         if qty * m["bid"] + usd > equity * self.limit("max_symbol") or self.exposure() + usd > equity * self.limit("max_total"):
             return "over max exposure"
@@ -349,6 +371,12 @@ class Desk:
                 k = riskstops.scale(stop, self.limit("stop_loss"))
                 usd = round(usd * k, 2)
                 p = dict(p, usd=usd, why=(str(p.get("why", "")) + f" · Volatility stop {stop:.1%}, size x{k:.2f}")[:400])
+        if action == "BUY" and self.regime and isinstance(usd, (int, float)) and math.isfinite(usd) and usd > 0:
+            r = self.regime.get(self.guard_kind)
+            k = guards.SIZE.get(r["label"], 1.0) if r else 1.0
+            if k < 1:
+                usd = round(usd * k, 2)
+                p = dict(p, usd=usd, why=(str(p.get("why", "")) + f" · Market {r['label']}, size x{k:.2f}")[:400])
         if action in ("BUY", "SELL"):
             blocked = self.risk_check(action, usd, now, sym)
             if blocked:
@@ -380,6 +408,11 @@ class Desk:
         elif action != "HOLD":
             verdict = "Blocked: unknown action"
         self.log(now, action, usd, price, p["why"], verdict, sym, p.get("notes"))
+
+    def regime_view(self):
+        """The market's mood for this desk, for the Desk page; None where the guard is off or not yet read."""
+        r = self.regime.get(self.guard_kind) if self.regime else None
+        return dict(r, size=guards.SIZE[r["label"]]) if r else None
 
     def stop_mode(self):
         """'atr' (stop set from the market's own movement, orders sized to match) or 'fixed' (one stop_loss for everything)."""
@@ -467,6 +500,10 @@ class Desk:
             # the gain > 0 check leaves a gap down below break-even to the stop-loss
             if m["bid"] <= peak * (1 - self.limit("pullback")) and gain > 0:
                 why = f"Take profit: price turned down from {peak:,.2f}, locking in {gain:.2%} after fees."
+        elif self.time_stop:
+            opened = self.get(pos("opened", sym), None)
+            if opened and now - opened >= self.time_stop:
+                why = f"Time stop: held {(now - opened) / 3600:.0f} hours without reaching the profit target ({gain:+.2%} after fees)."
         if not why: return
         cash, btc, _ = self.account(sym)
         usd = btc * m["bid"]
@@ -701,7 +738,7 @@ class Desk:
                     "age": now - m["time"] if m else None,
                     "bars": m["bars"][-96:] if m else [],
                     "log": [dict(zip(self.COLUMNS, r)) for r in rows],
-                    "chat": self.chat(sym), "daily": self.daily(now)}
+                    "chat": self.chat(sym), "daily": self.daily(now), "regime": self.regime_view()}
 
 
 refresh_now = threading.Event()
@@ -1140,6 +1177,13 @@ def main():
         if d.get("stop_mode", None) is None:
             with d.lock: d.put("stop_mode", "atr"); d.db.commit()
         d.mirror = Desk(STORE / f"fixedstop_{k}.db", lambda c, h, symbol=SYMBOL: {"action": "HOLD", "usd": 0, "why": "Copies the team's orders."}, "Fixed stops", list(d.symbols))
+    regime = guards.Regime(lambda sym, days: fetch_daily(sym, days) if can_price(sym) else [])
+    for k, d in desks.items():   # the market-mood, correlation and time-stop guards: the team's desks and their twin, never the comparison rules
+        kind = {"crypto": "crypto", "stocks": "stocks"}.get(k, "fx")
+        for x in (d, d.mirror):
+            x.regime = regime if kind != "fx" else None
+            x.guard_kind, x.guard_links, x.time_stop = kind, True, guards.HOLD[kind]
+    threading.Thread(target=regime.loop, daemon=True).start()
     spike_agent = spike.make_agent(team.news.items)
     spikes = {k: Desk(STORE / f"spike_{k}.db", spike_agent, "Spike rule", list(d.symbols)) for k, d in desks.items()}
     dip_agent = dip.make_agent(team.news.items)

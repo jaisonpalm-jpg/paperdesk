@@ -121,7 +121,7 @@ body:not(.journalview) .journalonly,body:not(.calview) .calonly{display:none!imp
 @media (max-width:900px){.ticker{order:-1}.strip{order:0}.review{order:1!important}.floorcard{order:2}.balance{order:3}#team .agent{order:4}#deskbar{order:5}.heatcard{order:5}.stats{order:6}.chartcard{order:7}.ordercard{order:8}.riskcard{order:9}.scorecard{order:10}.perfcard{order:11}.replaycard{order:12}}
 .stats{grid-template-columns:repeat(5,minmax(0,1fr));gap:14px}.floorcard #halt{margin-top:4px}
 @media (max-width:900px){.stats{grid-template-columns:repeat(3,minmax(0,1fr))}}
-@media (max-width:600px){.stats{display:grid!important;grid-template-columns:1fr;order:3!important}.stats .card:not(.statbal){display:none}}
+@media (max-width:600px){.stats{display:grid!important;grid-template-columns:1fr;order:3!important}.stats .card:not(.statbal){display:none}.stats #regcard:not([hidden]){display:block}#regcard .big{font-size:20px}}
 #topband{display:grid;gap:18px;margin-bottom:18px}body.aboutview #topband,body.watching #topband,body.settingsview #topband,body.newsview #topband,body.predictview #topband,body.teamview #topband,body.journalview #topband,body.calview #topband{display:none}
 .strip a{color:var(--accent)}
 body:not(.resultsview) .resultsonly{display:none!important}body.resultsview .main>:not(.resultsonly):not(#deskbar),body.resultsview .side>:not(.resultsonly),body.resultsview #topband{display:none!important}
@@ -254,6 +254,7 @@ body:not(.resultsview) .resultsonly{display:none!important}body.resultsview .mai
 <div class="card"><div class="small mute">Today (Eastern)</div><div class="big" id="today">–</div></div>
 <div class="card"><div class="small mute" id="holdlabel">Vs holding BTC</div><div class="big" id="hold">–</div></div>
 <div class="card"><div class="small mute">Exposure / limit</div><div class="big" id="exp">–</div></div>
+<div class="card" id="regcard" hidden><div class="small mute">Market mood</div><div class="big" id="regime">–</div><div class="small mute" id="regwhy"></div></div>
 </div>
 <section class="card chartcard"><div class="row" style="margin-bottom:12px"><h2><span id="ctitle">Bitcoin</span> <span class="mute small" id="price2"></span></h2><div class="group" role="group" aria-label="Time range" id="ranges"><button>1H</button><button>1D</button><button>7D</button><button>1M</button></div></div>
 <div class="group inds" id="inds" role="group" aria-label="Chart indicators" hidden><button data-i="sma20" aria-pressed="false">SMA 20</button><button data-i="sma50" aria-pressed="false">SMA 50</button><button data-i="bands" aria-pressed="false">Bands</button><button data-i="rsi" aria-pressed="false">RSI</button><button data-i="exits" aria-pressed="true">Exit lines</button></div>
@@ -513,6 +514,8 @@ async function refresh(){
   set('price',px(s.bid));set('price2',s.bid?px(s.bid):'');set('sname',short(sym));set('hub',short(sym));set('ctitle',NAMES[short(sym)]||short(sym));set('holdlabel','Vs holding '+short(s.hold_symbol));set('equity',money(s.equity));
   signed('today',s.today,money);signed('hold',s.vs_hold,n=>(n*100).toFixed(2)+'%');
   set('exp',Math.round(s.exposure*100)+'% / '+s.max_exposure*100+'%');
+  $('regcard').hidden=!s.regime;if(s.regime){const L={trending:'Trending',choppy:'Choppy','risk-off':'Risk-off'}[s.regime.label]||s.regime.label;set('regime',L,s.regime.label==='trending'?'big up':s.regime.label==='risk-off'?'big down':'big');
+    set('regwhy',s.regime.why+(s.regime.size<1?' New buys at x'+s.regime.size+' size'+(s.regime.label==='risk-off'?', at most 2 positions open.':'.'):' Normal size.'))}
   set('sub',s.ready?`${s.today>=0?'▲':'▼'} ${money(Math.abs(s.today))} today · ${s.btc.toFixed(4)} ${short(sym)} held${s.vs_hold==null?'':' · vs holding '+short(s.hold_symbol)+' '+(s.vs_hold>=0?'+':'−')+Math.abs(s.vs_hold*100).toFixed(2)+'%'}`:'',
       'small '+(s.today<0?'down':'up'));
   const d=s.log[0];
