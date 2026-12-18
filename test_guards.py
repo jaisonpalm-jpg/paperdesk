@@ -154,3 +154,37 @@ class TimeStopTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class OwnStrengthTests(unittest.TestCase):
+    """B: in a risk-off market, a coin rising on its own (hourly trend up, above today's VWAP) is treated as choppy."""
+    def candles(self, rising, end=T0):
+        out, p = [], 100.0
+        for i in range(48):                                     # 12 hours of 15-minute candles, today
+            p *= 1.002 if rising else 0.998
+            out.append([end - 900 * (48 - i), p, p * 1.001, p * 0.999, p, 1000.0])
+        return out
+
+    def desk(self, rising, held=2):
+        syms = ["BTC/USD", "ETH/USD", "SOL/USD", "DOGE/USD", "ADA/USD"]
+        d = desk(syms); d.regime, d.guard_kind = FakeRegime("risk-off"), "crypto"
+        for i, s in enumerate(syms): d.markets[s] = market(s, walk(120, i + 1))
+        c = self.candles(rising); d.markets["BTC/USD"]["candles"] = c
+        d.markets["BTC/USD"]["ask"] = c[-1][4] * 1.0001; d.markets["BTC/USD"]["bid"] = c[-1][4] * 0.9999
+        d.regime = None                                         # open the earlier positions before the mood turned
+        for s in syms[1:1 + held]: d.execute({"action": "BUY", "usd": 500, "why": "Team buy"}, T0, s)
+        d.regime = FakeRegime("risk-off")
+        d.execute({"action": "BUY", "usd": 1000, "why": "Team buy"}, T0, "BTC/USD")
+        return d.db.execute("SELECT usd, verdict, why FROM log WHERE symbol='BTC/USD'").fetchone()
+
+    def test_a_coin_rising_on_its_own_gets_through_at_choppy_size(self):
+        usd, verdict, why = self.desk(True)
+        self.assertEqual(verdict, "Filled on paper"); self.assertAlmostEqual(usd, 600)
+        self.assertIn("risk-off override", why); self.assertIn("own hourly trend is up", why)
+
+    def test_a_weak_coin_is_still_blocked_and_sized_down(self):
+        self.assertTrue(self.desk(False)[1].startswith("Blocked: market is risk-off and 2 positions"))
+        self.assertAlmostEqual(self.desk(False, held=0)[0], 350)
+
+    def test_even_a_strong_coin_stops_at_four_open(self):
+        self.assertIn("even counting BTC's own strength", self.desk(True, held=4)[1])

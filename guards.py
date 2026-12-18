@@ -27,6 +27,23 @@ RISK_OFF_MAX = 2          # in risk-off, at most this many positions open on a d
 LEADER = {"stocks": "SPY", "crypto": "BTC/USD"}
 NAME = {"stocks": "SPY", "crypto": "Bitcoin"}
 
+STRONG_EXTRA = 2          # a coin showing its own strength may open up to this many positions past the risk-off limit
+
+
+def own_strength(sym, candles, price, now):
+    """(True, why) when a market is rising on its own in a weak market: its last complete hourly close is above the close 3 hours
+    before and above the average of the last 6, and the price is at or above today's VWAP. (False, why not) otherwise."""
+    import riskstops
+    import setupveto
+    hours = riskstops.hourly(candles or [])
+    if len(hours) < 6 or not price: return False, "not enough hourly history"
+    closes = [c for _, _, c in hours]
+    if not (closes[-1] > closes[-4] and closes[-1] > sum(closes[-6:]) / 6): return False, "its own hourly trend is not up"
+    vw = setupveto.vwap_today(candles, sym, now)
+    if vw is None: return False, "no VWAP today"
+    if price < vw: return False, f"{price / vw - 1:+.2%} under today's VWAP"
+    return True, f"{sym.replace('/USD', '')}'s own hourly trend is up and it is {price / vw - 1:+.2%} vs today's VWAP"
+
 # --- correlation cap ---
 LINK = 0.7                # moves together this closely or more...
 MAX_LINKED = 2            # ...and a desk holds at most this many such positions before a third is refused

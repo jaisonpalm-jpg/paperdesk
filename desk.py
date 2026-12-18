@@ -161,7 +161,7 @@ def source(sym, days):
 
 
 def candle(x):
-    return [parse_time(x["t"]), float(x["o"]), float(x["h"]), float(x["l"]), float(x["c"])]
+    return [parse_time(x["t"]), float(x["o"]), float(x["h"]), float(x["l"]), float(x["c"]), float(x.get("v") or 0)]
 
 
 _cache = {}
@@ -350,7 +350,11 @@ class Desk:
             held = [s for s in self.symbols if s != sym and self.qty(s) > 0]
             r = self.regime.get(self.guard_kind) if self.regime else None
             if r and r["label"] == "risk-off" and len(held) >= guards.RISK_OFF_MAX:
-                return f"market is risk-off and {len(held)} positions are already open"
+                strong = guards.own_strength(sym, m.get("candles"), m.get("ask"), now)
+                if not strong[0]:
+                    return f"market is risk-off and {len(held)} positions are already open"
+                if len(held) >= guards.RISK_OFF_MAX + guards.STRONG_EXTRA:
+                    return f"market is risk-off and {len(held)} positions are already open, even counting {sym.replace('/USD', '')}'s own strength"
             if self.guard_links:
                 links = guards.linked(sym, held, self.markets)
                 if len(links) >= guards.MAX_LINKED:
@@ -388,9 +392,16 @@ class Desk:
         if action == "BUY" and self.regime and isinstance(usd, (int, float)) and math.isfinite(usd) and usd > 0:
             r = self.regime.get(self.guard_kind)
             k = guards.SIZE.get(r["label"], 1.0) if r else 1.0
+            note = f" · Market {r['label']}, size x{k:.2f}" if r else ""
+            if r and r["label"] == "risk-off" and sym in self.markets:   # a coin rising on its own in a weak market: treated as choppy, not risk-off
+                m = self.markets[sym]
+                strong = guards.own_strength(sym, m.get("candles"), m.get("ask"), now)
+                if strong[0]:
+                    k = guards.SIZE["choppy"]
+                    note = f" · Market risk-off, but {strong[1]}: risk-off override, size x{k:.2f}"
             if k < 1:
                 usd = round(usd * k, 2)
-                p = dict(p, usd=usd, why=(str(p.get("why", "")) + f" · Market {r['label']}, size x{k:.2f}")[:400])
+                p = dict(p, usd=usd, why=(str(p.get("why", "")) + note)[:400])
         if action in ("BUY", "SELL"):
             blocked = self.risk_check(action, usd, now, sym)
             if blocked:
@@ -439,7 +450,7 @@ class Desk:
             out.append(f"Stop-loss: sells a position {L('stop_loss'):.1%} down after fees")
         out.append(f"Take profit: arms at +{L('take_arm'):.1%} after fees, then sells after a {L('pullback'):.1%} pullback from the high")
         if self.time_stop: out.append(f"Time stop: sells after {self.time_stop / 3600:.0f} hours if the take profit never armed")
-        if self.regime: out.append(f"Market mood ({guards.NAME.get(self.guard_kind, self.guard_kind)}'s daily chart): new buys at x0.6 size when choppy, x0.35 and at most {guards.RISK_OFF_MAX} positions open when risk-off")
+        if self.regime: out.append(f"Market mood ({guards.NAME.get(self.guard_kind, self.guard_kind)}'s daily chart): new buys at x0.6 size when choppy, x0.35 and at most {guards.RISK_OFF_MAX} positions open when risk-off; a market rising on its own (hourly trend up, above today's VWAP) is treated as choppy instead, up to {guards.RISK_OFF_MAX + guards.STRONG_EXTRA} positions")
         if self.guard_links: out.append(f"Correlation cap: no new position that moves with {guards.MAX_LINKED} already held (correlation {guards.LINK} or more)")
         out.append(f"Size limits: at most ${L('max_order'):,.0f} an order, {L('max_symbol'):.0%} of the account in one market, {L('max_total'):.0%} in all")
         out.append(f"Daily loss stop: no new buys after losing ${L('daily_loss'):,.0f} in a day")
