@@ -71,3 +71,31 @@ class ScoreboardBucketTests(unittest.TestCase):
         said = q["buckets"]["Crypto rule"][0]; self.assertEqual(said["title"], "Its own chance of winning (said vs won)")
         self.assertEqual((said["rows"][0]["n"], said["rows"][0]["said"], said["rows"][0]["won"]), (6, 0.6, 0.5))   # it said 60%, won half
         edge = q["buckets"]["Crypto rule"][1]; self.assertEqual(edge["title"], "Edge when it bet"); self.assertEqual(edge["rows"][0]["n"], 6)
+
+
+class EarnedSizeTests(unittest.TestCase):
+    def rows(self, n, said, won_share, pnl_each=1.0):
+        k = round(n * won_share)
+        return [{"fair": said, "won": i < k, "pnl": pnl_each if i < k else -pnl_each * 0.5} for i in range(n)]
+
+    def test_base_size_until_the_level_has_a_record(self):
+        import tuning
+        self.assertEqual(tuning.earned_size([], 0.75)[0], 1)
+        self.assertEqual(tuning.earned_size(self.rows(20, 0.75, 0.80), 0.75)[0], 1)          # good, but only 20 bets
+
+    def test_x2_after_thirty_calibrated_winning_bets_and_x4_after_sixty(self):
+        import tuning
+        m, note = tuning.earned_size(self.rows(30, 0.75, 0.74), 0.78)
+        self.assertEqual(m, 2); self.assertIn("won 73% of 30", note)
+        self.assertEqual(tuning.earned_size(self.rows(60, 0.75, 0.78), 0.72)[0], 4)
+        self.assertEqual(tuning.earned_size(self.rows(60, 0.75, 0.74), 0.72)[0], 2)          # within 2 points of what it said, not above
+
+    def test_overconfident_or_losing_levels_stay_at_base(self):
+        import tuning
+        self.assertEqual(tuning.earned_size(self.rows(80, 0.80, 0.50), 0.82)[0], 1)          # said 80%, won 50%
+        self.assertEqual(tuning.earned_size(self.rows(80, 0.60, 0.62, pnl_each=-1.0), 0.6)[0], 1)   # on target but losing money
+
+    def test_levels_are_judged_separately(self):
+        import tuning
+        rows = self.rows(40, 0.75, 0.76) + self.rows(40, 0.45, 0.20)
+        self.assertEqual((tuning.earned_size(rows, 0.75)[0], tuning.earned_size(rows, 0.45)[0]), (2, 1))

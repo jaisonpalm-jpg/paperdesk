@@ -100,7 +100,28 @@ def stats(rows):
     return "\n".join(lines)
 
 
-BUCKETS = [("Its own chance of winning (said vs won)", "fair", [0, .4, .55, .7, .85, 1.01], lambda a, b: f"{a:.0%}–{min(b, 1):.0%}"),
+CHANCE_EDGES = [0, .4, .55, .7, .85, 1.01]
+EARN = [(60, 4, 0.0), (30, 2, -0.02)]   # (settled bets at this confidence, size multiple, how far under what it said it may win)
+
+
+def earned_size(rows, chance):
+    """How much a rule may bet at this confidence: x1 until its own record at this level proves it.
+    x2 after 30+ settled bets that won about as often as it said (within 2 points) and made money; x4 after 60+ that won at least
+    as often as it said and made money. rows: the rule's settled bets with fair (its chance of the side it took), won and pnl.
+    Returns (multiple, a note on the record behind it)."""
+    for lo, hi in zip(CHANCE_EDGES, CHANCE_EDGES[1:]):
+        if lo <= chance < hi: break
+    else: return 1, ""
+    g = [r for r in rows if r.get("fair") is not None and lo <= r["fair"] < hi]
+    if not g: return 1, f"no settled bets yet at {lo:.0%}-{min(hi, 1):.0%}"
+    n, said, won, pnl = len(g), sum(r["fair"] for r in g) / len(g), sum(1 for r in g if r["won"]) / len(g), sum(r["pnl"] for r in g)
+    note = f"at {lo:.0%}-{min(hi, 1):.0%} it won {won:.0%} of {n} settled bets against {said:.0%} said, {'+' if pnl >= 0 else '−'}${abs(pnl):,.0f}"
+    for need, mult, slack in EARN:
+        if n >= need and won >= said + slack and pnl > 0: return mult, note
+    return 1, note
+
+
+BUCKETS = [("Its own chance of winning (said vs won)", "fair", CHANCE_EDGES, lambda a, b: f"{a:.0%}–{min(b, 1):.0%}"),
            ("Edge when it bet", "edge", [0, .10, .15, .25, 1.01], lambda a, b: f"{a:.0%}–{min(b, 1):.0%}"),
            ("Price paid", "price", [0, .2, .35, .5, .65, .85, 1.01], lambda a, b: f"{a * 100:.0f}–{min(b, 1) * 100:.0f}¢"),
            ("Time left", "left", [0, 300, 600, 1200, 2400, 10 ** 9], lambda a, b: f"{a / 60:.0f}–{b / 60:.0f} min" if b < 10 ** 8 else f"over {a / 60:.0f} min"),
@@ -115,7 +136,8 @@ def buckets(rows):
         for lo, hi in zip(edges, edges[1:]):
             g = [r for r in rows if r.get(key) is not None and lo <= r[key] < hi]
             if g: got.append({"label": fmt(lo, hi), "n": len(g), "won": sum(1 for r in g if r["won"]) / len(g), "pnl": round(sum(r["pnl"] for r in g), 2),
-                              "said": sum(r[key] for r in g) / len(g) if key == "fair" else None})
+                              "said": sum(r[key] for r in g) / len(g) if key == "fair" else None,
+                              "size": earned_size(rows, (lo + min(hi, 1)) / 2)[0] if key == "fair" else None})
         if got: out.append({"title": title, "rows": got})
     return out
 

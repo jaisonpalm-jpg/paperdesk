@@ -1343,8 +1343,8 @@ function renderQScore(o){const t=$('qscoretable');t.replaceChildren();if(!o.tota
       if(i===2&&r.win_rate!=null&&r.need!=null)td.className=r.win_rate>=r.need?'up':'down';if((i===4||i===5)&&r.n)td.className=r.pnl>=0?'up':'down';if(i===6&&r.n)td.className=r.week>=0?'up':'down';if(i>=4)td.style.whiteSpace='nowrap';tr.append(td)});body.append(tr)});
   t.append(body);set('qscoreverdict',o.verdict);
   const B=o.buckets||{},names=Object.keys(B);$('qbuckets').hidden=!names.length;
-  $('qbucketrows').replaceChildren(el('div','Settled bets grouped by the conditions when each was placed. A group that keeps losing over 20+ bets is one to cut; the daily review sees the same numbers.','small mute'),...names.map(n=>{const box=el('div',null,'col');box.append(el('strong',n,'small'));
-    B[n].forEach(g=>box.append(el('div',g.title+': '+g.rows.map(r=>r.label+' '+r.n+' bets, '+(r.said!=null?'said '+Math.round(r.said*100)+'%, ':'')+'won '+Math.round(r.won*100)+'%, '+sgn(r.pnl)).join(' · '),'small mute')));return box}))}
+  $('qbucketrows').replaceChildren(el('div','Settled bets grouped by the conditions when each was placed. A group that keeps losing over 20+ bets is one to cut; the daily review sees the same numbers. Bet size is earned the same way: every rule bets its base ($25) at each confidence level until that level has 30+ settled bets that won about as often as the rule said and made money (then x2), or 60+ that won at least as often as it said (then x4).','small mute'),...names.map(n=>{const box=el('div',null,'col');box.append(el('strong',n,'small'));
+    B[n].forEach(g=>box.append(el('div',g.title+': '+g.rows.map(r=>r.label+' '+r.n+' bets, '+(r.said!=null?'said '+Math.round(r.said*100)+'%, ':'')+'won '+Math.round(r.won*100)+'%, '+sgn(r.pnl)+(r.size>1?', now bets x'+r.size:'')).join(' · '),'small mute')));return box}))}
 async function loadStats(){
   let o;try{const r=await fetch('api/stats?d='+deskName);if(!r.ok)throw 0;o=await r.json()}catch(e){return}
   const m=o.summary,tiles=[['Closed trades',m.trades],['Win rate',pct(m.win_rate)],['Profit factor',m.profit_factor==null?'–':m.profit_factor.toFixed(2)],

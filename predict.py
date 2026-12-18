@@ -729,7 +729,8 @@ class Predict:
             if not call: continue
             side, fair, edge = call
             if self.veto_check(m, side, m["ask"] if side == "YES" else 1 - m["bid"], "crypto", now): st["seen"].append(m["id"]); continue
-            r = self.book.buy(m, side, quickrule.STAKE, now, True, f"Rule: {fair:.0%} chance of yes by price speed vs {m['yes']:.0%} in the market")
+            stake, tag = self.stake_for("Rule:", quickrule.STAKE, side, fair)
+            r = self.book.buy(m, side, stake, now, True, f"Rule: {fair:.0%} chance of yes by price speed vs {m['yes']:.0%} in the market" + tag)
             st["seen"].append(m["id"])
             if r.get("verdict") == "Filled on paper": st["n"] += 1; placed += 1; self.detail(r["id"], side, fair, edge, m["end"] - now)
         self.book.put("rule", st)
@@ -780,6 +781,11 @@ class Predict:
     # --- keeping the rules honest: settings, automatic pause, and the team's review ---
     def params(self, kind):
         return tuning.merged(kind, self.book.get("params", {}).get(kind))
+
+    def stake_for(self, prefix, base, side, fair):
+        """The rule's bet size at this confidence: base until its own record at this level earns more (tuning.earned_size)."""
+        mult, note = tuning.earned_size(self.rule_rows(prefix), fair if side == "YES" else 1 - fair)
+        return base * mult, (f" · size x{mult} earned: {note}" if mult > 1 else "")
 
     def detail(self, bet_id, side, fair, edge, left):
         log = self.book.get("rulelog", {})
@@ -906,7 +912,8 @@ class Predict:
                 if not call: continue
                 side, fair, edge = call
                 if self.afd and params.get("veto", 1.0) >= 0.5 and self.afd.check(key, m, side, exp["mu"], now): continue
-                r = self.book.buy(m, side, weather.STAKE, now, True, f"Weather: {weather.CITIES[key]['name']} forecast high {exp['mu']:.0f}°F gives {fair:.0%} for this range vs {m['yes']:.0%} in the market" + (f" (blended with {exp['ens']['n']} forecast-model runs)" if exp.get("ens") else "") + (f"; Visual Crossing says {exp['vc']['high']:.0f}°F" if exp.get("vc") else "") + (f"; running {exp['running']:+.1f}°F vs the forecast right now" if exp.get("running") else ""))
+                stake, tag = self.stake_for("Weather:", weather.STAKE, side, fair)
+                r = self.book.buy(m, side, stake, now, True, f"Weather: {weather.CITIES[key]['name']} forecast high {exp['mu']:.0f}°F gives {fair:.0%} for this range vs {m['yes']:.0%} in the market" + (f" (blended with {exp['ens']['n']} forecast-model runs)" if exp.get("ens") else "") + (f"; Visual Crossing says {exp['vc']['high']:.0f}°F" if exp.get("vc") else "") + (f"; running {exp['running']:+.1f}°F vs the forecast right now" if exp.get("running") else "") + tag)
                 st["seen"].append(m["id"])
                 if r.get("verdict") == "Filled on paper": st["n"] += 1; placed += 1; self.detail(r["id"], side, fair, edge, m["end"] - now)
         self.wx_last = last
@@ -962,7 +969,8 @@ class Predict:
             if not call: continue
             side, fair, edge = call
             if self.veto_check(m, side, m["ask"] if side == "YES" else 1 - m["bid"], "stocks", now): st["seen"].append(m["id"]); continue
-            r = self.book.buy(m, side, quickrule.INDEX_STAKE, now, True, f"Index: {fair:.0%} chance of yes from the {m['asset']} fund's moves vs {m['yes']:.0%} in the market")
+            stake, tag = self.stake_for("Index:", quickrule.INDEX_STAKE, side, fair)
+            r = self.book.buy(m, side, stake, now, True, f"Index: {fair:.0%} chance of yes from the {m['asset']} fund's moves vs {m['yes']:.0%} in the market" + tag)
             st["seen"].append(m["id"])
             if r.get("verdict") == "Filled on paper": st["n"] += 1; placed += 1; self.detail(r["id"], side, fair, edge, m["end"] - now)
         self.book.put("idx", st)
@@ -1002,7 +1010,8 @@ class Predict:
                 if r == "edge" and (best is None or why["edge"] > best): best, info["need_edge"] = why["edge"], why["need_edge"]
                 continue
             side, fair, edge, known = call
-            r = self.book.buy(m, side, tsa.STAKE, now, True, f"TSA: {known} of 7 days published; {fair:.0%} chance of {side.lower()} in both readings of which days count, vs {m['yes']:.0%} yes in the market")
+            stake, tag = self.stake_for("TSA:", tsa.STAKE, side, fair)
+            r = self.book.buy(m, side, stake, now, True, f"TSA: {known} of 7 days published; {fair:.0%} chance of {side.lower()} in both readings of which days count, vs {m['yes']:.0%} yes in the market" + tag)
             st["seen"].append(m["id"])
             if r.get("verdict") == "Filled on paper": st["n"] += 1; placed += 1; self.detail(r["id"], side, fair, edge, m["end"] - now)
         if not (getattr(self, "tsa_note", None) or {}).get("at") == now or placed:
@@ -1042,7 +1051,8 @@ class Predict:
             call = fxrule.decide(m, view[0], view[1], now, QFEE)
             if not call: continue
             side, fair, edge = call
-            r = self.book.buy(m, side, fxrule.STAKE, now, True, f"FX: {m['asset']} at {view[0]:g}; its recent movement gives {fair:.0%} for this, vs {m['yes']:.0%} in the market")
+            stake, tag = self.stake_for("FX:", fxrule.STAKE, side, fair)
+            r = self.book.buy(m, side, stake, now, True, f"FX: {m['asset']} at {view[0]:g}; its recent movement gives {fair:.0%} for this, vs {m['yes']:.0%} in the market" + tag)
             st["seen"].append(m["id"])
             if r.get("verdict") == "Filled on paper": st["n"] += 1; placed += 1; self.detail(r["id"], side, fair, edge, m["end"] - now)
         self.book.put("fxrule", st)
