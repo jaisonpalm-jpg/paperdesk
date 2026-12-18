@@ -1001,7 +1001,7 @@ async function loadAccounts(){let o;try{const r=await fetch('api/accounts');if(!
   $('actotal').replaceChildren(tile('All accounts',acMoney(T.equity),'',`started with ${acMoney(T.start)}`),tile('Change',acMoney(T.change,1)+pc(T.ret),T.change>=0?'up':'down',`${T.ahead} ahead · ${T.behind} behind`),
     tile('Money won',acMoney(T.won,1),'up',`${T.won_n} winning trades`),tile('Money lost',acMoney(T.lost,1),'down',`${T.lost_n} losing trades`));
   const box=$('acgroups');box.replaceChildren();
-  ['AI team','Comparison rules','Quick markets','Other tests'].forEach(g=>{const list=o.accounts.filter(a=>a.group===g);if(!list.length)return;box.append(el('h3',g,'acgrouph'));const grid=el('div',null,'acgrid');
+  [['Live accounts',a=>a.status==='Live'],...['AI team','Comparison rules','Quick markets','Other tests'].map(g=>[g,a=>a.group===g&&a.status!=='Live'])].forEach(([g,f])=>{const list=o.accounts.filter(f);if(!list.length)return;box.append(el('h3',g,'acgrouph'));const grid=el('div',null,'acgrid');
     list.forEach(a=>{const c=el('section',null,'card accard');const top=el('div',null,'row');top.append(el('b',a.name),el('span',a.status,'acchip '+a.status));c.append(top);
       const bal=el('div');bal.append(el('span',acMoney(a.equity),'big'),el('span','  '+acMoney(a.change,1)+pc(a.ret),'small '+(a.change>=0?'up':'down')));c.append(bal);
       c.append(el('div',a.what,'small mute'));
