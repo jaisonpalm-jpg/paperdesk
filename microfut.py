@@ -96,6 +96,12 @@ class Micro:
                                                   "pnl": round(pnl, 2), "fund": round(fund, 2), "move": round(px / p["entry"] - 1, 5),
                                                   "why": why}])[-200:]
 
+    def trips_between(self, t0, t1):
+        """Closed micro-futures trades in [t0, t1), shaped like Desk round trips, for the Results breakdown."""
+        with self.lock:
+            return [{"symbol": x["code"], "t0": x["opened"], "t1": x["closed"], "pnl": x["pnl"], "basis": 0.0, "exit": x.get("why", ""),
+                     "why": "Trend rule: one contract"} for x in self.d["trades"] if t0 <= x["closed"] < t1]
+
     def tick(self, proxy, market, now=None):
         """Feed one fund's market (the desk's shape: bid, ask, time, bars). Returns what happened, for tests."""
         now = now or time.time()

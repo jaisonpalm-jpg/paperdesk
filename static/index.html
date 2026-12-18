@@ -141,6 +141,12 @@ body:not(.resultsview) .resultsonly{display:none!important}body.resultsview .mai
 .betrow[open] .bq{white-space:normal}.betrow .bd{display:flex;flex-direction:column;gap:6px;padding-top:6px}
 #dectable td:not(:first-child),#dectable th{white-space:nowrap}#missedtable th,#missedtable td{white-space:nowrap!important;padding-left:5px;padding-right:5px}
 #aboutpage .card{grid-column:1/-1;display:flex;flex-direction:column;gap:10px}
+.bdtiles{display:grid;grid-template-columns:1fr 1fr;gap:10px}.bdtile{border:1px solid var(--line);border-radius:14px;padding:10px 12px}.bdtile .big{font-size:22px}
+.bdgroup h3{margin:10px 0 4px;font-size:13px;text-transform:uppercase;letter-spacing:.06em;color:var(--mute)}
+.bdacct{display:block;width:100%;text-align:left;background:none;border:0;border-top:1px solid var(--line);padding:10px 2px;color:inherit;font:inherit;cursor:pointer}
+.bdacct .bdtop{display:flex;justify-content:space-between;gap:8px;align-items:baseline;flex-wrap:wrap}.bdacct .bdnums{display:flex;gap:14px;font-size:13px;white-space:nowrap}
+.bdtrades{padding:0 2px 8px}.bdtrade{display:grid;grid-template-columns:auto 1fr auto;gap:8px;font-size:12px;padding:3px 0;border-bottom:1px dashed var(--line)}
+@media (max-width:900px){.bdcard{order:-2!important}}
 </style></head><body><div class="wrap" id="top">
 <header class="card row" style="padding:10px 18px">
 <div class="row"><h1>Agent Desk</h1><nav aria-label="Main"><a href="#top">Desk</a><a href="#agents">Agents</a><a href="#predict">Predict</a><a href="#watch">Watchlist</a><a href="#headlines">News</a><a href="#journal">Journal</a><a href="#results">Results</a><a href="#calendar">Calendar</a><a href="#settings">Settings</a></nav></div>
@@ -276,6 +282,10 @@ body:not(.resultsview) .resultsonly{display:none!important}body.resultsview .mai
 <div class="group" id="jrdays" role="group" aria-label="Day"></div><div id="jrbody" class="col"><div class="small mute">Loading…</div></div>
 <div class="small mute">Written each evening at 9:15 pm Eastern from every paper account's closed trades and settled bets that day. The numbers and first-pass advice come from code; when the Desk Lead's AI is on, it writes the summary and advice from those numbers. Advice only: nothing changes unless you change it.</div></section>
 <section class="card scroll journal journalonly" id="journal"><h2>Trade journal</h2><table><thead><tr><th>Time</th><th>Market</th><th>Side</th><th>Qty</th><th>Price</th><th>Result</th><th>Why</th></tr></thead><tbody id="rows"></tbody></table></section>
+<section class="card col resultsonly bdcard" id="bdcard" aria-label="Today and this week"><div class="row"><h2>Today and this week</h2><span class="small mute" id="bdnote"></span></div>
+<div class="bdtiles"><div class="bdtile" id="bdtoday"></div><div class="bdtile" id="bdweek"></div></div>
+<div class="small" id="bdline" role="status"></div><div id="bdgroups" class="col"></div>
+<div class="small mute">Every paper account and every rule being tested, across all desks. Closed trades and settled bets only; days and weeks are Eastern, weeks start Monday. Tap an account for its trades.</div></section>
 <section class="card col resultsonly scorecard" id="scorecard" aria-label="Scoreboard"><div class="row"><h2>Scoreboard</h2><span class="small mute" id="scorenote"></span></div>
 <div class="small mute">Is the team any better than something simple? Separate paper accounts trade the same live prices under the same fees and limits: the trend rule rides longer moves; the spike rule buys a sudden jump on heavy trading and is out within an hour; the dip rule buys a sharp drop in a rising market when no headline explains it, and sells on a partial bounce, a further drop or after four hours. The short rule bets on a fall: it shorts a sharp drop on heavy trading in a market already trending down, and covers within two hours (paper only). A row with a "from" date started later, so it covers less time.</div>
 <div class="rscroll"><table class="rtable" id="scoretable"></table></div><div class="small" id="scoreverdict" role="status"></div>
@@ -944,6 +954,31 @@ async function saveLimits(values){
 $('limitform').onsubmit=e=>{e.preventDefault();const v={};for(const [k,[,,f]] of Object.entries(LABELS))v[k]=Number(e.target.elements[k].value)/f;saveLimits(v)};
 $('limitdef').onclick=()=>{if(limits)saveLimits(Object.fromEntries(Object.entries(limits).map(([k,x])=>[k,x.default])))};
 $('capform2').onsubmit=async e=>{e.preventDefault();await postTeam({cap:Number(e.target.elements.cap.value)});set('capmsg','Saved.');loadSettings()};
+
+let bdOpen=new Set();
+function bdMoney(v){const a=Math.abs(v),d=a<100?2:0;return (v>=0?'+':'−')+'$'+a.toLocaleString(undefined,{minimumFractionDigits:d,maximumFractionDigits:d})}
+function bdTile(id,label,t){$(id).replaceChildren(el('div',label,'small mute'),el('div',t.n?bdMoney(t.net):'–','big '+(t.n?(t.net>=0?'up':'down'):'')),el('div',t.n?`${t.n} closed · ${t.won} won · ${t.lost} lost`:'Nothing closed yet','small mute'))}
+async function loadBD(){let o;try{const r=await fetch('api/breakdown');if(!r.ok)throw 0;o=await r.json()}catch(e){set('bdline','Could not load the breakdown.');return}
+  set('bdnote','Updated '+new Date().toLocaleTimeString([],{hour:'numeric',minute:'2-digit'}));
+  bdTile('bdtoday','Today',o.today);bdTile('bdweek','Week to date',o.week);
+  const bits=[];if(o.top)bits.push(`Best today: ${o.top.name} ${bdMoney(o.top.net)}`);if(o.bottom)bits.push(`Worst today: ${o.bottom.name} ${bdMoney(o.bottom.net)}`);
+  set('bdline',bits.join(' · ')||(o.week.n?'Nothing closed yet today.':'Nothing closed yet this week.'));
+  const groups=$('bdgroups');groups.replaceChildren();
+  ['AI team','Comparison rules','Quick markets','Other tests'].forEach(g=>{const list=o.accounts.filter(a=>a.group===g);if(!list.length)return;const box=el('div',null,'bdgroup');box.append(el('h3',g));
+    list.forEach(a=>{const key=a.group+'|'+a.name,b=el('button',null,'bdacct');b.type='button';b.setAttribute('aria-expanded',String(bdOpen.has(key)));
+      const top=el('div',null,'bdtop'),nums=el('div',null,'bdnums');
+      [['Today',a.today],['Week',a.week]].forEach(([l,t])=>{const sp=el('span',l+' ','mute');sp.append(el('b',t.n?bdMoney(t.net):'–',t.n?(t.net>=0?'up':'down'):''));if(t.n)sp.append(el('span',` ${t.won}W ${t.lost}L`,'mute'));nums.append(sp)});
+      top.append(el('b',a.name),nums);b.append(top,el('div',a.what,'small mute'));
+      const bw=[];if(a.best)bw.push('Won on '+a.best.what+' '+bdMoney(a.best.net));if(a.worst)bw.push('Lost on '+a.worst.what+' '+bdMoney(a.worst.net));if(bw.length)b.append(el('div','Today: '+bw.join(' · '),'small'));
+      const det=el('div',null,'bdtrades');det.hidden=!bdOpen.has(key);
+      a.trades.forEach(t=>{const r=el('div',null,'bdtrade'),when=new Date(t.t*1000);
+        r.append(el('span',(t.today?'':when.toLocaleDateString([],{weekday:'short'})+' ')+when.toLocaleTimeString([],{hour:'numeric',minute:'2-digit'}),'mute'),
+          el('span',t.what+' · '+[t.why,t.exit].filter(Boolean).join(' → ')),el('b',bdMoney(t.pnl),t.pnl>=0?'up':'down'));det.append(r)});
+      if(!a.trades.length)det.append(el('div','No trades this week.','small mute'));
+      b.onclick=()=>{det.hidden=!det.hidden;b.setAttribute('aria-expanded',String(!det.hidden));det.hidden?bdOpen.delete(key):bdOpen.add(key)};
+      box.append(b,det)});groups.append(box)});
+  if(o.quiet.length)groups.append(el('div','No trades yet this week: '+o.quiet.join(', ')+'.','small mute'))}
+setInterval(()=>{if(location.hash==='#results')loadBD()},60000);
 function view(){const h=location.hash,on=h==='#watch',cfg=h==='#settings',nw=h==='#headlines',pr=h==='#predict',ag=h==='#agents',jr=h==='#journal',ca=h==='#calendar',rs=h==='#results';document.body.classList.toggle('resultsview',rs);document.body.classList.toggle('aboutview',h==='#about');document.body.classList.toggle('teamview',ag);document.body.classList.toggle('journalview',jr);document.body.classList.toggle('calview',ca);document.body.classList.toggle('watching',on);document.body.classList.toggle('settingsview',cfg);document.body.classList.toggle('newsview',nw);document.body.classList.toggle('predictview',pr);
   document.querySelectorAll('.tabbar a').forEach(a=>a.getAttribute('href')===h?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current'));
   const inMore=!!document.querySelector('#moremenu a[href="'+h+'"]');$('morebtn').toggleAttribute('aria-current',inMore);$('moremenu').hidden=true;$('morebtn').setAttribute('aria-expanded','false');
@@ -952,7 +987,7 @@ function view(){const h=location.hash,on=h==='#watch',cfg=h==='#settings',nw=h==
   else if(pr){scrollTo(0,0);loadPredict()}
   else if(ag){scrollTo(0,0);loadAuto()}
   else if(jr){scrollTo(0,0);loadRecap()}
-  else if(rs){scrollTo(0,0)}
+  else if(rs){scrollTo(0,0);loadBD()}
   else if(ca){scrollTo(0,0);loadCal()}
   else if(on){scrollTo(0,0);loadWatch()}else if(location.hash){const t=document.querySelector(location.hash);if(t)t.scrollIntoView()}}
 $('morebtn').onclick=e=>{e.stopPropagation();const m=$('moremenu');m.hidden=!m.hidden;$('morebtn').setAttribute('aria-expanded',String(!m.hidden))};

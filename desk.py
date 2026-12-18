@@ -38,6 +38,7 @@ import microfut
 import catalysts
 import setups
 import newsaudit
+import breakdown
 import guards
 import riskstops
 from lockin import Lock
@@ -774,7 +775,7 @@ def remove_market(desks, text):
     return ""
 
 
-def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, alerts=None, replays=None, leaders=None, feed=None, predict=None, shadows=None, lock=None, autopilot=None, spikes=None, missed=None, dips=None, shorts=None, copier=None, audit=None, micro=None, trial=None, heat=None, tshort=None, scout=None, jrecap=None, scalper=None):
+def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, alerts=None, replays=None, leaders=None, feed=None, predict=None, shadows=None, lock=None, autopilot=None, spikes=None, missed=None, dips=None, shorts=None, copier=None, audit=None, micro=None, trial=None, heat=None, tshort=None, scout=None, jrecap=None, scalper=None, results=None):
     desks = desks if isinstance(desks, dict) else {"crypto": desks}  # name -> Desk; the first is the default page
     secret = hashlib.sha256(("desk|" + (os.environ.get("SESSION_SECRET") or password or "")).encode()).digest()
     fails = {}  # client address -> times of recent wrong passwords
@@ -890,6 +891,8 @@ def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, a
                 self.send(200, json.dumps(scalper.view()).encode())
             elif self.path == "/api/journalrecap" and jrecap:
                 self.send(200, json.dumps(jrecap.view()).encode())
+            elif self.path == "/api/breakdown" and results:
+                self.send(200, json.dumps(results()).encode())
             elif self.path == "/api/shortscout" and scout:
                 self.send(200, json.dumps(scout.view()).encode())
             elif self.path == "/api/micro" and micro:
@@ -1380,6 +1383,29 @@ def main():
                                 lambda: {**{names.get(k, k.title()): d for k, d in desks.items()}, "Team shorts": tshort, "Copy longs": copier.desks["long"], "Copy shorts": copier.desks["short"], "BTC scalp test": scalper},
                                 lambda: predict.book.calendar() if predict else [], team)
 
+    kinds = {"crypto": "crypto", "stocks": "stocks", "forex": "forex"}
+    team_what = "The AI agents pick the trades; code sets the volatility stop, the size and the market-mood, correlation and time-stop guards."
+    rule_what = {"Trend rule": "Buys when the 2-hour average is above the 8-hour average. No AI.",
+                 "Spike rule": "Buys a sudden jump on heavy volume. No AI.",
+                 "Dip rule": "Buys a sharp drop that looks overdone. No AI.",
+                 "Short rule": "Bets on falls with a plain price rule. No AI."}
+
+    def results_accounts():
+        out = []
+        for k, d in desks.items():
+            out.append(("AI team", f"AI team · {kinds.get(k, k)}", team_what, d))
+            if d.mirror: out.append(("AI team", f"Fixed-stop twin · {kinds.get(k, k)}", "The same team orders with the old fixed stop and no volatility sizing, for the stops test.", d.mirror))
+        out.append(("AI team", "Team shorts", "The team's own short picks on stocks.", tshort))
+        for label, group in (("Trend rule", shadows), ("Spike rule", spikes), ("Dip rule", dips), ("Short rule", shorts)):
+            for k, d in group.items(): out.append(("Comparison rules", f"{label} · {kinds.get(k, k)}", rule_what[label], d))
+        out += [("Other tests", "Copy longs", "Copies the longs of watched Hyperliquid wallets.", copier.desks["long"]),
+                ("Other tests", "Copy shorts", "Copies the shorts of watched Hyperliquid wallets.", copier.desks["short"]),
+                ("Other tests", "BTC scalp test", "Code-only Bitcoin scalps from the order book, scored at the app's fees.", scalper),
+                ("Other tests", "Micro futures", "One-contract micro futures on the trend rule.", micro)]
+        return out
+
+    results = lambda: breakdown.build(results_accounts(), predict.book.calendar() if predict else [], time.time())
+
     def autopilot_loop():
         time.sleep(90)
         while True:
@@ -1408,7 +1434,7 @@ def main():
             time.sleep(60)
 
     threading.Thread(target=micro_loop, daemon=True).start()
-    serve(desks, port, watch, password, host, team, alerts, replays, Leaders(STORE / "leaders.json"), feed, predict, shadows, Lock(STORE / "lockin.json"), autopilot, spikes, missed, dips, shorts, copier, audit, micro, trial, heat, tshort, scout, jrecap, scalper).serve_forever()
+    serve(desks, port, watch, password, host, team, alerts, replays, Leaders(STORE / "leaders.json"), feed, predict, shadows, Lock(STORE / "lockin.json"), autopilot, spikes, missed, dips, shorts, copier, audit, micro, trial, heat, tshort, scout, jrecap, scalper, results).serve_forever()
 
 
 if __name__ == "__main__":
