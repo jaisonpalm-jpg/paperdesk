@@ -158,6 +158,13 @@ body:not(.deskhome) .heatallbtn{display:none}.deskname{color:var(--accent)}
 .confbar{position:relative;height:6px;border-radius:3px;background:var(--line);margin:2px 0 4px}.confbar span{position:absolute;left:0;top:0;bottom:0;border-radius:3px;background:var(--accent)}.confbar i{position:absolute;top:-3px;width:2px;height:12px;background:var(--text,#fff);transform:translateX(-1px)}
 #nbchips{flex-wrap:wrap;border-radius:18px}#nbchips button{white-space:nowrap}
 .group{max-width:100%;overflow-x:auto;scrollbar-width:none}.group::-webkit-scrollbar{display:none}.group button{flex:0 0 auto}#nbchips.group{overflow-x:visible}
+@keyframes fxbuy{0%,100%{fill:var(--soft)}50%{fill:var(--up)}}@keyframes fxsell{0%,100%{fill:var(--soft)}50%{fill:var(--down)}}
+@keyframes fxhub{0%,100%{transform:translate(150px,152px) scale(1)}50%{transform:translate(150px,152px) scale(1.25)}}
+@keyframes fxrise{0%{opacity:0;transform:translateY(8px)}15%{opacity:1;transform:translateY(0)}80%{opacity:1}100%{opacity:0;transform:translateY(-14px)}}
+.ftable.fxbuy{animation:fxbuy .6s ease-in-out 7;stroke:var(--up)!important}.ftable.fxsell{animation:fxsell .6s ease-in-out 7;stroke:var(--down)!important}
+#hubg.fxbuy,#hubg.fxsell{animation:fxhub .6s ease-in-out 7}
+.fxlabel{animation:fxrise 4.2s ease-out forwards;paint-order:stroke;stroke:var(--card);stroke-width:4px;stroke-linejoin:round}.fxlabel.fxbuy{fill:var(--up)}.fxlabel.fxsell{fill:var(--down)}
+@media (prefers-reduced-motion:reduce){.ftable.fxbuy,.ftable.fxsell,#hubg.fxbuy,#hubg.fxsell{animation:none}.ftable.fxbuy{fill:var(--up)}.ftable.fxsell{fill:var(--down)}.fxlabel{animation:none}}
 </style></head><body><div class="wrap" id="top">
 <header class="card row" style="padding:10px 18px">
 <div class="row"><h1>Agent Desk</h1><nav aria-label="Main"><a href="#top">Desk</a><a href="#agents">Agents</a><a href="#predict">Predict</a><a href="#watch">Watchlist</a><a href="#headlines">News</a><a href="#journal">Journal</a><a href="#accounts">Accounts</a><a href="#results">Results</a><a href="#calendar">Calendar</a><a href="#settings">Settings</a></nav></div>
@@ -377,7 +384,7 @@ body:not(.deskhome) .heatallbtn{display:none}.deskname{color:var(--accent)}
 <g id="spokes" fill="none" stroke-width="2"></g>
 <g id="hubg" transform="translate(150 150)"><circle class="ping" r="20" fill="none" stroke-width="2" style="stroke:var(--accent)"/><circle r="18" style="fill:var(--glow);stroke:var(--accent)"/><text y="4" text-anchor="middle" font-size="12" font-weight="700" style="fill:var(--ink)" id="hub">BTC</text></g>
 <defs><g id="bot"><path d="M0 -22V-30" stroke-width="2" style="stroke:var(--accent)"/><circle cy="-32" r="3" style="fill:var(--accent)"/><rect x="-24" y="-22" width="48" height="40" rx="19" stroke-width="1.5" style="fill:var(--soft);stroke:var(--accent)"/><rect class="eye" x="-12" y="-10" width="7" height="10" rx="3.5" style="fill:var(--accent)"/><rect class="eye" x="5" y="-10" width="7" height="10" rx="3.5" style="fill:var(--accent)"/><path d="M-8 9H8" stroke-width="2" stroke-linecap="round" style="stroke:var(--mute)"/></g><g id="botz"><path d="M0 -22V-30" stroke-width="2" style="stroke:var(--accent);opacity:.45"/><circle cy="-32" r="3" style="fill:var(--accent);opacity:.45"/><rect x="-24" y="-22" width="48" height="40" rx="19" stroke-width="1.5" style="fill:var(--soft);stroke:var(--accent)"/><path d="M-13 -5q3.5 3.5 7 0M6 -5q3.5 3.5 7 0" fill="none" stroke-width="2" stroke-linecap="round" style="stroke:var(--accent)"/><circle cy="9" r="2.2" fill="none" stroke-width="1.5" style="stroke:var(--mute)"/></g></defs>
-<g id="nodes"></g><g id="botrows"></g>
+<g id="nodes"></g><g id="botrows"></g><g id="fillfxg" pointer-events="none"></g>
 </svg></div><div class="inset" id="activity">Connecting…</div><button id="halt">Halt all agents</button></section>
 <section class="team" id="team" aria-label="Agent team">
 <article class="card agent pop"><div class="row"><div><strong id="name">Agent</strong><div class="small mute">Trading now</div></div><span class="badge" id="view">–</span></div>
@@ -576,6 +583,7 @@ async function refresh(){
   const sleeping=!halted&&s.open===false;if(sleepNow!==sleeping){sleepNow=sleeping;floorSig='';drawFloor()}
   $('floor').className=sleeping?'sleep':running?'run':'';
   if(thinkNow!==!!s.thinking){thinkNow=!!s.thinking;drawFloor()}
+  watchFills(s);
   if(s.thinking)loadTeam();
   set('fstate',halted?'Paused':s.open===false?'Market closed':!running?'Waiting':s.thinking?'Thinking':'Watching');
   set('activity',halted?'Team is halted':s.ready&&!s.open?'US stock market is closed. Orders wait for 9:30 am New York time.':!running?'Waiting for good prices':s.thinking?'The team is deciding':'The team is watching for the next 15-minute candle');
@@ -1095,6 +1103,20 @@ const WORD={scout:'Scanning',news:'Reading',chart:'Reading',skeptic:'Doubting',l
 let thinkNow=false,floorSig='';
 const spread=(c,i)=>c===1?150:c===2?100+i*100:c===3?80+i*70:70+i*(160/3);
 let sleepNow=false;   // the market on screen is closed: the bots nap
+let fillFx=null,fillSeen={};
+function watchFills(s){   // a buy or sell filled since the last look: the table flashes and a label floats up
+  const fills=(s.log||[]).filter(r=>r.verdict==='Filled on paper'&&(r.action==='BUY'||r.action==='SELL'));
+  const newest=fills.reduce((m,r)=>Math.max(m,r.t),0),seen=fillSeen[deskName];
+  fillSeen[deskName]=Math.max(seen||0,newest);
+  if(seen==null||!newest||newest<=seen)return;                        // first look at this desk: remember, don't replay old fills
+  const r=fills.filter(x=>x.t>seen).sort((a,b)=>b.t-a.t)[0];if(!r)return;
+  playFill(r.action==='BUY'?'buy':'sell',`${r.action==='BUY'?'Bought':'Sold'} ${short(r.symbol)} ${usd(r.usd)}`)}
+function playFill(side,label){
+  fillFx={side,until:Date.now()+4200};const t=$('ftable');
+  if(t){t.classList.remove('fxbuy','fxsell');void t.getBoundingClientRect();t.classList.add('fx'+side)}
+  $('hubg').classList.remove('fxbuy','fxsell');void $('hubg').getBoundingClientRect();$('hubg').classList.add('fx'+side);
+  const g=$('fillfxg');g.innerHTML=`<text class="fxlabel fx${side}" x="150" y="186" text-anchor="middle" font-size="11" font-weight="700"></text>`;g.firstChild.textContent=label;
+  setTimeout(()=>{if(fillFx&&Date.now()>=fillFx.until){$('ftable')?.classList.remove('fxbuy','fxsell');$('hubg').classList.remove('fxbuy','fxsell');g.innerHTML='';fillFx=null}},4300)}
 function drawFloor(){
   if(!crew)return;const ag=crew.agents,live=a=>a.state==='on'||a.state==='locked';
   const anyBusy=ag.some(a=>a.busy),busy=a=>live(a)&&(a.busy||(a.id==='gate'&&thinkNow&&!anyBusy));
@@ -1108,7 +1130,8 @@ function drawFloor(){
     for(let j=0;j<bc;j++)seats.push(['bottom',spread(bc,j)]);
     seats.push(['side',38])}
   const wide=n>4,tx0=wide?70:92,tx1=wide?230:208,nb=wide?5:7,TY=112,BY=192,cl=x=>Math.max(tx0+8,Math.min(tx1-8,x));
-  let sp=`<rect x="${tx0}" y="${TY}" width="${tx1-tx0}" height="${BY-TY}" rx="18" stroke-width="1" style="fill:var(--soft);stroke:var(--line)"/>`,nd='',hasLow=false,hasSide=false;
+  const fx=fillFx&&Date.now()<fillFx.until?' fx'+fillFx.side:'';
+  let sp=`<rect id="ftable" class="ftable${fx}" x="${tx0}" y="${TY}" width="${tx1-tx0}" height="${BY-TY}" rx="18" stroke-width="1" style="fill:var(--soft);stroke:var(--line)"/>`,nd='',hasLow=false,hasSide=false;
   on.forEach((a,k)=>{
     const [side,x]=seats[k],lvl=busy(a)?'busy':'idle',word=lvl==='busy'?(WORD[a.id]||'Working'):sleepNow?'Asleep':a.kind==='code'?'Ready':'Waiting';
     const y=side==='top'?80:side==='bottom'?232:152,up=side==='top';let bars='',ln='';
