@@ -44,6 +44,7 @@ import quickrule
 import tuning
 import botbrief
 import breakdown
+import cryptomiss
 import guards
 import riskstops
 import setupveto
@@ -394,6 +395,12 @@ class Desk:
             blocked = self.risk_check(action, usd, now, sym)
             if blocked:
                 verdict = "Blocked: " + blocked
+                rule = guards.rule_of(blocked) if action == "BUY" and self.guard_kind else None
+                if rule and sym in self.markets:   # remember it, to see later what the price did: did the guard cost a gain or save a loss?
+                    gl = self.get("guardlog", [])
+                    if not any(x["sym"] == sym and x["rule"] == rule and now - x["t"] < 3600 for x in gl[-50:]):
+                        gl.append({"t": now, "sym": sym, "rule": rule, "price": self.markets[sym]["ask"], "after": None})
+                        self.put("guardlog", gl[-400:])
                 day = clock.day(now)
                 if blocked == "daily loss stop" and self.alert and self.get("loss_alert", "") != day:  # once a day, not every candle
                     self.put("loss_alert", day)
@@ -438,6 +445,18 @@ class Desk:
         out.append(f"Daily loss stop: no new buys after losing ${L('daily_loss'):,.0f} in a day")
         if L("cool_off"): out.append(f"Cool-off: waits {L('cool_off') / 60:.0f} minutes before buying a market again after an exit")
         return out
+
+    def score_guards(self, now=None):
+        """Fill in how the price moved in the 4 hours after each guard block."""
+        now = now or time.time()
+        gl, changed = self.get("guardlog", []), False
+        for x in gl:
+            if x["after"] is None and now - x["t"] >= guards.FOLLOW:
+                bid = (self.markets.get(x["sym"]) or {}).get("bid")
+                if bid: x["after"] = bid / x["price"] - 1; changed = True
+                elif now - x["t"] > 3 * 86400: x["after"] = 0.0; x["lost"] = True; changed = True
+        if changed:
+            with self.lock: self.put("guardlog", gl); self.db.commit()
 
     def regime_view(self):
         """The market's mood for this desk, for the Desk page; None where the guard is off or not yet read."""
@@ -804,7 +823,7 @@ def remove_market(desks, text):
     return ""
 
 
-def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, alerts=None, replays=None, leaders=None, feed=None, predict=None, shadows=None, lock=None, autopilot=None, spikes=None, missed=None, dips=None, shorts=None, copier=None, audit=None, micro=None, trial=None, heat=None, tshort=None, scout=None, jrecap=None, scalper=None, results=None, books=None, setupdesks=None):
+def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, alerts=None, replays=None, leaders=None, feed=None, predict=None, shadows=None, lock=None, autopilot=None, spikes=None, missed=None, dips=None, shorts=None, copier=None, audit=None, micro=None, trial=None, heat=None, tshort=None, scout=None, jrecap=None, scalper=None, results=None, books=None, setupdesks=None, cmoves=None):
     desks = desks if isinstance(desks, dict) else {"crypto": desks}  # name -> Desk; the first is the default page
     secret = hashlib.sha256(("desk|" + (os.environ.get("SESSION_SECRET") or password or "")).encode()).digest()
     fails = {}  # client address -> times of recent wrong passwords
@@ -948,6 +967,9 @@ def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, a
                 self.send(200, json.dumps(team.brief_view()).encode())
             elif self.path == "/api/accounts" and books:
                 self.send(200, json.dumps(books()).encode())
+            elif self.path == "/api/cryptomoves":
+                self.send(200, json.dumps({"moves": cmoves.view() if cmoves else None,
+                                           "guards": {k: guards.block_report(d.get("guardlog", [])) for k, d in desks.items() if d.guard_kind}}).encode())
             elif self.path == "/api/breakdown" and results:
                 self.send(200, json.dumps(results()).encode())
             elif self.path == "/api/shortscout" and scout:
@@ -1605,6 +1627,17 @@ def main():
         if micro: out.append(micro_account)
         return accounts_mod.build(out)
 
+    cmoves = cryptomiss.Watch(STORE / "cryptomoves.json", desks["crypto"]) if "crypto" in desks else None
+    if cmoves: threading.Thread(target=cmoves.loop, daemon=True).start()
+
+    def guard_loop():
+        while True:
+            for d in desks.values():
+                try: d.score_guards()
+                except Exception as e: print("Guard follow-up problem:", type(e).__name__, e)
+            time.sleep(300)
+    threading.Thread(target=guard_loop, daemon=True).start()
+
     results = lambda: breakdown.build(results_accounts(), predict.book.calendar() if predict else [], time.time())
 
     def autopilot_loop():
@@ -1635,7 +1668,7 @@ def main():
             time.sleep(60)
 
     threading.Thread(target=micro_loop, daemon=True).start()
-    serve(desks, port, watch, password, host, team, alerts, replays, Leaders(STORE / "leaders.json"), feed, predict, shadows, Lock(STORE / "lockin.json"), autopilot, spikes, missed, dips, shorts, copier, audit, micro, trial, heat, tshort, scout, jrecap, scalper, results, all_accounts, setupdesks).serve_forever()
+    serve(desks, port, watch, password, host, team, alerts, replays, Leaders(STORE / "leaders.json"), feed, predict, shadows, Lock(STORE / "lockin.json"), autopilot, spikes, missed, dips, shorts, copier, audit, micro, trial, heat, tshort, scout, jrecap, scalper, results, all_accounts, setupdesks, cmoves).serve_forever()
 
 
 if __name__ == "__main__":

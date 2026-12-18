@@ -306,6 +306,11 @@ body:not(.deskhome) .heatallbtn{display:none}.deskname{color:var(--accent)}
 <div class="bdtiles"><div class="bdtile" id="bdtoday"></div><div class="bdtile" id="bdweek"></div></div>
 <div class="small" id="bdline" role="status"></div><div id="bdgroups" class="col"></div>
 <div class="small mute">Every paper account and every rule being tested, across all desks. Closed trades and settled bets only; days and weeks are Eastern, weeks start Monday. Tap an account for its trades.</div></section>
+<section class="card col resultsonly bdcard" id="gdcard" aria-label="Guards and big crypto moves"><div class="row"><h2>Guards and big crypto moves <span class="small mute">· all desks</span></h2></div>
+<div class="small mute">Every buy a guard blocked is checked 4 hours later: if the price rose, the guard cost a gain; if it fell, it saved a loss. A verdict appears after 10 checked blocks.</div>
+<div id="gdrules" class="col"></div>
+<h3 style="margin:8px 0 0;font-size:15px">Big crypto moves</h3>
+<div class="small mute" id="cmnote"></div><div id="cmlist" class="col"></div></section>
 <section class="card col resultsonly scorecard" id="scorecard" aria-label="Scoreboard"><div class="row"><h2>Scoreboard<span class="deskname"></span></h2><span class="small mute" id="scorenote"></span></div>
 <div class="small mute">Is the team any better than something simple? Separate paper accounts trade the same live prices under the same fees and limits: the trend rule rides longer moves; the spike rule buys a sudden jump on heavy trading and is out within an hour; the dip rule buys a sharp drop in a rising market when no headline explains it, and sells on a partial bounce, a further drop or after four hours. The short rule bets on a fall: it shorts a sharp drop on heavy trading in a market already trending down, and covers within two hours (paper only). A row with a "from" date started later, so it covers less time.</div>
 <div class="rscroll"><table class="rtable" id="scoretable"></table></div><div class="small" id="scoreverdict" role="status"></div>
@@ -1050,6 +1055,21 @@ async function loadBrief(){try{const r=await fetch('api/brief');if(r.ok)briefSho
 async function saveBrief(text){set('briefmsg','Saving…');try{const r=await fetch('api/brief',{method:'POST',headers:{'X-Desk':'1','Content-Type':'application/json'},body:JSON.stringify({text})});const o=await r.json();if(!r.ok)throw 0;briefShow(o);$('brieftext').value=o.text||'';set('briefmsg',text?'The team will read it on its next look at each market.':'Cleared.')}catch(e){set('briefmsg','That did not save.')}}
 $('briefsave').onclick=()=>saveBrief($('brieftext').value.trim());
 $('briefclear').onclick=()=>saveBrief('');
+
+async function loadGuards(){let o;try{const r=await fetch('api/cryptomoves');if(!r.ok)throw 0;o=await r.json()}catch(e){return}
+  const g=$('gdrules');g.replaceChildren();const names={crypto:'Crypto',stocks:'Stocks',forex:'Forex'};
+  Object.entries(o.guards||{}).forEach(([d,rows])=>{const used=rows.filter(r=>r.blocked);if(!used.length)return;const box=el('div',null,'small');box.append(el('b',(names[d]||d)+' desk'));
+    used.forEach(r=>{const line=el('div');const pct=r.avg_after==null?'':` · next 4 hours ${(r.avg_after>=0?'+':'−')+Math.abs(r.avg_after*100).toFixed(2)}% on average (${r.rose} rose, ${r.fell} fell)`;
+      line.textContent=`${r.rule}: blocked ${r.blocked}, checked ${r.checked}${pct}`+(r.verdict?` — ${r.verdict}.`:'');if(r.verdict&&r.verdict.startsWith('costing'))line.className='down';else if(r.verdict&&r.verdict.startsWith('saving'))line.className='up';box.append(line)});g.append(box)});
+  if(!g.children.length)g.append(el('div','No guard has blocked a buy yet.','small mute'));
+  const m=o.moves;if(!m){set('cmnote','');return}
+  const t=m.tally,parts=Object.entries(t).map(([k,v])=>v+' '+k);
+  set('cmnote',`Rises and falls of ${Math.round(m.move*100)}% or more within 6 hours in ${m.coins.map(c=>c.replace('/USD','')).join(' and ')}, and what the desk did during each.`+(parts.length?' Rises so far: '+parts.join(', ')+'.':'')+(m.rules.length?' Most-blocking rule on rises: '+m.rules[0][0]+' ('+m.rules[0][1]+').':'')+(m.open.length?` Following ${m.open.length} move${m.open.length>1?'s':''} now.`:''));
+  const L=$('cmlist');L.replaceChildren();
+  m.moves.slice(0,12).forEach(x=>{const d=el('div',null,'small');const a=new Date(x.t0*1000),b=new Date(x.t1*1000),f=v=>v.toLocaleString([],{weekday:'short',hour:'numeric',minute:'2-digit'});
+    const good=['caught','avoided'].includes(x.outcome),bad=['blocked','held','not asked','stopped out','held through'].includes(x.outcome);
+    d.append(el('b',`${x.sym.replace('/USD','')} ${x.side==='up'?'+':'−'}${(x.move*100).toFixed(1)}%`,x.side==='up'?'up':'down'),document.createTextNode(` ${f(a)} → ${f(b)} · `),el('b',x.outcome,good?'up':bad?'down':''),document.createTextNode(': '+x.detail));L.append(d)});
+  if(!m.moves.length)L.append(el('div','None recorded yet.','small mute'))}
 function view(){const h=location.hash,on=h==='#watch',cfg=h==='#settings',nw=h==='#headlines',pr=h==='#predict',ag=h==='#agents',jr=h==='#journal',ca=h==='#calendar',rs=h==='#results';document.body.classList.toggle('resultsview',rs);document.body.classList.toggle('aboutview',h==='#about');document.body.classList.toggle('acctview',h==='#accounts');document.body.classList.toggle('deskhome',deskHome());deskLabels();if(state)drawBar(state);document.body.classList.toggle('teamview',ag);document.body.classList.toggle('journalview',jr);document.body.classList.toggle('calview',ca);document.body.classList.toggle('watching',on);document.body.classList.toggle('settingsview',cfg);document.body.classList.toggle('newsview',nw);document.body.classList.toggle('predictview',pr);
   document.querySelectorAll('.tabbar a').forEach(a=>a.getAttribute('href')===h?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current'));
   const inMore=!!document.querySelector('#moremenu a[href="'+h+'"]');$('morebtn').toggleAttribute('aria-current',inMore);$('moremenu').hidden=true;$('morebtn').setAttribute('aria-expanded','false');
@@ -1058,7 +1078,7 @@ function view(){const h=location.hash,on=h==='#watch',cfg=h==='#settings',nw=h==
   else if(pr){scrollTo(0,0);loadPredict()}
   else if(ag){scrollTo(0,0);loadAuto();loadBrief()}
   else if(jr){scrollTo(0,0);loadRecap()}
-  else if(rs){scrollTo(0,0);loadBD()}
+  else if(rs){scrollTo(0,0);loadBD();loadGuards()}
   else if(h==='#accounts'){scrollTo(0,0);loadAccounts()}
   else if(ca){scrollTo(0,0);loadCal()}
   else if(on){scrollTo(0,0);loadWatch()}else if(location.hash){const t=document.querySelector(location.hash);if(t)t.scrollIntoView()}}

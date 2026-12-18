@@ -35,6 +35,32 @@ MIN_POINTS = 30           # fewer shared 15-minute returns than this: unknown, a
 # --- fee filter ---
 FEE_MOVE = 1.0            # a market's typical hourly move must be at least this many times the round-trip fees for a new position
 
+# --- what a block cost or saved ---
+FOLLOW = 4 * 3600        # a blocked buy is checked this long after
+RULES = [("market is risk-off", "Market mood (risk-off)"), ("moves with positions already held", "Correlation cap"),
+         ("too quiet to beat the fees", "Fee filter")]
+
+
+def rule_of(reason):
+    return next((name for key, name in RULES if str(reason).startswith(key)), None)
+
+
+def block_report(log):
+    """Per guard: how many buys it blocked, how many are checked, and how the price moved over the next 4 hours on average.
+    A rise means the guard kept the desk out of a gain; a fall, out of a loss."""
+    out = []
+    for _, name in RULES:
+        g = [x for x in log if x["rule"] == name]
+        done = [x for x in g if x.get("after") is not None]
+        avg = sum(x["after"] for x in done) / len(done) if done else None
+        out.append({"rule": name, "blocked": len(g), "checked": len(done), "avg_after": avg,
+                    "rose": sum(1 for x in done if x["after"] > 0.005), "fell": sum(1 for x in done if x["after"] < -0.005),
+                    "verdict": (None if len(done) < 10 else
+                                f"costing gains: blocked buys rose {avg:+.2%} on average in the next 4 hours" if avg > 0.005 else
+                                f"saving losses: blocked buys fell {avg:+.2%} on average in the next 4 hours" if avg < -0.005 else
+                                "roughly neutral so far")})
+    return out
+
 # --- time stop ---
 HOLD = {"crypto": 12 * 3600, "stocks": 24 * 3600, "fx": 24 * 3600}
 
