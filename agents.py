@@ -105,6 +105,8 @@ def explain(e):
     return clean(str(e) or type(e).__name__, 140)
 
 
+RETRY_TOKENS = 4000   # the most a second try may use when the first answer came back empty
+
 class Team:
     def __init__(self, path, call, env, fallback, news=None):
         """call(url, body, headers) -> parsed JSON. fallback(closes, held) decides when the team can't."""
@@ -203,22 +205,28 @@ class Team:
             body["usage"] = {"include": True}  # OpenRouter then reports the real cost of each call
             effort = effort or self.env.get("LLM_REASONING_EFFORT", "low")
             if effort in ("low", "medium", "high"): body["reasoning"] = {"effort": effort}
-        with self.lock: self.busy.add(rid)
-        try:
-            out = self.call(base + "/chat/completions", body, {"Authorization": "Bearer " + self.env["LLM_API_KEY"]})
-        finally:
-            with self.lock: self.busy.discard(rid)
-        text = str(out["choices"][0]["message"].get("content") or "").strip()
+        text = ""
+        for attempt in (1, 2):   # a thinking model can spend the whole budget thinking: once, try again with more room
+            with self.lock: self.busy.add(rid)
+            try:
+                out = self.call(base + "/chat/completions", body, {"Authorization": "Bearer " + self.env["LLM_API_KEY"]})
+            finally:
+                with self.lock: self.busy.discard(rid)
+            text = str(((out.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
+            use = out.get("usage") or {}
+            real = use.get("cost")
+            cost = float(real) if isinstance(real, (int, float)) and not isinstance(real, bool) and 0 <= real < 10 else (
+                (use.get("prompt_tokens") or len(user) / 4) * number(self.env.get("LLM_PRICE_IN"), 1.0)
+                + (use.get("completion_tokens") or body["max_tokens"] if not text else use.get("completion_tokens") or len(text) / 4) * number(self.env.get("LLM_PRICE_OUT"), 4.0)) / 1e6
+            with self.lock:   # an empty answer still costs money, so it counts toward the cap
+                self.put("spent:" + self.month(now), self.spent(now) + cost)
+                self.put("calls:" + rid, self.get("calls:" + rid, 0) + 1)
+            if text: break
+            if attempt == 1:
+                body = dict(body, max_tokens=min(RETRY_TOKENS, body["max_tokens"] * 3))
+                if "reasoning" in body: body["reasoning"] = {"effort": "low"}
         if not text:
-            raise ValueError("The model sent no text (a thinking model can use the whole token budget before answering)")
-        use = out.get("usage") or {}
-        real = use.get("cost")
-        cost = float(real) if isinstance(real, (int, float)) and not isinstance(real, bool) and 0 <= real < 10 else (
-            (use.get("prompt_tokens") or len(user) / 4) * number(self.env.get("LLM_PRICE_IN"), 1.0)
-            + (use.get("completion_tokens") or len(text) / 4) * number(self.env.get("LLM_PRICE_OUT"), 4.0)) / 1e6
-        with self.lock:
-            self.put("spent:" + self.month(now), self.spent(now) + cost)
-            self.put("calls:" + rid, self.get("calls:" + rid, 0) + 1)
+            raise ValueError("The model sent no text twice (a thinking model can use the whole token budget before answering)")
         self.put("last:" + rid, {"t": now or time.time(), "text": clean(text), "error": ""})
         return text
 

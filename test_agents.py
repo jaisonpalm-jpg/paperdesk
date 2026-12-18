@@ -261,3 +261,29 @@ class TeamApiTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class EmptyReplyTests(unittest.TestCase):
+    OR = {**ENV, "LLM_BASE_URL": "https://openrouter.ai/api/v1"}
+
+    def team(self, replies):
+        seen = []
+        def call(url, body, headers):
+            seen.append(dict(body))
+            return {"choices": [{"message": {"content": replies[len(seen) - 1]}}], "usage": {"cost": 0.01}}
+        return Team(":memory:", call, dict(self.OR), lambda c, h: None), seen
+
+    def test_an_empty_answer_is_tried_once_more_with_more_room(self):
+        t, seen = self.team(["", '{"lean":"agree"}'])
+        self.assertEqual(t.ask("lead", "x"), '{"lean":"agree"}')
+        self.assertEqual([b["max_tokens"] for b in seen], [1200, 3600])
+        self.assertAlmostEqual(t.spent(), 0.02)              # both calls were paid for, so both count
+
+    def test_two_empty_answers_raise_and_still_count(self):
+        t, seen = self.team(["", ""])
+        with self.assertRaises(ValueError): t.ask("lead", "x")
+        self.assertEqual(len(seen), 2); self.assertAlmostEqual(t.spent(), 0.02)
+
+    def test_a_good_first_answer_is_one_call(self):
+        t, seen = self.team(["ok"])
+        self.assertEqual(t.ask("lead", "x"), "ok"); self.assertEqual(len(seen), 1)
