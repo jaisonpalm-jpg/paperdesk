@@ -14,7 +14,7 @@ import threading
 import clock
 import time
 import xml.etree.ElementTree as ET
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 import news as news_mod
 
@@ -63,6 +63,13 @@ def is_stock(sym):
 def day(ts): return datetime.fromtimestamp(ts, timezone.utc).strftime("%Y-%m-%d")
 
 
+
+def last_trading_day(day):
+    """The weekday before a New York date (YYYY-MM-DD): Friday for a Monday. Market holidays are not skipped."""
+    d = date.fromisoformat(day) - timedelta(days=1)
+    while d.weekday() >= 5: d -= timedelta(days=1)
+    return d.isoformat()
+
 class Catalysts:
     def __init__(self, get_json, env, now=time.time, log=print, get_raw=None):
         self.get_json, self.env, self.now, self.log = get_json, env, now, log
@@ -98,12 +105,13 @@ class Catalysts:
         return self.cached(("earnings", sym), EARN_EVERY, get)
 
     def leaders_reporting(self):
-        """{symbol: (New York date, hour)} for sector leaders reporting from today to tomorrow, from one call for the whole market."""
+        """{symbol: (New York date, hour)} for sector leaders reporting from the last trading day to tomorrow, from one call for the
+        whole market. The last trading day is in so a report after its close shows on the day the market reacts."""
         key = self.env.get("FINNHUB_API_KEY")
         if not key: return None
         def get():
             now = self.now()
-            q = f"?from={clock.day(now)}&to={clock.day(now + 86400)}"
+            q = f"?from={clock.day(now - 4 * 86400)}&to={clock.day(now + 86400)}"
             rows = (self.get_json(FINNHUB + q, None, {"X-Finnhub-Token": key}) or {}).get("earningsCalendar") or []
             return {r["symbol"]: (r["date"], r.get("hour", "")) for r in rows if r.get("symbol") in LEADERS and r.get("date")}
         return self.cached(("peers",), EARN_EVERY, get)
@@ -114,12 +122,17 @@ class Catalysts:
         if not groups: return ""
         got = self.leaders_reporting() or {}
         today = clock.day(self.now())
+        prev = last_trading_day(today)
         seen, out = set(), []
         for g in groups:
             for peer in PEERS[g]:
                 if peer == sym or peer in seen or peer not in got: continue
                 d, hour = got[peer]
-                if d < today: continue
+                if d < today:
+                    if d == prev and hour == "amc":   # reported after the last close: today is the day its peers react
+                        seen.add(peer)
+                        out.append(f"{peer} ({g}) reported after the close {'yesterday' if (date.fromisoformat(today) - date.fromisoformat(d)).days == 1 else 'on ' + date.fromisoformat(d).strftime('%A')}, so today is the reaction day")
+                    continue
                 seen.add(peer)
                 out.append(f"{peer} ({g}) reports {'today' if d == today else 'tomorrow'} {WHEN.get(hour, '(time not given)')}".rstrip())
         if not out: return ""
