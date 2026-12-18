@@ -1055,6 +1055,9 @@ def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, a
                 error = add_market(desks, body["add"]) if "add" in body else remove_market(desks, body["remove"])
             except (ValueError, KeyError, TypeError):
                 return self.send(400, b"{}")
+            if "add" in body and not error and autopilot:   # a market added by hand gets the team's first look within a minute or two
+                try: autopilot.look_soon(str(body["add"]).strip().upper(), "You added it by hand.")
+                except Exception as e: print("First look problem:", type(e).__name__, e)
             self.send(200, json.dumps({"error": error}).encode())
 
         def predict_post(self):

@@ -232,3 +232,27 @@ class HandsFreeTests(unittest.TestCase):
         self.assertEqual(ap.first_look(T + 120), 1); self.assertNotIn("SOL/USD", ap.get("first_look", {})); self.assertIn("just added", calls[-1][1])
         ap.put("first_look", {"SOL/USD": {"t": T, "why": ""}}); crypto.react = lambda *a: False
         ap.first_look(T + 4000); self.assertEqual(ap.get("first_look", {}), {})          # gives up after an hour
+
+    def test_a_market_added_by_hand_gets_a_first_look_and_the_verdict_as_an_alert(self):
+        ap, team, news, crypto, _ = make([], [])
+        said = []; ap.alert = lambda kind, title, body, now=None: said.append((title, body))
+        crypto.add_symbol("JUN/USD"); ap.look_soon("JUN/USD", "You added it by hand.", now=T)
+        asks = []
+        def react(sym, headline, now):
+            asks.append(headline)
+            crypto.db.execute("INSERT INTO log (t, action, usd, price, why, verdict, symbol) VALUES (?,?,?,?,?,?,?)",
+                              (now, "HOLD", 0, 1.0, "Breaking news: You just added this market · The spike is extended and volume is fading.", "No order", sym))
+            return True
+        crypto.react = react
+        self.assertEqual(ap.first_look(T + 60), 1)
+        self.assertIn("by hand", asks[0])
+        self.assertEqual(said[-1], ("JUN/USD: the team holds", "The spike is extended and volume is fading."))
+
+    def test_a_hand_added_stock_waits_for_the_open_and_a_blocked_buy_says_why(self):
+        ap, team, news, crypto, _ = make([], [])
+        crypto.add_symbol("JUN/USD"); ap.look_soon("JUN/USD", "x", now=T); crypto.react = lambda *a: False
+        ap.first_look(T + 4000); self.assertIn("JUN/USD", ap.get("first_look", {}))        # still waiting after an hour
+        ap.first_look(T + 19 * 3600); self.assertEqual(ap.get("first_look", {}), {})
+        crypto.db.execute("INSERT INTO log (t, action, usd, price, why, verdict, symbol) VALUES (?,?,?,?,?,?,?)",
+                          (T, "BUY", 500, 1.0, "Momentum.", "Blocked: too quiet to beat the fees", "JUN/USD"))
+        self.assertEqual(ap.verdict_of(crypto, "JUN/USD")[0], "wanted to buy, but the risk gate blocked it: too quiet to beat the fees")

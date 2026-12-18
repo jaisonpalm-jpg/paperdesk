@@ -974,7 +974,7 @@ async function loadSettings(){
 }
 async function editMarket(body){
   try{const r=await fetch('api/markets',{method:'POST',headers:{'X-Desk':'1'},body:JSON.stringify(body)});if(!r.ok)throw 0;const o=await r.json();
-    set('mktmsg',o.error||(body.add?'Added.':'Removed.'));if(!o.error){$('addmarket').reset();loadSettings();refresh()}}
+    set('mktmsg',o.error||(body.add?'Added. The team takes a first look within a minute or two (at the next open for a stock added after hours) and the verdict arrives as an alert.':'Removed.'));if(!o.error){$('addmarket').reset();loadSettings();refresh()}}
   catch(e){set('mktmsg','That change did not go through.')}
 }
 $('addmarket').onsubmit=e=>{e.preventDefault();editMarket({add:e.target.elements.symbol.value.trim().toUpperCase()})};

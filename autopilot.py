@@ -224,16 +224,39 @@ class Autopilot:
             return True
         return False
 
+    def look_soon(self, sym, why, by="you", now=None):
+        """Queue a first look for a market just added by hand; the verdict comes back as an alert."""
+        now = now or time.time()
+        fl = dict(self.get("first_look", {})); fl[sym] = {"t": now, "why": why[:200], "by": by}; self.put("first_look", fl)
+
+    def verdict_of(self, desk, sym):
+        """The team's latest decision on sym, as (title word, one line) for an alert."""
+        row = desk.db.execute("SELECT action, usd, verdict, why FROM log WHERE symbol=? ORDER BY rowid DESC LIMIT 1", (sym,)).fetchone()
+        if not row: return "looked", "No decision was logged."
+        action, usd, verdict, why = row
+        why = str(why or "").split(" · ", 1)[-1] if str(why or "").startswith("Breaking news:") else str(why or "")
+        if action == "BUY" and verdict == "Filled on paper": head = f"bought ${usd:,.0f}"
+        elif action == "BUY": head = "wanted to buy, but " + str(verdict).replace("Blocked: ", "the risk gate blocked it: ")
+        elif action == "SELL": head = "sold" if verdict == "Filled on paper" else str(verdict)
+        else: head = "holds"
+        return head, why[:260]
+
     def first_look(self, now=None):
         """A market the team just added gets a buy-or-hold decision as soon as its candles are in, not at the next 15-minute mark."""
         now = now or time.time()
         pending, done = dict(self.get("first_look", {})), []
         for sym, info in pending.items():
-            if now - info["t"] > 3600: done.append(sym); continue          # never had enough data in an hour: leave it to the usual checks
+            if now - info["t"] > (18 * 3600 if info.get("by") == "you" else 3600): done.append(sym); continue   # no data in time: leave it to the usual checks
+                                                                                # (a hand-added stock waits for the next open)
             desk = next((d for d in self.desks.values() if sym in d.symbols), None)
             if desk is None: done.append(sym); continue
-            if desk.react(sym, f"The team just added this market. Scout's reason: {info.get('why', '')[:100]}", now):
+            mine = info.get("by") == "you"
+            ask = "You just added this market by hand. Give it a first look." if mine else f"The team just added this market. Scout's reason: {info.get('why', '')[:100]}"
+            if desk.react(sym, ask, now):
                 done.append(sym); self.event("react", f"{sym}: first decision right after adding it.", now)
+                if mine:
+                    head, why = self.verdict_of(desk, sym)
+                    self.say(f"{sym}: the team {head}", why or "No reason given.", now)
         if done: self.put("first_look", {k: v for k, v in pending.items() if k not in done})
         return len(done)
 
