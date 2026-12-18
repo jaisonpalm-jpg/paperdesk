@@ -147,9 +147,16 @@ body:not(.resultsview) .resultsonly{display:none!important}body.resultsview .mai
 .bdacct .bdtop{display:flex;justify-content:space-between;gap:8px;align-items:baseline;flex-wrap:wrap}.bdacct .bdnums{display:flex;gap:14px;font-size:13px;white-space:nowrap}
 .bdtrades{padding:0 2px 8px}.bdtrade{display:grid;grid-template-columns:auto 1fr auto;gap:8px;font-size:12px;padding:3px 0;border-bottom:1px dashed var(--line)}
 @media (max-width:900px){.bdcard{order:-2!important}}
+#acctpage{display:none;max-width:1100px;margin:0 auto;gap:18px;flex-direction:column}body.acctview #acctpage{display:flex}
+body.acctview .layout,body.acctview #deskbar,body.acctview #topband,body.acctview .heatcard{display:none!important}
+.actotal{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px}.actotal>div{border:1px solid var(--line);border-radius:14px;padding:10px 12px}.actotal .big{font-size:22px}
+.acgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:14px}.accard{display:flex;flex-direction:column;gap:8px}
+.acstats{display:grid;grid-template-columns:repeat(3,1fr);gap:6px 10px;font-size:13px}.acstats div span{display:block;font-size:11px;color:var(--mute)}
+.acchip{font-size:11px;border:1px solid var(--line);border-radius:999px;padding:2px 8px;white-space:nowrap}.acchip.Live{border-color:var(--accent);color:var(--accent)}.acchip.Paused,.acchip.Ended{opacity:.7}
+.acrules{margin:0;padding-left:18px;font-size:12px;display:flex;flex-direction:column;gap:3px}.acgrouph{margin:6px 2px 0;font-size:13px;text-transform:uppercase;letter-spacing:.06em;color:var(--mute)}
 </style></head><body><div class="wrap" id="top">
 <header class="card row" style="padding:10px 18px">
-<div class="row"><h1>Agent Desk</h1><nav aria-label="Main"><a href="#top">Desk</a><a href="#agents">Agents</a><a href="#predict">Predict</a><a href="#watch">Watchlist</a><a href="#headlines">News</a><a href="#journal">Journal</a><a href="#results">Results</a><a href="#calendar">Calendar</a><a href="#settings">Settings</a></nav></div>
+<div class="row"><h1>Agent Desk</h1><nav aria-label="Main"><a href="#top">Desk</a><a href="#agents">Agents</a><a href="#predict">Predict</a><a href="#watch">Watchlist</a><a href="#headlines">News</a><a href="#journal">Journal</a><a href="#accounts">Accounts</a><a href="#results">Results</a><a href="#calendar">Calendar</a><a href="#settings">Settings</a></nav></div>
 <div class="row" id="toprow"><span class="badge" style="color:var(--accent)">PAPER · no real money</span>
 <div class="group" role="group" aria-label="Color palette" id="palettes">
 <button data-v="slate"><span class="dot" style="background:#cdf27e"></span>Slate</button><button data-v="dusk"><span class="dot" style="background:#ffb59e"></span>Dusk</button><button data-v="mist"><span class="dot" style="background:#6a47e0"></span>Mist</button><button data-v="midnight"><span class="dot" style="background:#5ee0f0"></span>Midnight</button><button data-v="sand"><span class="dot" style="background:#0f766e"></span>Sand</button></div></div>
@@ -215,6 +222,10 @@ body:not(.resultsview) .resultsonly{display:none!important}body.resultsview .mai
 <div class="small" id="prmsg" role="status"></div><div id="predmarkets" class="col"></div></section>
 <section class="card" id="predrecbox"><details id="predrecdet"><summary id="predrecsum">Team track record</summary><div class="col"><div class="predsum" id="predrec"></div><div class="small" id="predrecwords"></div></div></details></section>
 </main>
+<main id="acctpage" aria-label="Accounts"><section class="card col"><div class="row"><h2>Accounts</h2><span class="small mute" id="acnote"></span></div>
+<div class="actotal" id="actotal"></div>
+<div class="small mute">Every paper account, its balance now, and everything it has won and lost since it began. Each account is separate paper money; the total is only a sum for a quick look. Balance counts open positions at today's price.</div></section>
+<div id="acgroups" class="col"></div></main>
 <main id="aboutpage" aria-label="About"><section class="card"><h2>About</h2>
 <div>An Echelon 21 Systems product.</div>
 <div class="small mute">Paper trading only: no real money is ever placed or moved.</div>
@@ -364,7 +375,7 @@ body:not(.resultsview) .resultsonly{display:none!important}body.resultsview .mai
 </aside>
 </div></div>
 <nav class="tabbar" aria-label="Sections"><a href="#top">Desk</a><a href="#agents">Agents</a><a href="#predict">Predict</a><a href="#watch">Watch</a><button id="morebtn" aria-expanded="false" aria-controls="moremenu">More</button>
-<div id="moremenu" hidden><a href="#headlines">News</a><a href="#results">Results</a><a href="#journal">Journal</a><a href="#calendar">Calendar</a><a href="#settings">Settings</a><a href="#about">About</a></div></nav>
+<div id="moremenu" hidden><a href="#headlines">News</a><a href="#accounts">Accounts</a><a href="#results">Results</a><a href="#journal">Journal</a><a href="#calendar">Calendar</a><a href="#settings">Settings</a><a href="#about">About</a></div></nav>
 <script src="lightweight-charts.js"></script>
 <script>
 const $=id=>document.getElementById(id);
@@ -982,7 +993,30 @@ async function loadBD(){let o;try{const r=await fetch('api/breakdown');if(!r.ok)
       box.append(b,det)});groups.append(box)});
   if(o.quiet.length)groups.append(el('div','No trades yet this week: '+o.quiet.join(', ')+'.','small mute'))}
 setInterval(()=>{if(location.hash==='#results')loadBD()},60000);
-function view(){const h=location.hash,on=h==='#watch',cfg=h==='#settings',nw=h==='#headlines',pr=h==='#predict',ag=h==='#agents',jr=h==='#journal',ca=h==='#calendar',rs=h==='#results';document.body.classList.toggle('resultsview',rs);document.body.classList.toggle('aboutview',h==='#about');document.body.classList.toggle('teamview',ag);document.body.classList.toggle('journalview',jr);document.body.classList.toggle('calview',ca);document.body.classList.toggle('watching',on);document.body.classList.toggle('settingsview',cfg);document.body.classList.toggle('newsview',nw);document.body.classList.toggle('predictview',pr);
+
+function acMoney(v,sign){if(v==null)return '–';const a=Math.abs(v),d=a<100?2:0;return (sign?(v>=0?'+':'−'):(v<0?'−':''))+'$'+a.toLocaleString(undefined,{minimumFractionDigits:d,maximumFractionDigits:d})}
+async function loadAccounts(){let o;try{const r=await fetch('api/accounts');if(!r.ok)throw 0;o=await r.json()}catch(e){set('acnote','Could not load the accounts.');return}
+  set('acnote','Updated '+new Date().toLocaleTimeString([],{hour:'numeric',minute:'2-digit'}));const T=o.total,pc=x=>x==null?'':' ('+(x>=0?'+':'−')+Math.abs(x*100).toFixed(2)+'%)';
+  const tile=(l,v,cls,sub)=>{const d=el('div');d.append(el('div',l,'small mute'),el('div',v,'big '+(cls||'')));if(sub)d.append(el('div',sub,'small mute'));return d};
+  $('actotal').replaceChildren(tile('All accounts',acMoney(T.equity),'',`started with ${acMoney(T.start)}`),tile('Change',acMoney(T.change,1)+pc(T.ret),T.change>=0?'up':'down',`${T.ahead} ahead · ${T.behind} behind`),
+    tile('Money won',acMoney(T.won,1),'up',`${T.won_n} winning trades`),tile('Money lost',acMoney(T.lost,1),'down',`${T.lost_n} losing trades`));
+  const box=$('acgroups');box.replaceChildren();
+  ['AI team','Comparison rules','Quick markets','Other tests'].forEach(g=>{const list=o.accounts.filter(a=>a.group===g);if(!list.length)return;box.append(el('h3',g,'acgrouph'));const grid=el('div',null,'acgrid');
+    list.forEach(a=>{const c=el('section',null,'card accard');const top=el('div',null,'row');top.append(el('b',a.name),el('span',a.status,'acchip '+a.status));c.append(top);
+      const bal=el('div');bal.append(el('span',acMoney(a.equity),'big'),el('span','  '+acMoney(a.change,1)+pc(a.ret),'small '+(a.change>=0?'up':'down')));c.append(bal);
+      c.append(el('div',a.what,'small mute'));
+      const st=el('div',null,'acstats');const cell=(l,v,cls)=>{const d=el('div');d.append(el('span',l));d.append(el('b',v,cls||''));st.append(d)};
+      cell('Started with',acMoney(a.start));cell('Cash',acMoney(a.cash));cell('Open',a.open?`${a.open} · ${acMoney(a.open_value)}`:'None');
+      cell(`Won (${a.won_n})`,a.won_n?acMoney(a.won,1):'–',a.won_n?'up':'');cell(`Lost (${a.lost_n})`,a.lost_n?acMoney(a.lost,1):'–',a.lost_n?'down':'');cell('Closed net',acMoney(a.net,1),a.net>=0?'up':'down');
+      cell('Win rate',a.win_rate==null?'–':Math.round(a.win_rate*100)+'%');cell('Avg win / loss',(a.avg_win==null?'–':acMoney(a.avg_win))+' / '+(a.avg_loss==null?'–':acMoney(a.avg_loss)));cell('Best / worst',(a.best==null?'–':acMoney(a.best))+' / '+(a.worst==null?'–':acMoney(a.worst)));
+      c.append(st);
+      if(a.open&&Math.abs(a.unrealized)>=0.01)c.append(el('div',`Open positions are ${a.unrealized>=0?'up':'down'} ${acMoney(Math.abs(a.unrealized))}`+(a.open_note?` (${a.open_note})`:''),'small'));
+      if(a.parts.length){const pl=el('div',null,'small');pl.textContent='By rule: '+a.parts.map(p=>`${p.name} ${p.won_n}/${p.trades} ${acMoney(p.net,1)}`).join(' · ');c.append(pl)}
+      if(a.rules.length){c.append(el('div','Rules',"small mute"));const ul=el('ul',null,'acrules');a.rules.forEach(r=>ul.append(el('li',r)));c.append(ul)}
+      if(a.last)c.append(el('div','Last closed '+new Date(a.last*1000).toLocaleString([],{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}),'small mute'));
+      grid.append(c)});box.append(grid)})}
+setInterval(()=>{if(location.hash==='#accounts')loadAccounts()},60000);
+function view(){const h=location.hash,on=h==='#watch',cfg=h==='#settings',nw=h==='#headlines',pr=h==='#predict',ag=h==='#agents',jr=h==='#journal',ca=h==='#calendar',rs=h==='#results';document.body.classList.toggle('resultsview',rs);document.body.classList.toggle('aboutview',h==='#about');document.body.classList.toggle('acctview',h==='#accounts');document.body.classList.toggle('teamview',ag);document.body.classList.toggle('journalview',jr);document.body.classList.toggle('calview',ca);document.body.classList.toggle('watching',on);document.body.classList.toggle('settingsview',cfg);document.body.classList.toggle('newsview',nw);document.body.classList.toggle('predictview',pr);
   document.querySelectorAll('.tabbar a').forEach(a=>a.getAttribute('href')===h?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current'));
   const inMore=!!document.querySelector('#moremenu a[href="'+h+'"]');$('morebtn').toggleAttribute('aria-current',inMore);$('moremenu').hidden=true;$('morebtn').setAttribute('aria-expanded','false');
   if(cfg){scrollTo(0,0);loadSettings()}
@@ -991,6 +1025,7 @@ function view(){const h=location.hash,on=h==='#watch',cfg=h==='#settings',nw=h==
   else if(ag){scrollTo(0,0);loadAuto()}
   else if(jr){scrollTo(0,0);loadRecap()}
   else if(rs){scrollTo(0,0);loadBD()}
+  else if(h==='#accounts'){scrollTo(0,0);loadAccounts()}
   else if(ca){scrollTo(0,0);loadCal()}
   else if(on){scrollTo(0,0);loadWatch()}else if(location.hash){const t=document.querySelector(location.hash);if(t)t.scrollIntoView()}}
 $('morebtn').onclick=e=>{e.stopPropagation();const m=$('moremenu');m.hidden=!m.hidden;$('morebtn').setAttribute('aria-expanded',String(!m.hidden))};

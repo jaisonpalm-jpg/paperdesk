@@ -11,6 +11,7 @@ from alerts import Alerts
 from backtest import Replays
 from leaders import Leaders
 from predict import Book as PredictBook, Predict
+import predict as predict_mod
 from positioning import Positioning
 import scoreboard
 import decisions
@@ -38,6 +39,9 @@ import microfut
 import catalysts
 import setups
 import newsaudit
+import accounts as accounts_mod
+import quickrule
+import tuning
 import breakdown
 import guards
 import riskstops
@@ -410,6 +414,23 @@ class Desk:
             verdict = "Blocked: unknown action"
         self.log(now, action, usd, price, p["why"], verdict, sym, p.get("notes"))
 
+    def rules_list(self):
+        """The exit and risk rules this account trades under, in plain words, from its live settings."""
+        L = self.limit
+        out = []
+        if self.stop_mode() == "atr":
+            out.append(f"Volatility stop: sells at 2 hourly average ranges below the entry plus fees (0.4% to 8%); each buy is sized so a stop-out costs about what a {L('stop_loss'):.1%} stop would")
+        else:
+            out.append(f"Stop-loss: sells a position {L('stop_loss'):.1%} down after fees")
+        out.append(f"Take profit: arms at +{L('take_arm'):.1%} after fees, then sells after a {L('pullback'):.1%} pullback from the high")
+        if self.time_stop: out.append(f"Time stop: sells after {self.time_stop / 3600:.0f} hours if the take profit never armed")
+        if self.regime: out.append(f"Market mood ({guards.NAME.get(self.guard_kind, self.guard_kind)}'s daily chart): new buys at x0.6 size when choppy, x0.35 and at most {guards.RISK_OFF_MAX} positions open when risk-off")
+        if self.guard_links: out.append(f"Correlation cap: no new position that moves with {guards.MAX_LINKED} already held (correlation {guards.LINK} or more)")
+        out.append(f"Size limits: at most ${L('max_order'):,.0f} an order, {L('max_symbol'):.0%} of the account in one market, {L('max_total'):.0%} in all")
+        out.append(f"Daily loss stop: no new buys after losing ${L('daily_loss'):,.0f} in a day")
+        if L("cool_off"): out.append(f"Cool-off: waits {L('cool_off') / 60:.0f} minutes before buying a market again after an exit")
+        return out
+
     def regime_view(self):
         """The market's mood for this desk, for the Desk page; None where the guard is off or not yet read."""
         r = self.regime.get(self.guard_kind) if self.regime else None
@@ -775,7 +796,7 @@ def remove_market(desks, text):
     return ""
 
 
-def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, alerts=None, replays=None, leaders=None, feed=None, predict=None, shadows=None, lock=None, autopilot=None, spikes=None, missed=None, dips=None, shorts=None, copier=None, audit=None, micro=None, trial=None, heat=None, tshort=None, scout=None, jrecap=None, scalper=None, results=None):
+def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, alerts=None, replays=None, leaders=None, feed=None, predict=None, shadows=None, lock=None, autopilot=None, spikes=None, missed=None, dips=None, shorts=None, copier=None, audit=None, micro=None, trial=None, heat=None, tshort=None, scout=None, jrecap=None, scalper=None, results=None, books=None):
     desks = desks if isinstance(desks, dict) else {"crypto": desks}  # name -> Desk; the first is the default page
     secret = hashlib.sha256(("desk|" + (os.environ.get("SESSION_SECRET") or password or "")).encode()).digest()
     fails = {}  # client address -> times of recent wrong passwords
@@ -891,6 +912,8 @@ def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, a
                 self.send(200, json.dumps(scalper.view()).encode())
             elif self.path == "/api/journalrecap" and jrecap:
                 self.send(200, json.dumps(jrecap.view()).encode())
+            elif self.path == "/api/accounts" and books:
+                self.send(200, json.dumps(books()).encode())
             elif self.path == "/api/breakdown" and results:
                 self.send(200, json.dumps(results()).encode())
             elif self.path == "/api/shortscout" and scout:
@@ -1409,6 +1432,76 @@ def main():
                 ("Other tests", "Micro futures", "One-contract micro futures on the trend rule.", micro)]
         return out
 
+    entry_of = {"AI team": "Entry: the AI team decides what to buy and when (chart, news and setup readers, the skeptic, risk and the Desk Lead); code can only shrink or block it",
+                "Fixed-stop twin": "Entry: takes exactly the AI team's orders, before any volatility sizing",
+                "Team shorts": "Entry: the team's own short picks on stocks", "Trend rule": "Entry: buys when the 2-hour average is above the 8-hour average, sells when it drops below. No AI",
+                "Spike rule": "Entry: buys a sudden jump on heavy volume. No AI", "Dip rule": "Entry: buys a sharp drop that looks overdone. No AI",
+                "Short rule": "Entry: bets on falls with a plain price rule. No AI",
+                "Copy longs": f"Entry: copies a followed wallet's new long within {copytrade.FRESH // 60} minutes, unless the price is already {copytrade.LATE:.1%} past their fill; closes when they close or after {copytrade.HOLD_MAX // 3600} hours",
+                "Copy shorts": "Entry: paused, no new copies; open copies close when the trader closes or after 24 hours"}
+
+    def desk_account(group, name, what, d, status):
+        def one():
+            start = copytrade.START if d.get("copy_funded", False) else teamshort.START if d.get("short_funded", False) else START_CASH
+            held = [x for x in d.symbols if d.qty(x) > 0]
+            return {"group": group, "name": name, "what": what, "status": status, "start": start, "cash": d.get("cash", start),
+                    "open": len(held), "open_value": d.exposure(), "trips": d.trips_between(0, time.time() + 1), "since": d.get("born", None),
+                    "rules": [x for x in [next((v for k, v in entry_of.items() if name.startswith(k)), "")] if x] + d.rules_list()}
+        one.__name__ = name
+        return one
+
+    def book_account():
+        b = predict.book
+        done = [x for x in b.bets("done") if x["status"] in ("won", "lost", "sold")]
+        trips = [{"t1": x["closed"] or 0, "pnl": (x["payout"] or 0) - x["cost"], "why": x.get("why")} for x in done]
+        opened = b.bets("open")
+        return {"group": "Quick markets", "name": "Prediction book", "status": "Live",
+                "what": "One $10,000 book shared by every quick-market rule and your own bets on Kalshi and Polymarket.",
+                "start": predict_mod.START, "cash": b.get("cash", predict_mod.START), "open": len(opened),
+                "open_value": sum(x["cost"] for x in opened), "open_note": "open bets at what they cost",
+                "trips": trips, "parts": accounts_mod.parts_of(trips, lambda t: predict_mod.rule_label(t["why"])), "rules": book_rules()}
+
+    def book_rules():
+        pc, pw, ps = predict.params("crypto"), predict.params("weather"), predict.params("stocks")
+        cap = pc.get("max_edge", 1)
+        return [f"Crypto rule: ${quickrule.STAKE:.0f} on a 15-minute crypto market when its price-speed math beats the price by {pc['min_edge']:.0%} or more"
+                + (f", skipping edges over {cap:.0%} (edge cap)" if cap < 0.4 else "") + f"; at most {quickrule.MAX_OPEN} open and {quickrule.PER_DAY} a day",
+                f"Temperature rule: daily-high markets when the forecast beats the price by {pw['min_edge']:.0%} or more, after mixing in {pw['blend']:.0%} of the market's own price"
+                + ("; skips bets that lean against the forecaster's written discussion" if pw.get("veto", 0) >= 0.5 else ""),
+                f"Stock rule: hourly S&P 500 and Nasdaq markets when its math beats the price by {ps['min_edge']:.0%} or more",
+                "TSA and forex rules: weekly traveller counts and currency ranges, each with its own edge bar",
+                f"Every rule pauses itself after {tuning.LOSS_STREAK} losses in a row or ${tuning.DAY_LOSS:,.0f} lost in a day; settings change only inside set limits, with your approval",
+                f"Fees: Kalshi's {predict_mod.QFEE:.1%} on every quick bet"]
+
+    def scalp_account():
+        v = scalper.view()
+        return {"group": "Other tests", "name": "BTC scalp test", "status": "Testing" if v["on"] else "Ended", "what": "Code-only Bitcoin scalps, scored at the app's fees.",
+                "start": scalp_mod.START, "cash": v["equity"], "open": 1 if v.get("pos") else 0, "open_value": 0,
+                "trips": scalper.trips_between(0, time.time() + 1),
+                "rules": [f"Entry: a 3-minute breakout with buyers at least 60% of the order book's last 30 seconds",
+                          f"Exits: +{scalp_mod.TAKE:.2%} take profit, −{scalp_mod.STOP:.2%} stop, closed after {scalp_mod.MAX_HOLD // 60} minutes",
+                          f"Limits: {scalp_mod.PER_DAY} trades a day, stops for the day after −${scalp_mod.DAY_LOSS:.0f}; ended 12/18/2026 (0 of 20 after fees)"]}
+
+    def micro_account():
+        v = micro.view()
+        return {"group": "Other tests", "name": "Micro futures", "status": "Testing", "what": "One-contract micro futures on the trend rule.",
+                "start": microfut.START, "cash": v["equity"], "open": sum(1 for r in v["rows"] if r.get("open")), "open_value": 0,
+                "open_note": "open contracts are counted in the balance", "trips": micro.trips_between(0, time.time() + 1),
+                "rules": ["Entry: one contract when the trend rule turns, long or short", f"Stop: closes a contract after a {microfut.STOP:.0%} move against it",
+                          f"Limits: at most {microfut.MAX_MARGIN:.0%} of the account in margin; no new positions after losing ${microfut.DAILY_LOSS:,.0f} in a day"]}
+
+    def all_accounts():
+        status = {"AI team": "Live", "Comparison rules": "Comparison", "Other tests": "Testing"}
+        out = []
+        for group, name, what, d in results_accounts():
+            if d is None or not isinstance(d, Desk): continue
+            st = "Paused" if name == "Copy shorts" else "Testing" if name.startswith("Fixed-stop twin") else status.get(group, "Live")
+            out.append(desk_account(group, name, what, d, st))
+        if predict: out.append(book_account)
+        if scalper: out.append(scalp_account)
+        if micro: out.append(micro_account)
+        return accounts_mod.build(out)
+
     results = lambda: breakdown.build(results_accounts(), predict.book.calendar() if predict else [], time.time())
 
     def autopilot_loop():
@@ -1439,7 +1532,7 @@ def main():
             time.sleep(60)
 
     threading.Thread(target=micro_loop, daemon=True).start()
-    serve(desks, port, watch, password, host, team, alerts, replays, Leaders(STORE / "leaders.json"), feed, predict, shadows, Lock(STORE / "lockin.json"), autopilot, spikes, missed, dips, shorts, copier, audit, micro, trial, heat, tshort, scout, jrecap, scalper, results).serve_forever()
+    serve(desks, port, watch, password, host, team, alerts, replays, Leaders(STORE / "leaders.json"), feed, predict, shadows, Lock(STORE / "lockin.json"), autopilot, spikes, missed, dips, shorts, copier, audit, micro, trial, heat, tshort, scout, jrecap, scalper, results, all_accounts).serve_forever()
 
 
 if __name__ == "__main__":
