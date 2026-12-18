@@ -24,6 +24,20 @@ class Mids:
         self.get_json, self.now, self.log = get_json, now, log
         self.px, self.at, self.dexes, self.bars, self.lock, self.warned = {}, 0.0, set(), {}, threading.Lock(), False
 
+    def hourly(self, sym, now=None, hours=20):
+        """The last complete hourly candles for sym as [(high, low, close)], oldest first, from Hyperliquid's candle history.
+        For the copy accounts' volatility stop. [] when Hyperliquid has none or does not answer."""
+        now = now or self.now()
+        end = int(now - now % 3600) * 1000
+        try:
+            rows = self.get_json(URL, {"type": "candleSnapshot", "req": {"coin": coin_of(sym), "interval": "1h",
+                                                                         "startTime": end - (hours + 1) * 3600 * 1000, "endTime": end}}, None) or []
+            out = [(float(r["h"]), float(r["l"]), float(r["c"])) for r in rows if isinstance(r, dict) and int(r.get("t", end)) < end]
+            return out[-hours:]
+        except Exception as e:
+            self.log(f"Hyperliquid candles problem: {sym}: {type(e).__name__} {e}")
+            return []
+
     def want(self, coin):
         """Remember a separate exchange a followed trader uses (the part before ':'), so its prices are fetched too."""
         if ":" in coin: self.dexes.add(coin.split(":", 1)[0])

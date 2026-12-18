@@ -9,6 +9,8 @@ It answers one question on the Scoreboard: does following these traders pay afte
 """
 import time
 
+LATE = 0.005        # skip a copy when the price has already moved this much past the trader's fill
+SHORTS = False      # copy shorts paused (12/18/2026, 7 of 31 won): open copies still close as before, no new ones
 START = 10_000.0
 STAKE = 1_000.0
 FRESH = 20 * 60
@@ -108,6 +110,8 @@ class Copier:
         if self.alert and what == "open": self.alert("watch", f"{label} {verb} on {r['coin']}", f"${r['usd']:,.0f} at {r['px']:,.4g}.")
         note = lambda why: st["last"].insert(0, {"t": now, "text": why}) or st.__setitem__("last", st["last"][:30])
         if what == "close" and (desk.qty(sym) <= 0 or st["owner"].get(f"{side}|{sym}") != addr): return 0   # nothing of theirs to close: not worth a line
+        if side == "short" and what == "open" and not SHORTS:
+            note(f"{label} {verb} on {r['coin']}: not copied, copy shorts are paused."); return 0
         if self.adder and what == "open" and ":" not in r["coin"] and sym not in self.desks["long"].symbols:
             self.adder(sym, f"{label} traded it", now)              # also offer the coin to the Crypto desk, for the team and the rules
         if not self.prices and sym not in desk.symbols:
@@ -126,6 +130,12 @@ class Copier:
             held = desk.qty(sym) > 0
             if what == "open":
                 if held: note(f"{label} {verb} on {r['coin']}: already holding a copy."); return 0
+                m = desk.markets.get(sym) or {}
+                px = float(r.get("px") or 0)
+                if px > 0 and m.get("ask") and side == "long" and m["ask"] > px * (1 + LATE):
+                    note(f"{label} {verb} on {r['coin']}: not copied, the price is already {m['ask'] / px - 1:.1%} above their fill."); return 0
+                if self.prices and side == "long":
+                    m["hourly"] = self.prices.hourly(sym, now)   # for the volatility stop
                 p = {"action": "BUY", "usd": STAKE, "why": f"Copy rule: {label} {verb} on {r['coin']} (${r['usd']:,.0f})."}
             else:
                 if not held or st["owner"].get(key) != addr: return 0      # only the trader whose trade was copied closes it

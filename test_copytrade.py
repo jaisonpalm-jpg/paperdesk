@@ -30,6 +30,8 @@ class CopyTests(unittest.TestCase):
         for d in (self.longs, self.shorts): copytrade.fund(d)
         self.c = copytrade.Copier(self.w, self.longs, self.shorts, lambda *a: self.alerts.append(a))
         self.feed(100.0, T0)
+        old, copytrade.SHORTS = copytrade.SHORTS, True        # the short-copy machinery is still tested; the switch is tested below
+        self.addCleanup(setattr, copytrade, "SHORTS", old)
 
     def feed(self, price, t):
         for sym in ("BTC/USD", "ETH/USD"):
@@ -124,3 +126,38 @@ class OwnLimitsTests(unittest.TestCase):
         self.assertEqual(ts.limit("stop_loss"), 0.015)
         follow(live, ts, short.flip(market("BTC/USD", 100.0, T0 + 60)), now=T0 + 60)
         self.assertEqual(ts.limit("stop_loss"), 0.03); teamshort.fund(ts); self.assertEqual(ts.limit("stop_loss"), 0.015)
+
+
+class FairTestTests(unittest.TestCase):
+    """The copy-longs fair test (12/18/2026): shorts paused, late copies skipped, volatility stop on copy longs."""
+    setUp, feed = CopyTests.setUp, CopyTests.feed
+
+    def tearDown(self): pass
+
+    def test_new_shorts_are_not_copied_but_open_ones_still_close(self):
+        copytrade.SHORTS = False
+        self.w.rows = [fill(T0 - 900, "Open Long")]; self.c.step(T0)
+        self.w.rows.append(fill(T0 + 30, "Open Short")); self.assertEqual(self.c.step(T0 + 60), 0)
+        self.assertEqual(self.shorts.qty("BTC/USD"), 0)
+        self.assertIn("copy shorts are paused", self.c.view()["last"][0]["text"])
+        copytrade.SHORTS = True; self.w.rows.append(fill(T0 + 90, "Open Short")); self.c.step(T0 + 120)
+        self.assertGreater(self.shorts.qty("BTC/USD"), 0); copytrade.SHORTS = False
+        self.feed(99.0, T0 + 700); self.w.rows.append(fill(T0 + 700, "Close Short")); self.assertEqual(self.c.step(T0 + 720), 1)
+        self.assertEqual(self.shorts.qty("BTC/USD"), 0)
+
+    def test_a_copy_after_the_price_ran_is_skipped(self):
+        self.w.rows = [fill(T0 - 900, "Open Long")]; self.c.step(T0)
+        self.w.rows.append(fill(T0 + 30, "Open Long", px=99.0)); self.assertEqual(self.c.step(T0 + 60), 0)   # now 100: 1% past their fill
+        self.assertIn("already 1.0% above their fill", self.c.view()["last"][0]["text"])
+        self.w.rows.append(fill(T0 + 90, "Open Long", px=99.8)); self.assertEqual(self.c.step(T0 + 120), 1)  # 0.2%: copied
+
+    def test_copy_longs_use_the_volatility_stop_from_hourly_candles(self):
+        class P:
+            def hourly(self, sym, now): return [(101.5, 98.5, 100.0)] * 20      # 3% hourly range
+        self.longs.put("stop_mode", "atr")
+        self.c.prices = None
+        self.longs.markets["BTC/USD"]["hourly"] = P().hourly("BTC/USD", T0)
+        self.w.rows = [fill(T0 - 900, "Open Long")]; self.c.step(T0)
+        self.w.rows.append(fill(T0 + 30, "Open Long")); self.c.step(T0 + 60)
+        why = self.longs.db.execute("SELECT why FROM log WHERE verdict='Filled on paper'").fetchone()[0]
+        self.assertIn("Volatility stop 6.5%, size x0.25", why)   # 2 x 3% = 6%, plus 0.5% fees; sized so a stop-out costs what the fixed stop would

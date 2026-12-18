@@ -38,9 +38,18 @@ def atr_pct(candles, hours=ATR_HOURS):
     return sum(trs) / len(trs) / bars[-1][2]
 
 
-def stop_for(candles, fee, is_fx=False):
-    """The stop as a loss after fees, the same units as the desk's stop_loss setting. None means use the fixed stop."""
-    a = atr_pct(candles)
+def atr_hourly(bars, hours=ATR_HOURS):
+    """The same reading from ready-made hourly candles [(high, low, close)], oldest first, the last one complete."""
+    bars = [b for b in bars or [] if len(b) == 3 and b[2] > 0]
+    trs = [max(h - l, abs(h - bars[i - 1][2]), abs(l - bars[i - 1][2])) for i, (h, l, _) in enumerate(bars) if i > 0][-hours:]
+    if len(trs) < MIN_HOURS: return None
+    return sum(trs) / len(trs) / bars[-1][2]
+
+
+def stop_for(candles, fee, is_fx=False, hourly=None):
+    """The stop as a loss after fees, the same units as the desk's stop_loss setting. None means use the fixed stop.
+    hourly: ready-made hourly candles, used when there are no 15-minute ones (the copy accounts, priced from Hyperliquid)."""
+    a = atr_pct(candles) if candles else atr_hourly(hourly)
     if a is None: return None
     lo, hi = FX_BOUNDS if is_fx else BOUNDS
     return min(hi, max(lo, ATR_MULT * a)) + 2 * fee

@@ -23,7 +23,10 @@ class HLCopyTests(unittest.TestCase):
         c.save_path = path
         return c, w, longs, shorts
 
-    def setUp(self): self.now = T0
+    def setUp(self):
+        self.now = T0
+        old, copytrade.SHORTS = copytrade.SHORTS, True
+        self.addCleanup(setattr, copytrade, "SHORTS", old)
 
     def test_prices_include_other_exchanges_and_skip_spot(self):
         m = hlprices.Mids(FakeHL(), now=lambda: T0); m.want("xyz:AVGO"); m.refresh(T0)

@@ -367,7 +367,7 @@ class Desk:
             try: self.mirror.copy_in(dict(p), now, sym, self.markets[sym], frac)
             except Exception as e: print("Stops-test account problem:", sym, type(e).__name__, e)
         if action == "BUY" and self.stop_mode() == "atr" and sym in self.markets and isinstance(usd, (int, float)) and math.isfinite(usd) and usd > 0:
-            stop = riskstops.stop_for(self.markets[sym].get("candles"), fee, fx.is_fx(sym))
+            stop = riskstops.stop_for(self.markets[sym].get("candles"), fee, fx.is_fx(sym), self.markets[sym].get("hourly"))
             if stop:
                 k = riskstops.scale(stop, self.limit("stop_loss"))
                 usd = round(usd * k, 2)
@@ -1197,6 +1197,8 @@ def main():
     copies = {"long": Desk(STORE / "copy_long.db", copytrade.agent, "Copy longs", list(desks["crypto"].symbols)),
               "short": Desk(STORE / "copy_short.db", copytrade.agent, "Copy shorts", list(desks["crypto"].symbols))}
     for c in copies.values(): copytrade.fund(c)
+    if copies["long"].get("stop_mode", None) is None:   # copy longs: the volatility stop, so a copy is not shaken out of the trader's idea
+        with copies["long"].lock: copies["long"].put("stop_mode", "atr"); copies["long"].db.commit()
     alerts = Alerts(STORE / "alerts.db", os.environ)
     replays = Replays(STORE / "replays.json", desks, team, fetch_bars,
                       lambda agent, sym, limits: new_replay_desk(agent, sym, limits), fee_of)
@@ -1367,6 +1369,9 @@ def main():
     missed.disc.on_found = autopilot.discovered          # live discovery puts stocks on the desk; the team still decides any buy
 
     scalper = scalp_mod.Scalp(STORE / "scalp.json", get_json)
+    if not scalper.d.get("retired"):   # 0 of 20 after the app's fees (12/18/2026): off for good; its record stays, the switch still works
+        scalper.set_on(False)
+        with scalper.lock: scalper.d["retired"] = True; scalper.save()
 
     def scalp_loop():
         """The code-only BTC scalp test: one Hyperliquid order-book read every 2 seconds."""
@@ -1398,9 +1403,9 @@ def main():
         out.append(("AI team", "Team shorts", "The team's own short picks on stocks.", tshort))
         for label, group in (("Trend rule", shadows), ("Spike rule", spikes), ("Dip rule", dips), ("Short rule", shorts)):
             for k, d in group.items(): out.append(("Comparison rules", f"{label} · {kinds.get(k, k)}", rule_what[label], d))
-        out += [("Other tests", "Copy longs", "Copies the longs of watched Hyperliquid wallets.", copier.desks["long"]),
-                ("Other tests", "Copy shorts", "Copies the shorts of watched Hyperliquid wallets.", copier.desks["short"]),
-                ("Other tests", "BTC scalp test", "Code-only Bitcoin scalps from the order book, scored at the app's fees.", scalper),
+        out += [("Other tests", "Copy longs", "Copies the longs of watched Hyperliquid wallets, skipping any already 0.5% past the trader's fill, with the volatility stop.", copier.desks["long"]),
+                ("Other tests", "Copy shorts", "Copied the shorts of watched Hyperliquid wallets. Paused 12/18/2026: no new copies, open ones still close.", copier.desks["short"]),
+                ("Other tests", "BTC scalp test", "Code-only Bitcoin scalps from the order book. Ended 12/18/2026: 0 of 20 after the app's fees.", scalper),
                 ("Other tests", "Micro futures", "One-contract micro futures on the trend rule.", micro)]
         return out
 

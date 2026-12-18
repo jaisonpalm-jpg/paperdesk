@@ -165,5 +165,13 @@ class BoardTests(unittest.TestCase):
         self.assertIn("Too early", o["verdict"])
 
 
+class HourlyTests(unittest.TestCase):
+    def test_ready_made_hourly_candles_give_the_same_reading(self):
+        self.assertAlmostEqual(riskstops.atr_hourly([(101.5, 98.5, 100.0)] * 20), 0.03)
+        self.assertIsNone(riskstops.atr_hourly([(101, 99, 100)] * 3))
+        self.assertAlmostEqual(riskstops.stop_for([], 0.0025, hourly=[(101.5, 98.5, 100.0)] * 20), 0.065)
+        self.assertIsNone(riskstops.stop_for([], 0.0025, hourly=[]))
+
+
 if __name__ == "__main__":
     unittest.main()

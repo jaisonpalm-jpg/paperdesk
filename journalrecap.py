@@ -18,7 +18,13 @@ SYSTEM = ("You are the trading coach for a paper-trading desk run by AI agents. 
 
 
 def money(v):
-    return ("+" if v >= 0 else "−") + "$" + format(abs(round(v)), ",")
+    """+$1,234, or cents under $10 so a small loss never shows as −$0."""
+    a = abs(v)
+    return ("+" if v >= 0 else "−") + "$" + (f"{a:.2f}" if 0 < a < 10 else format(round(a), ","))
+
+
+def plural(n, word):
+    return f"{n} {word}" if n == 1 else f"{n} {word}s"
 
 
 def mins(s):
@@ -83,7 +89,7 @@ def rule_advice(f):
         if g["n"] >= 5 and g["avg_loss"] and abs(g["avg_loss"]) > 1.5 * g["avg_win"] and g["won"] / g["n"] < 0.6:
             tips.append((3, {"do": f"{name}: let winners run longer or take smaller losses; the average loss outweighs the average win", "because": f"average win {money(g['avg_win'])} vs average loss {money(g['avg_loss'])}, {g['won']} of {g['n']} won"}))
         if g["n"] >= 20 and g["net"] < 0:
-            tips.append((2, {"do": f"{name}: trade less; many trades and a net loss suggests chasing noise", "because": f"{g['n']} trades closed for {money(g['net'])}"}))
+            tips.append((2, {"do": f"{name}: trade less; many trades and a net loss suggests chasing noise", "because": f"{plural(g['n'], 'trade')} closed for {money(g['net'])}"}))
         for k, s in g["by_symbol"].items():
             if s["n"] >= 3 and s["won"] == 0:
                 tips.append((1, {"do": f"{name}: consider dropping {k} from the watch list for now", "because": f"{s['n']} trades, none won, {money(s['net'])}"}))
@@ -110,14 +116,14 @@ def lines(f):
     """The day's numbers as short lines, for the model and for the page."""
     out = []
     for name, g in f["desks"].items():
-        s = (f"{name}: {g['n']} trades closed, {g['won']} won, {money(g['net'])} on {money(g['staked']).lstrip('+')} traded; "
+        s = (f"{name}: {plural(g['n'], 'trade')} closed, {g['won']} won, {money(g['net'])} on {money(g['staked']).lstrip('+')} traded; "
              f"avg win {money(g['avg_win'])}, avg loss {money(g['avg_loss'])}; {g['stops']} stopped out")
         if g["hold_win"] is not None and g["hold_loss"] is not None: s += f"; held {mins(g['hold_win'])} on winners, {mins(g['hold_loss'])} on losers"
         s += f"; best {g['best']['symbol']} {money(g['best']['pnl'])}, worst {g['worst']['symbol']} {money(g['worst']['pnl'])}"
         kinds = ", ".join(f"{k} {v['won']}/{v['n']} {money(v['net'])}" for k, v in sorted(g["by_kind"].items(), key=lambda kv: -kv[1]["n"])[:5])
         out.append(s + (f"; by entry: {kinds}" if kinds else ""))
     for k, g in f["rules"].items():
-        out.append(f"{k}: {g['n']} bets settled, {g['won']} won, {money(g['net'])} on {money(g['staked']).lstrip('+')} bet" + (f", {g['sold']} sold early" if g["sold"] else ""))
+        out.append(f"{k}: {plural(g['n'], 'bet')} settled, {g['won']} won, {money(g['net'])} on {money(g['staked']).lstrip('+')} bet" + (f", {g['sold']} sold early" if g["sold"] else ""))
     return out
 
 
