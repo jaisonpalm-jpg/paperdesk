@@ -154,6 +154,7 @@ body.acctview .layout,body.acctview #deskbar,body.acctview #topband,body.acctvie
 .acstats{display:grid;grid-template-columns:repeat(3,1fr);gap:6px 10px;font-size:13px}.acstats div span{display:block;font-size:11px;color:var(--mute)}
 .acchip{font-size:11px;border:1px solid var(--line);border-radius:999px;padding:2px 8px;white-space:nowrap}.acchip.Live{border-color:var(--accent);color:var(--accent)}.acchip.Paused,.acchip.Ended{opacity:.7}
 .acrules{margin:0;padding-left:18px;font-size:12px;display:flex;flex-direction:column;gap:3px}.acgrouph{margin:6px 2px 0;font-size:13px;text-transform:uppercase;letter-spacing:.06em;color:var(--mute)}
+body:not(.deskhome) .heatallbtn{display:none}.deskname{color:var(--accent)}
 </style></head><body><div class="wrap" id="top">
 <header class="card row" style="padding:10px 18px">
 <div class="row"><h1>Agent Desk</h1><nav aria-label="Main"><a href="#top">Desk</a><a href="#agents">Agents</a><a href="#predict">Predict</a><a href="#watch">Watchlist</a><a href="#headlines">News</a><a href="#journal">Journal</a><a href="#accounts">Accounts</a><a href="#results">Results</a><a href="#calendar">Calendar</a><a href="#settings">Settings</a></nav></div>
@@ -294,11 +295,11 @@ body.acctview .layout,body.acctview #deskbar,body.acctview #topband,body.acctvie
 <div class="group" id="jrdays" role="group" aria-label="Day"></div><div id="jrbody" class="col"><div class="small mute">Loading…</div></div>
 <div class="small mute">Written each evening at 9:15 pm Eastern from every paper account's closed trades and settled bets that day. The numbers and first-pass advice come from code; when the Desk Lead's AI is on, it writes the summary and advice from those numbers. Advice only: nothing changes unless you change it.</div></section>
 <section class="card scroll journal journalonly" id="journal"><h2>Trade journal</h2><table><thead><tr><th>Time</th><th>Market</th><th>Side</th><th>Qty</th><th>Price</th><th>Result</th><th>Why</th></tr></thead><tbody id="rows"></tbody></table></section>
-<section class="card col resultsonly bdcard" id="bdcard" aria-label="Today and this week"><div class="row"><h2>Today and this week</h2><span class="small mute" id="bdnote"></span></div>
+<section class="card col resultsonly bdcard" id="bdcard" aria-label="Today and this week"><div class="row"><h2>Today and this week <span class="small mute">· all desks</span></h2><span class="small mute" id="bdnote"></span></div>
 <div class="bdtiles"><div class="bdtile" id="bdtoday"></div><div class="bdtile" id="bdweek"></div></div>
 <div class="small" id="bdline" role="status"></div><div id="bdgroups" class="col"></div>
 <div class="small mute">Every paper account and every rule being tested, across all desks. Closed trades and settled bets only; days and weeks are Eastern, weeks start Monday. Tap an account for its trades.</div></section>
-<section class="card col resultsonly scorecard" id="scorecard" aria-label="Scoreboard"><div class="row"><h2>Scoreboard</h2><span class="small mute" id="scorenote"></span></div>
+<section class="card col resultsonly scorecard" id="scorecard" aria-label="Scoreboard"><div class="row"><h2>Scoreboard<span class="deskname"></span></h2><span class="small mute" id="scorenote"></span></div>
 <div class="small mute">Is the team any better than something simple? Separate paper accounts trade the same live prices under the same fees and limits: the trend rule rides longer moves; the spike rule buys a sudden jump on heavy trading and is out within an hour; the dip rule buys a sharp drop in a rising market when no headline explains it, and sells on a partial bounce, a further drop or after four hours. The short rule bets on a fall: it shorts a sharp drop on heavy trading in a market already trending down, and covers within two hours (paper only). A row with a "from" date started later, so it covers less time.</div>
 <div class="rscroll"><table class="rtable" id="scoretable"></table></div><div class="small" id="scoreverdict" role="status"></div>
 <div class="col" id="stopstest" hidden><div class="row"><h3 style="margin:8px 0 0;font-size:15px">Stops test</h3><span class="small mute" id="stopsnote"></span></div>
@@ -340,13 +341,13 @@ body.acctview .layout,body.acctview #deskbar,body.acctview #topband,body.acctvie
 <h3 class="subh">Model test</h3>
 <div class="small mute">Other AI models get the Desk Lead's exact question on a sample of live decisions; their answers are never traded, only scored four hours later, next to the live DeepSeek Desk Lead on the same decisions. "Paper" counts each buy as $1,000 held four hours after costs. The record earns authority: observer, then adviser (vote x0.5), co-lead (x1), lead (x2), one rung a week at most, each needing more evidence, a profit that is not luck, most weeks ahead, drawdowns no worse than DeepSeek's, and beating DeepSeek on the same decisions. A model drops as soon as it stops qualifying. Promoted models vote on every live decision; the risk gate and limits never change.</div>
 <div class="rscroll"><table class="rtable" id="trialtable"></table></div><div class="small" id="trialverdict" role="status"></div><div class="row" id="trialrow"></div></section>
-<section class="card col resultsonly perfcard" id="perfcard" aria-label="Performance"><div class="row"><h2>Performance</h2><span class="small mute" id="perfnote"></span></div>
+<section class="card col resultsonly perfcard" id="perfcard" aria-label="Performance"><div class="row"><h2>Performance<span class="deskname"></span></h2><span class="small mute" id="perfnote"></span></div>
 <div class="ptiles" id="ptiles"></div><div class="small tip" id="ptip" hidden></div><div class="small mute">Tap any number to see what it means. A round trip is a buy followed by selling all of it.</div>
 <svg id="curve" viewBox="0 0 300 90" preserveAspectRatio="none" role="img" aria-label="Account value over time, with what holding would have been worth" hidden></svg>
 <div class="small mute" id="curvenote"></div>
 <h3 class="subh">How trades ended</h3><div id="pexits"></div>
 <h3 class="subh">Recent round trips</h3><div id="ptrips"></div></section>
-<section class="card col resultsonly replaycard" id="replaycard" aria-label="Replay"><div class="row"><h2>Replay</h2><span class="small mute" id="replaynote"></span></div>
+<section class="card col resultsonly replaycard" id="replaycard" aria-label="Replay"><div class="row"><h2>Replay<span class="deskname"></span></h2><span class="small mute" id="replaynote"></span></div>
 <div class="small mute">Run the rules, and optionally the AI team, over the market you are viewing as it was in the past. Same risk gate, same exit rules, same fees. Nothing real is touched.</div>
 <div class="replayrow"><label>Period<select id="rdays"><option value="1">1 day</option><option value="3" selected>3 days</option><option value="7">7 days</option><option value="14">14 days</option></select></label>
 <label>Who trades<select id="rwho"><option value="rules">Trend rule vs holding (free)</option><option value="team">Add the AI team (costs a few cents)</option></select></label>
@@ -575,11 +576,12 @@ $('halt').onclick=async()=>{
   refresh();
 };
 function drawBar(s){
-  const all=el('button','All');all.setAttribute('aria-pressed',heatAll);all.title='Light up every market on the heatmap; the chart keeps the market you last opened';
+  const home=deskHome(),allOn=heatAll&&home;
+  const all=el('button','All','heatallbtn');all.setAttribute('aria-pressed',allOn);all.title='Light up every market on the heatmap; the chart keeps the market you last opened';
   all.onclick=()=>{heatAll=!heatAll;try{localStorage.setItem('heatAll',heatAll?'1':'')}catch(e){}heatSig='';renderHeat();drawBar(s)};
-  $('desks').replaceChildren(...s.desks.map(d=>{const b=el('button',d==='crypto'?'Crypto':d==='stocks'?'Stocks':d==='forex'?'Forex':d);b.setAttribute('aria-pressed',!heatAll&&d===deskName);
-    b.onclick=()=>{if(d===deskName&&!heatAll)return;const same=d===deskName;heatAll=false;try{localStorage.setItem('heatAll','')}catch(e){}heatSig='';
-      if(same){renderHeat();drawBar(s);return}deskName=d;sym='';state=null;refresh();loadStats();loadScore();renderHeat();if(location.hash==='#calendar')loadCal()};return b}),all);
+  $('desks').replaceChildren(...s.desks.map(d=>{const b=el('button',d==='crypto'?'Crypto':d==='stocks'?'Stocks':d==='forex'?'Forex':d);b.setAttribute('aria-pressed',!allOn&&d===deskName);
+    b.onclick=()=>{if(d===deskName&&!allOn)return;const same=d===deskName;heatAll=false;try{localStorage.setItem('heatAll','')}catch(e){}heatSig='';
+      if(same){renderHeat();drawBar(s);return}deskName=d;deskLabels();sym='';state=null;refresh();loadStats();loadScore();renderHeat();if(location.hash==='#calendar')loadCal()};return b}),all);
   $('symbols').replaceChildren(...s.symbols.map(x=>{const b=el('button',short(x.symbol));b.append(el('small',x.bid?px(x.bid)+(x.open?'':' · closed'):x.note?'needs keys':'…'));
     b.setAttribute('aria-pressed',x.symbol===sym);b.onclick=()=>{sym=x.symbol;state=null;refresh();loadRange()};return b}));
 }
@@ -591,7 +593,7 @@ function renderHeat(){const o=heatData;if(!o)return;const sig=deskName+'|'+sym+'
   $('heat').replaceChildren(...o.tiles.map(t=>{const b=el('button',null,'htile'+(t.symbol===sym?' on':'')+(t.team?' tadd':'')+(!heatAll&&t.desk!==deskName?' dim':''));b.style.background=heatColor(t.change);
     const v=el('span',null,'hval');v.append(el('span',pc(t.change),'hp'),el('span',t.price?px(t.price):'–','hx'));b.append(el('b',short(t.symbol)),v);if(t.held)b.append(el('i'));
     b.title=`${t.symbol}: ${t.price?px(t.price)+', ':''}${pc(t.change)} today${t.held?' · the desk holds it':''}${t.team?' · added by the team':''}`;
-    b.onclick=()=>{if(t.desk!==deskName){deskName=t.desk;loadStats();loadScore()}sym=t.symbol;state=null;refresh();loadRange();renderHeat()};return b}));
+    b.onclick=()=>{if(t.desk!==deskName){deskName=t.desk;deskLabels();loadStats();loadScore()}sym=t.symbol;state=null;refresh();loadRange();renderHeat()};return b}));
   $('heatsec').replaceChildren(...o.sectors.map(x=>{const b=el('div',null,'htile sec');b.style.background=heatColor(x.change);b.append(el('b',x.name),el('span',pc(x.change)));b.title=`${x.symbol} (sector fund): ${pc(x.change)} today`;return b}));
   set('heatnote',(o.sectors.length?'Top row: your markets, alternating today\'s move and the price; tap one to open it (dot: held · outline: added by the team · faded: another desk). Bottom row: S&P sectors.':'Your markets, alternating today\'s move and the price; tap one to open it. Dot: held. Outline: added by the team. Faded: another desk.'))}
 setInterval(()=>{if(!document.hidden)loadHeat()},60000);
@@ -1024,7 +1026,10 @@ async function loadAccounts(){let o;try{const r=await fetch('api/accounts');if(!
       if(a.last)c.append(el('div','Last closed '+new Date(a.last*1000).toLocaleString([],{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}),'small mute'));
       grid.append(c)});box.append(grid)})}
 setInterval(()=>{if(location.hash==='#accounts')loadAccounts()},60000);
-function view(){const h=location.hash,on=h==='#watch',cfg=h==='#settings',nw=h==='#headlines',pr=h==='#predict',ag=h==='#agents',jr=h==='#journal',ca=h==='#calendar',rs=h==='#results';document.body.classList.toggle('resultsview',rs);document.body.classList.toggle('aboutview',h==='#about');document.body.classList.toggle('acctview',h==='#accounts');document.body.classList.toggle('teamview',ag);document.body.classList.toggle('journalview',jr);document.body.classList.toggle('calview',ca);document.body.classList.toggle('watching',on);document.body.classList.toggle('settingsview',cfg);document.body.classList.toggle('newsview',nw);document.body.classList.toggle('predictview',pr);
+
+function deskHome(){const h=location.hash;return !h||h==='#'||h==='#desk'}
+function deskLabels(){const n={crypto:'Crypto',stocks:'Stocks',forex:'Forex'}[deskName]||deskName;document.querySelectorAll('.deskname').forEach(e=>e.textContent=' · '+n+' desk')}
+function view(){const h=location.hash,on=h==='#watch',cfg=h==='#settings',nw=h==='#headlines',pr=h==='#predict',ag=h==='#agents',jr=h==='#journal',ca=h==='#calendar',rs=h==='#results';document.body.classList.toggle('resultsview',rs);document.body.classList.toggle('aboutview',h==='#about');document.body.classList.toggle('acctview',h==='#accounts');document.body.classList.toggle('deskhome',deskHome());deskLabels();if(state)drawBar(state);document.body.classList.toggle('teamview',ag);document.body.classList.toggle('journalview',jr);document.body.classList.toggle('calview',ca);document.body.classList.toggle('watching',on);document.body.classList.toggle('settingsview',cfg);document.body.classList.toggle('newsview',nw);document.body.classList.toggle('predictview',pr);
   document.querySelectorAll('.tabbar a').forEach(a=>a.getAttribute('href')===h?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current'));
   const inMore=!!document.querySelector('#moremenu a[href="'+h+'"]');$('morebtn').toggleAttribute('aria-current',inMore);$('moremenu').hidden=true;$('morebtn').setAttribute('aria-expanded','false');
   if(cfg){scrollTo(0,0);loadSettings()}
