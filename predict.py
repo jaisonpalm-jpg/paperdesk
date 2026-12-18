@@ -78,6 +78,14 @@ def clean(text, n=300):
     return re.sub(r"[<>]", "", str(text or "")).strip()[:n]
 
 
+def brief(text, n=220):
+    """Text cut to about n characters at a word, with an ellipsis, and ending in a full stop, so an alert never stops mid-word."""
+    t = " ".join(str(text or "").split())
+    if len(t) > n: t = t[:n].rsplit(" ", 1)[0].rstrip(",;:-") + "…"
+    elif t and t[-1] not in ".!?": t += "."
+    return t
+
+
 def fnum(x):
     try:
         v = float(x)
@@ -282,7 +290,7 @@ class Predict:
         self.wxs, self.wx_last = {}, {}
         self.qgroups, self.qat = {}, {}
         self.qreport, self.qwarned = {}, {}   # per Kalshi series: (sent, kept, error); when each was last logged
-        self.veto_cache, self.veto_at = {}, 0
+        self.veto_cache, self.veto_at, self.edge_at = {}, 0, 0
         self.pos = None   # a positioning.Positioning, set by main(); read only
         self.tsa = None   # a tsa.TsaData, set by main()
         self.fx_bars = None   # fx_bars(pair) -> recent 15-minute closes from the forex desk, set by main()
@@ -338,6 +346,7 @@ class Predict:
             self.fx_step(now)
             self.daily_review(now)
             self.veto_resolve(now)
+            self.edge_resolve(now)
         except Exception as e:
             self.log(f"Predictions problem: rule bettor: {type(e).__name__} {e}", flush=True)
         try:
@@ -532,6 +541,31 @@ class Predict:
             x["won"], x["pnl"] = won, round(shares - 25.0 if won else -25.0, 2)
         self.book.put("vetoes", log)
 
+    def edge_resolve(self, now):
+        """Fill in how each bet passed over by the crypto rule's edge cap would have ended."""
+        if now - self.edge_at < 60: return
+        self.edge_at = now
+        log = self.book.get("edgeskips", [])
+        todo = [x for x in log if x["won"] is None and x["end"] < now - 30][:40]
+        if not todo: return
+        try: got = kalshi.fetch_tickers(self.get_json, [x["id"] for x in todo], now)
+        except Exception: return
+        for x in todo:
+            m = got.get(x["id"])
+            if not m or not m.get("closed") or not (m["yes"] >= 0.99 or m["yes"] <= 0.01):
+                if now - x["end"] > 86400: x["won"], x["pnl"] = "unknown", 0.0   # never settled where we can see: stop asking
+                continue
+            won = (m["yes"] >= 0.99) == (x["side"] == "YES")
+            stake = quickrule.STAKE
+            x["won"], x["pnl"] = won, round(stake * (1 - QFEE) / max(x["paid"], 0.01) - stake if won else -stake, 2)
+        self.book.put("edgeskips", log)
+
+    def edge_status(self):
+        v = self.book.get("edgeskips", []); res = [x for x in v if x["won"] in (True, False)]
+        p = self.params("crypto").get("max_edge", quickrule.MAX_EDGE)
+        return {"cap": p, "n": len(v), "resolved": len(res), "would_win": sum(1 for x in res if x["won"]),
+                "would_pnl": round(sum(x["pnl"] for x in res), 2), "said": round(sum(x["fair"] for x in res) / len(res), 3) if res else None}
+
     def veto_status(self):
         v = self.book.get("vetoes", []); res = [x for x in v if x["won"] is not None]
         return {"on": self.veto_state()["on"], "ready": self.team_ready(), "n": len(v), "resolved": len(res), "would_win": sum(1 for x in res if x["won"]),
@@ -562,7 +596,7 @@ class Predict:
                     out = self.review(kind)
                     r = out.get("review") if isinstance(out, dict) else None
                     if r and (r["changes"] or r["formula_concern"]) and self.book.alert:
-                        self.book.alert("exit", f"{NAME_OF[kind]}: the team has a suggestion", r["diagnosis"][:200] + " Open Quick markets to apply or dismiss it.")
+                        self.book.alert("exit", f"{NAME_OF[kind]}: the team has a suggestion", brief(r["diagnosis"]) + " To apply or dismiss it, open Quick markets on the Predict page.")
                 except Exception as e:
                     self.log(f"Predictions problem: daily review: {type(e).__name__} {e}", flush=True)
         threading.Thread(target=run, daemon=True).start()
@@ -684,7 +718,14 @@ class Predict:
             if m.get("group", "crypto") != "crypto" or m["id"] in held or m["id"] in st["seen"] or m.get("asset") not in samples: continue
             buf = samples[m["asset"]]
             if not buf: continue
-            call = quickrule.decide(m, buf[-1][1], buf, now, QFEE, params)
+            over = []
+            call = quickrule.decide(m, buf[-1][1], buf, now, QFEE, params, over)
+            if over:   # passed over by the edge cap: remembered so its result shows whether the cap pays
+                side, fair, edge, paid = over[0]
+                log = self.book.get("edgeskips", [])
+                log.append({"t": now, "id": m["id"], "side": side, "paid": round(paid, 4), "fair": round(fair if side == "YES" else 1 - fair, 4),
+                            "edge": round(edge, 4), "end": m["end"], "q": m.get("question", "")[:120], "won": None, "pnl": None})
+                self.book.put("edgeskips", log[-300:]); st["seen"].append(m["id"])
             if not call: continue
             side, fair, edge = call
             if self.veto_check(m, side, m["ask"] if side == "YES" else 1 - m["bid"], "crypto", now): st["seen"].append(m["id"]); continue
@@ -798,7 +839,7 @@ class Predict:
         if not out: return {"error": "The model's answer could not be read. Try again."}
         out.update({"t": now, "n": len(rows), "from": {k: cur[k] for k in out["changes"]}})
         rv = self.book.get("reviews", {}); rv[kind] = out; self.book.put("reviews", rv)
-        if out["formula_concern"] and self.book.alert: self.book.alert("exit", f"{NAME_OF[kind]}: the team thinks the formula needs a code change", out["diagnosis"][:200])
+        if out["formula_concern"] and self.book.alert: self.book.alert("exit", f"{NAME_OF[kind]}: the team thinks the formula needs a code change", brief(out["diagnosis"]))
         return {"error": "", "review": out}
 
     def review_apply(self, kind, yes):
@@ -1093,7 +1134,7 @@ class Predict:
                 "markets": [{**m, "est": ests.get(m["id"]), "held": held.get(m["id"])} for m in feed],
                 "quick": [{**m, "held": held.get(m["id"]), "est": ests.get(m["id"]) if m.get("group") == "economy" else None} for m in quick],
                 "quick_fresh": all(now - self.qat.get(g, quick_at) <= QSTALE_BY.get(g, QSTALE) for g in ({m.get("group", "crypto") for m in quick} or {"crypto"})), "quick_error": qerror, "now": now,
-                "record": self.record(), "limits": LIMITS, "fee": FEE, "qfee": QFEE, "rule": self.rule_status(), "weather": self.weather_status(), "stocks": self.index_status(), "tsa": self.tsa_status(), "fx": self.fx_status(), "veto": self.veto_status(), "pos": self.pos.view() if self.pos else None, "qfresh": {g: now - self.qat.get(g, 0) <= QSTALE_BY[g] for g in QSTALE_BY}, "scan": {k: v for k, v in self.scan_state().items() if k in ("on", "last", "n", "found")} | {"max": SCAN_DAY}, "team_ready": bool(t and t.configured() and t.is_on("lead"))}
+                "record": self.record(), "limits": LIMITS, "fee": FEE, "qfee": QFEE, "rule": self.rule_status(), "weather": self.weather_status(), "stocks": self.index_status(), "tsa": self.tsa_status(), "fx": self.fx_status(), "veto": self.veto_status(), "edgecap": self.edge_status(), "pos": self.pos.view() if self.pos else None, "qfresh": {g: now - self.qat.get(g, 0) <= QSTALE_BY[g] for g in QSTALE_BY}, "scan": {k: v for k, v in self.scan_state().items() if k in ("on", "last", "n", "found")} | {"max": SCAN_DAY}, "team_ready": bool(t and t.configured() and t.is_on("lead"))}
 
     def act(self, body):
         now, a = self.now(), body.get("a")

@@ -5,6 +5,7 @@ import math
 MIN_PRICE = 0.10   # the cheapest side the rule will pay for: long shots below this lose more often than their price says
 STAKE = 25.0          # dollars per bet
 MIN_EDGE = 0.07       # the rule's chance must beat what you pay by this much, after the paper fee
+MAX_EDGE = 0.15       # an edge bigger than this is skipped: in the record such bets won far less often than the rule said
 MAX_GAP = 0.30        # a rule chance more than this far from the market is more likely a data problem than a bargain: skip
 MAX_OPEN = 4
 PER_DAY = 40
@@ -42,8 +43,9 @@ def fair_yes(price, strike, left, vol):
     return cdf(math.log(price / strike) / (vol * math.sqrt(left)))
 
 
-def decide(m, price, samples, now, fee, p=None):
-    """Returns (side, fair chance of yes, edge) or None. m is one quick market; price is the live price of its coin."""
+def decide(m, price, samples, now, fee, p=None, skipped=None):
+    """Returns (side, fair chance of yes, edge) or None. m is one quick market; price is the live price of its coin.
+    A bet passed over only because its edge is over max_edge is appended to skipped, if given, as (side, fair, edge, price paid)."""
     p = p or {}
     left = m["end"] - now
     if not p.get("min_left", MIN_LEFT) <= left <= p.get("max_left", MAX_LEFT) or not m.get("strike"): return None
@@ -55,4 +57,8 @@ def decide(m, price, samples, now, fee, p=None):
     side, edge = ("YES", ey) if ey >= en else ("NO", en)
     paid = m["ask"] if side == "YES" else 1 - m["bid"]
     if paid < p.get("min_price", MIN_PRICE): return None                    # cheap long shots win far less often than their price implies
-    return (side, fair, edge) if edge >= p.get("min_edge", MIN_EDGE) else None
+    if edge < p.get("min_edge", MIN_EDGE): return None
+    if edge > p.get("max_edge", 1.0):
+        if skipped is not None: skipped.append((side, fair, edge, paid))
+        return None
+    return (side, fair, edge)

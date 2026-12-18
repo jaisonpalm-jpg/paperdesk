@@ -12,6 +12,7 @@ SPEC = {
     "crypto": {"min_price": (0.10, 0.03, 0.40, "the cheapest side it will pay for; cheap long shots tend to lose more often than their price says"),
                "min_edge": (0.07, 0.04, 0.20, "how much better than the price the rule's chance must be before it bets"),
                "max_gap": (0.30, 0.10, 0.40, "skip a market when the rule's chance is this far from the market's"),
+               "max_edge": (0.15, 0.08, 0.40, "skip a bet whose edge is bigger than this: in the record such bets lost far more often than the rule said; 0.40 turns the cap off"),
                "vol_scale": (1.0, 0.7, 2.5, "multiplier on how fast the rule thinks the price moves; above 1 makes it less sure"),
                "min_left": (180, 60, 900, "seconds before close when it stops betting"),
                "max_left": (3600, 600, 3600, "it only bets when at most this many seconds remain")},

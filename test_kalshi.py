@@ -122,7 +122,10 @@ class RuleBettorTests(BookBase, unittest.TestCase):
         self.p.prices = lambda sym: (self.price[0], self.t[0]) if sym == "BTC/USD" else None
         for i in range(60):                                            # a warm-up of 15 second samples
             self.t[0] = NOW - 900 + 15 * i; self.price[0] = 100000 * (1 + 0.0002 * (1 if i % 2 else -1)); self.p.sample(self.t[0])
+        if self.cap_off: self.p.book.put("params", {"crypto": {"max_edge": 0.40}})   # the betting machinery, with the edge cap off
         self.t[0] = NOW; self.price[0] = 100150.0; self.p.quick_tick()
+
+    cap_off = True
 
     def test_it_bets_the_clear_gap_once_with_a_labelled_reason_and_the_higher_fee(self):
         s = self.p.snapshot(); bets = s["open"]
@@ -149,3 +152,32 @@ class CoinChartTests(BookBase, unittest.TestCase):
         self.p.candles = lambda sym: (_ for _ in ()).throw(OSError("down")); self.t[0] += 60
         self.assertIn("Could not load", self.p.history("K:KXBTC15M-W-1", "1h")["error"])
         self.p.candles = None; self.assertIn("No live price chart", self.p.history("K:KXBTC15M-W-1", "1h")["error"]); self.assertIn("not in the list", self.p.history("K:nope", "1h")["error"])
+
+
+class EdgeCapTests(RuleBettorTests):
+    """The crypto rule skips bets whose edge is over 15% and settles them on the side, to show whether the cap pays."""
+    cap_off = False
+    test_it_bets_the_clear_gap_once_with_a_labelled_reason_and_the_higher_fee = None
+    test_off_switch_cap_and_no_samples = None
+    test_record_counts_only_settled_rule_bets = None
+
+    def test_a_too_good_edge_is_skipped_logged_and_settled(self):
+        log = self.p.book.get("edgeskips", [])
+        self.assertTrue(log, "expected a skipped bet"); x = log[0]
+        self.assertGreater(x["edge"], 0.15); self.assertIsNone(x["won"])
+        self.assertFalse(any(b["market"] == x["id"] for b in self.p.snapshot()["open"]))
+        n = len(self.p.snapshot()["open"]); self.p.quick_tick(); self.assertEqual(len(self.p.book.get("edgeskips", [])), len(log))   # once per market
+        self.t[0] = NOW + 2000
+        self.assertEqual(x["side"], "YES")                                   # price above the strike, close to the end: the rule was sure of yes
+        self.markets = [km(x["id"][len(kalshi.PREFIX):], NOW + 600, result="no", status="finalized", floor_strike=100000.0)]
+        self.p.edge_at = 0; self.p.edge_resolve(self.t[0])
+        x = self.p.book.get("edgeskips", [])[0]
+        self.assertEqual((x["won"], x["pnl"]), (False, -25.0))
+        st = self.p.snapshot()["edgecap"]
+        self.assertEqual((st["cap"], st["n"], st["resolved"]), (0.15, len(log), 1))
+
+    def test_the_cap_is_a_setting_inside_its_limits(self):
+        import tuning
+        self.assertEqual(tuning.merged("crypto", {})["max_edge"], 0.15)
+        self.assertEqual(tuning.merged("crypto", {"max_edge": 0.9})["max_edge"], 0.15)
+        self.assertNotIn("max_edge", tuning.merged("stocks", {}))
