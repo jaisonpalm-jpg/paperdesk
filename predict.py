@@ -1117,6 +1117,7 @@ class Predict:
         with self.lock:
             feed, marks, error, feed_at, quick, quick_at, qerror = list(self.feed), dict(self.marks), self.error, self.feed_at, list(self.qfeed), self.qfeed_at, self.qerror
         opened = self.book.bets("open")
+        conf = self.book.get("rulelog", {})   # each rule bet's own chance of winning and its edge when it bet
         held = {}
         rows = []
         for b in opened:
@@ -1124,13 +1125,13 @@ class Predict:
             price = exit_price(m, b["side"]) if m else b["entry"]
             value = b["shares"] * price
             held[b["market"]] = b["side"]
-            rows.append({**b, "mark": price, "value": value, "pnl": value - b["cost"], "waiting": bool(m and m["closed"]), "known": bool(m)})
+            rows.append({**b, "mark": price, "value": value, "pnl": value - b["cost"], "waiting": bool(m and m["closed"]), "known": bool(m), "conf": conf.get(str(b["id"]))})
         cash = self.book.get("cash", START)
         equity = cash + sum(r["value"] for r in rows)
         ests = self.estimates()
         t = self.team
         return {"at": feed_at, "fresh": self.fresh(feed_at), "error": error, "cash": cash, "equity": equity, "start": START, "pnl": equity - START,
-                "open": rows, "history": [{**b, "pnl": (b["payout"] or 0) - b["cost"]} for b in self.book.bets("done", 15)],
+                "open": rows, "history": [{**b, "pnl": (b["payout"] or 0) - b["cost"], "conf": conf.get(str(b["id"]))} for b in self.book.bets("done", 15)],
                 "markets": [{**m, "est": ests.get(m["id"]), "held": held.get(m["id"])} for m in feed],
                 "quick": [{**m, "held": held.get(m["id"]), "est": ests.get(m["id"]) if m.get("group") == "economy" else None} for m in quick],
                 "quick_fresh": all(now - self.qat.get(g, quick_at) <= QSTALE_BY.get(g, QSTALE) for g in ({m.get("group", "crypto") for m in quick} or {"crypto"})), "quick_error": qerror, "now": now,

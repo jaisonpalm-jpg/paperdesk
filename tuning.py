@@ -100,7 +100,8 @@ def stats(rows):
     return "\n".join(lines)
 
 
-BUCKETS = [("Edge when it bet", "edge", [0, .10, .15, .25, 1.01], lambda a, b: f"{a:.0%}–{min(b, 1):.0%}"),
+BUCKETS = [("Its own chance of winning (said vs won)", "fair", [0, .4, .55, .7, .85, 1.01], lambda a, b: f"{a:.0%}–{min(b, 1):.0%}"),
+           ("Edge when it bet", "edge", [0, .10, .15, .25, 1.01], lambda a, b: f"{a:.0%}–{min(b, 1):.0%}"),
            ("Price paid", "price", [0, .2, .35, .5, .65, .85, 1.01], lambda a, b: f"{a * 100:.0f}–{min(b, 1) * 100:.0f}¢"),
            ("Time left", "left", [0, 300, 600, 1200, 2400, 10 ** 9], lambda a, b: f"{a / 60:.0f}–{b / 60:.0f} min" if b < 10 ** 8 else f"over {a / 60:.0f} min"),
            ("Hour (New York)", "hour", [0, 6, 10, 14, 18, 24], lambda a, b: f"{a:.0f}:00–{b:.0f}:00")]
@@ -113,7 +114,8 @@ def buckets(rows):
         got = []
         for lo, hi in zip(edges, edges[1:]):
             g = [r for r in rows if r.get(key) is not None and lo <= r[key] < hi]
-            if g: got.append({"label": fmt(lo, hi), "n": len(g), "won": sum(1 for r in g if r["won"]) / len(g), "pnl": round(sum(r["pnl"] for r in g), 2)})
+            if g: got.append({"label": fmt(lo, hi), "n": len(g), "won": sum(1 for r in g if r["won"]) / len(g), "pnl": round(sum(r["pnl"] for r in g), 2),
+                              "said": sum(r[key] for r in g) / len(g) if key == "fair" else None})
         if got: out.append({"title": title, "rows": got})
     return out
 

@@ -68,4 +68,6 @@ class ScoreboardBucketTests(unittest.TestCase):
             b.db.commit()
         for i in range(6): p.detail(i + 1, "YES", .6, .12, 400)
         q = p.quick_score(NOW); self.assertIn("Crypto rule", q["buckets"]); self.assertNotIn("Temperature rule", q["buckets"])
-        edge = q["buckets"]["Crypto rule"][0]; self.assertEqual(edge["title"], "Edge when it bet"); self.assertEqual(edge["rows"][0]["n"], 6)
+        said = q["buckets"]["Crypto rule"][0]; self.assertEqual(said["title"], "Its own chance of winning (said vs won)")
+        self.assertEqual((said["rows"][0]["n"], said["rows"][0]["said"], said["rows"][0]["won"]), (6, 0.6, 0.5))   # it said 60%, won half
+        edge = q["buckets"]["Crypto rule"][1]; self.assertEqual(edge["title"], "Edge when it bet"); self.assertEqual(edge["rows"][0]["n"], 6)
