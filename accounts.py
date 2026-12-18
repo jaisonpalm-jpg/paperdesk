@@ -6,6 +6,9 @@ Everything here is paper money: the accounts are separate, so the total is only 
 """
 
 STATUS_ORDER = {"Live": 0, "Testing": 1, "Comparison": 2, "Paused": 3, "Ended": 4}
+BUCKETS = [("live", "Live accounts", "What the team is actually trading", ("Live",)),
+           ("testing", "Testing", "Experiments, including paused and ended ones", ("Testing", "Paused", "Ended")),
+           ("comparison", "Comparison rules", "Plain rules run beside the team to measure it", ("Comparison",))]
 
 
 def card(a):
@@ -35,11 +38,19 @@ def build(accounts, log=print):
         try: out.append(card(a() if callable(a) else a))
         except Exception as e:
             log(f"Accounts page problem: {getattr(a, '__name__', '')} {type(e).__name__} {e}")
-    total = {k: round(sum(c[k] for c in out), 2) for k in ("start", "equity", "change", "won", "lost", "net", "open_value")}
-    total.update(trades=sum(c["trades"] for c in out), won_n=sum(c["won_n"] for c in out), lost_n=sum(c["lost_n"] for c in out),
-                 accounts=len(out), ahead=sum(1 for c in out if c["change"] > 0), behind=sum(1 for c in out if c["change"] < 0))
-    total["ret"] = total["change"] / total["start"] if total["start"] else None
-    return {"accounts": out, "total": total}
+    buckets = []
+    for key, name, what, statuses in BUCKETS:
+        t = totals([c for c in out if c["status"] in statuses])
+        if t["accounts"]: buckets.append({"key": key, "name": name, "what": what, **t})
+    return {"accounts": out, "total": totals(out), "buckets": buckets}
+
+
+def totals(cards):
+    t = {k: round(sum(c[k] for c in cards), 2) for k in ("start", "equity", "change", "won", "lost", "net", "open_value")}
+    t.update(trades=sum(c["trades"] for c in cards), won_n=sum(c["won_n"] for c in cards), lost_n=sum(c["lost_n"] for c in cards),
+             accounts=len(cards), ahead=sum(1 for c in cards if c["change"] > 0), behind=sum(1 for c in cards if c["change"] < 0))
+    t["ret"] = t["change"] / t["start"] if t["start"] else None
+    return t
 
 
 def parts_of(trips, label_of):

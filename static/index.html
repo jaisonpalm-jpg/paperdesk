@@ -149,7 +149,7 @@ body:not(.resultsview) .resultsonly{display:none!important}body.resultsview .mai
 @media (max-width:900px){.bdcard{order:-2!important}}
 #acctpage{display:none;max-width:1100px;margin:0 auto;gap:18px;flex-direction:column}body.acctview #acctpage{display:flex}
 body.acctview .layout,body.acctview #deskbar,body.acctview #topband,body.acctview .heatcard{display:none!important}
-.actotal{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px}.actotal>div{border:1px solid var(--line);border-radius:14px;padding:10px 12px}.actotal .big{font-size:22px}
+.actotal{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px}.acbucket.live{border-color:var(--accent)!important}.actotal>div{border:1px solid var(--line);border-radius:14px;padding:10px 12px}.actotal .big{font-size:22px}
 .acgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:14px}.accard{display:flex;flex-direction:column;gap:8px}
 .acstats{display:grid;grid-template-columns:repeat(3,1fr);gap:6px 10px;font-size:13px}.acstats div span{display:block;font-size:11px;color:var(--mute)}
 .acchip{font-size:11px;border:1px solid var(--line);border-radius:999px;padding:2px 8px;white-space:nowrap}.acchip.Live{border-color:var(--accent);color:var(--accent)}.acchip.Paused,.acchip.Ended{opacity:.7}
@@ -224,7 +224,7 @@ body.acctview .layout,body.acctview #deskbar,body.acctview #topband,body.acctvie
 </main>
 <main id="acctpage" aria-label="Accounts"><section class="card col"><div class="row"><h2>Accounts</h2><span class="small mute" id="acnote"></span></div>
 <div class="actotal" id="actotal"></div>
-<div class="small mute">Every paper account, its balance now, and everything it has won and lost since it began. Each account is separate paper money; the total is only a sum for a quick look. Balance counts open positions at today's price.</div></section>
+<div class="small mute">Every paper account, its balance now, and everything it has won and lost since it began. Totals are split so the live accounts show what the team is actually doing; tests and comparison rules are counted apart. Balances count open positions at today's price.</div></section>
 <div id="acgroups" class="col"></div></main>
 <main id="aboutpage" aria-label="About"><section class="card"><h2>About</h2>
 <div>An Echelon 21 Systems product.</div>
@@ -1004,8 +1004,10 @@ function acMoney(v,sign){if(v==null)return '–';const a=Math.abs(v),d=a<100?2:0
 async function loadAccounts(){let o;try{const r=await fetch('api/accounts');if(!r.ok)throw 0;o=await r.json()}catch(e){set('acnote','Could not load the accounts.');return}
   set('acnote','Updated '+new Date().toLocaleTimeString([],{hour:'numeric',minute:'2-digit'}));const T=o.total,pc=x=>x==null?'':' ('+(x>=0?'+':'−')+Math.abs(x*100).toFixed(2)+'%)';
   const tile=(l,v,cls,sub)=>{const d=el('div');d.append(el('div',l,'small mute'),el('div',v,'big '+(cls||'')));if(sub)d.append(el('div',sub,'small mute'));return d};
-  $('actotal').replaceChildren(tile('All accounts',acMoney(T.equity),'',`started with ${acMoney(T.start)}`),tile('Change',acMoney(T.change,1)+pc(T.ret),T.change>=0?'up':'down',`${T.ahead} ahead · ${T.behind} behind`),
-    tile('Money won',acMoney(T.won,1),'up',`${T.won_n} winning trades`),tile('Money lost',acMoney(T.lost,1),'down',`${T.lost_n} losing trades`));
+  $('actotal').replaceChildren(...(o.buckets||[]).map(b=>{const d=el('div',null,'acbucket'+(b.key==='live'?' live':''));
+    d.append(el('div',b.name,'small'+(b.key==='live'?'':' mute')),el('div',acMoney(b.equity),'big'),el('div',acMoney(b.change,1)+pc(b.ret),'small '+(b.change>=0?'up':'down')),
+      el('div',(b.won_n?`Won ${acMoney(b.won,1)} on ${b.won_n}`:'Won none')+' · '+(b.lost_n?`Lost ${acMoney(b.lost,1)} on ${b.lost_n}`:'Lost none'),'small'),
+      el('div',`${b.accounts} account${b.accounts===1?'':'s'}, started with ${acMoney(b.start)} · ${b.what}`,'small mute'));return d}));
   const box=$('acgroups');box.replaceChildren();
   [['Live accounts',a=>a.status==='Live'],...['AI team','Comparison rules','Quick markets','Other tests'].map(g=>[g,a=>a.group===g&&a.status!=='Live'])].forEach(([g,f])=>{const list=o.accounts.filter(f);if(!list.length)return;box.append(el('h3',g,'acgrouph'));const grid=el('div',null,'acgrid');
     list.forEach(a=>{const c=el('section',null,'card accard');const top=el('div',null,'row');top.append(el('b',a.name),el('span',a.status,'acchip '+a.status));c.append(top);

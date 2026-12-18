@@ -49,3 +49,19 @@ class RulesTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BucketTests(unittest.TestCase):
+    def test_totals_are_split_by_live_testing_and_comparison(self):
+        a = lambda name, status, cash: {"group": "g", "name": name, "status": status, "start": 100, "cash": cash, "open": 0, "open_value": 0,
+                                        "trips": [{"pnl": cash - 100, "t1": 1}]}
+        o = accounts.build([a("Team", "Live", 110), a("Book", "Live", 95), a("Twin", "Testing", 120), a("Scalp", "Ended", 90), a("Trend", "Comparison", 105)])
+        b = {x["key"]: x for x in o["buckets"]}
+        self.assertEqual([x["key"] for x in o["buckets"]], ["live", "testing", "comparison"])
+        self.assertEqual((b["live"]["accounts"], b["live"]["change"], b["live"]["won"], b["live"]["lost"]), (2, 5, 10, -5))
+        self.assertEqual((b["testing"]["accounts"], b["testing"]["change"]), (2, 10))      # paused and ended tests count as testing
+        self.assertEqual(b["comparison"]["equity"], 105)
+
+    def test_an_empty_bucket_is_left_out(self):
+        o = accounts.build([{"group": "g", "name": "Team", "status": "Live", "start": 100, "cash": 100, "open": 0, "open_value": 0, "trips": []}])
+        self.assertEqual([x["key"] for x in o["buckets"]], ["live"])
