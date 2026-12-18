@@ -121,7 +121,7 @@ def is_crypto(sym):
 
 
 def fee_of(sym):
-    return FEE if is_crypto(sym) else fx.FEE if fx.is_fx(sym) else STOCK_FEE
+    return FEE if is_crypto(sym) else fx.fee(sym) if fx.is_fx(sym) else STOCK_FEE
 
 
 def market_open(sym, now):
@@ -1205,6 +1205,15 @@ def main():
         desks["forex"] = Desk(STORE / "forex.db", team.decide, "Agent team", list(fx.PAIRS))
         if not desks["forex"].get("limits", {}):     # currencies move a fraction of what crypto does: start with exits sized for that
             desks["forex"].set_limits(FX_EXITS)
+        fxd = desks["forex"]
+        if not fxd.get("pairs_added_1218", False):    # once: USD/CAD, AUD/USD and gold, each only if OANDA prices it for this account
+            for p in fx.ADDED:
+                if p in fxd.symbols: continue
+                try:
+                    fx.fetch_market(get_json, p); fxd.add_symbol(p)
+                except Exception as e:
+                    print(f"Forex: {p} not added, OANDA did not price it for this account ({type(e).__name__}).")
+            with fxd.lock: fxd.put("pairs_added_1218", True); fxd.db.commit()
     shadows = {k: Desk(STORE / f"shadow_{k}.db", momentum_agent, "Trend rule", list(d.symbols)) for k, d in desks.items()}
     for k, d in desks.items():   # the stops test: the team's desks use volatility stops; a twin takes the same orders with the old fixed stop
         if d.get("stop_mode", None) is None:

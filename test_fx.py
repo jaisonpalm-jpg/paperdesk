@@ -118,5 +118,15 @@ class PredictFxTests(RigBase, unittest.TestCase):
         self.p.fx_bars = lambda s: self.closes; self.p.act({"a": "fx_on", "on": False}); self.p.quick_tick(); self.assertFalse(self.p.snapshot()["open"])
 
 
+
+
+class PairCostTests(unittest.TestCase):
+    def test_each_pair_has_its_own_cost(self):
+        self.assertEqual(desk.fee_of("EUR_USD"), fx.FEE)
+        self.assertEqual(desk.fee_of("USD_CAD"), 0.00015); self.assertEqual(desk.fee_of("AUD_USD"), 0.00015)
+        self.assertEqual(desk.fee_of("XAU_USD"), 0.0002)
+        self.assertTrue(fx.is_fx("XAU_USD")); self.assertTrue(set(fx.ADDED) <= set(fx.PAIRS))
+
+
 if __name__ == "__main__":
     unittest.main()

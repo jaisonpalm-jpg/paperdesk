@@ -10,9 +10,15 @@ import urllib.parse
 from datetime import datetime, timedelta, timezone
 
 BASE = "https://api-fxpractice.oanda.com/v3"
-PAIRS = ["EUR_USD", "GBP_USD", "USD_JPY"]
+PAIRS = ["EUR_USD", "GBP_USD", "USD_JPY", "USD_CAD", "AUD_USD", "XAU_USD"]
+ADDED = ["USD_CAD", "AUD_USD", "XAU_USD"]   # added 12/18/2026: oil-linked, risk-linked, and gold
 FX_OK = re.compile(r"^[A-Z]{3}_[A-Z]{3}$")
 FEE = 0.0001                      # assumed cost per fill: about one pip of spread on the big pairs
+FEES = {"USD_CAD": 0.00015, "AUD_USD": 0.00015,   # a little wider than the euro, pound and yen
+        "XAU_USD": 0.0002}                          # gold: about 40-50 cents of spread on an ounce near $2,500, half of it on each fill
+
+
+def fee(sym): return FEES.get(sym, FEE)
 
 
 def is_fx(sym): return bool(FX_OK.match(str(sym)))
