@@ -45,5 +45,42 @@ class VisualCrossingTests(unittest.TestCase):
         self.assertFalse(r.refresh_vc(NOW + weather.VC_RETRY + 1))                                   # waits the longer time now
 
 
+class ErrorReasonTests(unittest.TestCase):
+    def bad_request(self, text):
+        import io
+        return urllib.error.HTTPError("u", 400, "Bad Request", {}, io.BytesIO(text.encode()))
+
+    def test_a_refusal_says_why_and_a_plainer_request_is_tried_after_a_400(self):
+        calls = []
+        def get(url, body=None, headers=None):
+            if "visualcrossing" in url:
+                calls.append(url)
+                if "elements=" in url: raise self.bad_request("Bad API Request:Invalid elements parameter")
+                return {"days": [{"datetime": "2026-12-13", "tempmax": 44.0}]}
+            return api({14: 43}, [(13, 42)])(url, body, headers)
+        w = weather.NYTemp(get)
+        self.assertTrue(w.refresh_vc(NOW)); self.assertEqual(len(calls), 2); self.assertEqual(w.vc, ("2026-12-13", 44.0)); self.assertEqual(w.vc_error, "")
+        self.assertNotIn("/today", calls[1]); self.assertNotIn("key=", calls[1])
+
+    def test_when_both_requests_fail_the_card_gets_the_servers_reason(self):
+        def get(url, body=None, headers=None):
+            if "visualcrossing" in url: raise self.bad_request("Bad API Request:Invalid location parameter value.")
+            return api({14: 43}, [(13, 42)])(url, body, headers)
+        w = weather.NYTemp(get)
+        self.assertFalse(w.refresh_vc(NOW)); self.assertIn("400", w.vc_error); self.assertIn("Invalid location", w.vc_error)
+
+
+class DayHighWordsTests(unittest.TestCase):
+    def test_evening_forecast_below_the_record_is_not_called_the_forecast_high(self):
+        w = weather.NYTemp(api({20: 52, 21: 50}, [(13, 70), (15, 69)]))
+        e = w.expected(NOW + 6 * 3600)                              # 20:00 local: the rest of today is cooler than what was already recorded
+        self.assertEqual(e["high"], e["seen"]); self.assertGreater(e["seen"], e["mu"])
+        text = weather.high_words(e); self.assertIn("high so far 70", text); self.assertIn("52", text); self.assertNotIn("forecast high", text)
+
+    def test_morning_still_says_forecast_high(self):
+        w = weather.NYTemp(api({14: 43, 15: 44}, [(12, 41)]))
+        e = w.expected(NOW); self.assertEqual(e["high"], e["mu"]); self.assertIn("forecast high 44", weather.high_words(e))
+
+
 if __name__ == "__main__":
     unittest.main()

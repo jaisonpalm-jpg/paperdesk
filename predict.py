@@ -913,7 +913,7 @@ class Predict:
                 side, fair, edge = call
                 if self.afd and params.get("veto", 1.0) >= 0.5 and self.afd.check(key, m, side, exp["mu"], now): continue
                 stake, tag = self.stake_for("Weather:", weather.STAKE, side, fair)
-                r = self.book.buy(m, side, stake, now, True, f"Weather: {weather.CITIES[key]['name']} forecast high {exp['mu']:.0f}°F gives {fair:.0%} for this range vs {m['yes']:.0%} in the market" + (f" (blended with {exp['ens']['n']} forecast-model runs)" if exp.get("ens") else "") + (f"; Visual Crossing says {exp['vc']['high']:.0f}°F" if exp.get("vc") else "") + (f"; running {exp['running']:+.1f}°F vs the forecast right now" if exp.get("running") else "") + tag)
+                r = self.book.buy(m, side, stake, now, True, f"Weather: {weather.CITIES[key]['name']} {weather.high_words(exp)} gives {fair:.0%} for this range vs {m['yes']:.0%} in the market" + (f" (blended with {exp['ens']['n']} forecast-model runs)" if exp.get("ens") else "") + (f"; Visual Crossing says {exp['vc']['high']:.0f}°F" if exp.get("vc") else "") + (f"; running {exp['running']:+.1f}°F vs the forecast right now" if exp.get("running") else "") + tag)
                 st["seen"].append(m["id"])
                 if r.get("verdict") == "Filled on paper": st["n"] += 1; placed += 1; self.detail(r["id"], side, fair, edge, m["end"] - now)
         self.wx_last = last
@@ -922,7 +922,7 @@ class Predict:
 
     def weather_status(self):
         st, last = self.weather_state(), getattr(self, "wx_last", None) or {}
-        bits = [f"{weather.CITIES[k]['name']}: forecast high {e['mu']:.0f}°F" + (f", {e['seen']:.0f}°F so far" if e["seen"] is not None else "") + (f", model runs {e['ens']['lo']:.0f}–{e['ens']['hi']:.0f}°F" if e.get("ens") else "") for k, e in sorted(last.items()) if e]
+        bits = [f"{weather.CITIES[k]['name']}: {weather.high_words(e)}" + (f", model runs {e['ens']['lo']:.0f}–{e['ens']['hi']:.0f}°F" if e.get("ens") else "") for k, e in sorted(last.items()) if e]
         err = next((p.error for p in [self.wx, *self.wxs.values()] if p.error), "")
         text = ("; ".join(bits) + ".") if bits else ("The weather data could not be loaded right now." if err else "")
         live = sum(1 for e in last.values() if e and e.get("ens"))

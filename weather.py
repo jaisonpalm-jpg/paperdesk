@@ -114,21 +114,31 @@ class CityTemp:
         self.vc, self.vc_at, self.vc_try, self.vc_wait, self.vc_error = None, 0.0, 0.0, VC_RETRY, ""
 
     def refresh_vc(self, now=None):
-        """Fetch Visual Crossing's forecast high for today if due. Never raises. True when a new one arrived."""
+        """Fetch Visual Crossing's forecast high for today if due. Never raises. True when a new one arrived.
+        A refusal keeps the server's own reason (its first words) so the card says why; a 400 is retried once with the plainest request
+        the free no-key service documents (location only, no date or field list)."""
         now = now or self.now()
         if (self.vc and now - self.vc_at < VC_EVERY) or now - self.vc_try < self.vc_wait: return False
         self.vc_try, c = now, self.city
-        q = urllib.parse.urlencode({"unitGroup": "us", "include": "days", "elements": "datetime,tempmax", "contentType": "json"})
-        try:
-            day = (self.get_json(VC_URL.format(lat=c["lat"], lon=c["lon"]) + "?" + q, None, {"User-Agent": UA}).get("days") or [{}])[0]
-            high = float(day["tempmax"]); date = str(day["datetime"])[:10]
-            if not -60 < high < 140: raise ValueError(f"odd high {high}")
-            self.vc, self.vc_at, self.vc_wait, self.vc_error = (date, high), now, VC_RETRY, ""
-            return True
-        except Exception as e:
-            self.vc_error = f"{type(e).__name__} {e}"
-            if getattr(e, "code", None) == 429: self.vc_wait = min(VC_BACKOFF_MAX, self.vc_wait * 2)   # refused: ask less often
-            return False
+        base = VC_URL.format(lat=c["lat"], lon=c["lon"])
+        tries = [base + "?" + urllib.parse.urlencode({"unitGroup": "us", "include": "days", "elements": "datetime,tempmax", "contentType": "json"}),
+                 base.rsplit("/today", 1)[0] + "?" + urllib.parse.urlencode({"unitGroup": "us", "contentType": "json"})]
+        for i, url in enumerate(tries):
+            try:
+                day = (self.get_json(url, None, {"User-Agent": UA}).get("days") or [{}])[0]
+                high = float(day["tempmax"]); date = str(day["datetime"])[:10]
+                if not -60 < high < 140: raise ValueError(f"odd high {high}")
+                self.vc, self.vc_at, self.vc_wait, self.vc_error = (date, high), now, VC_RETRY, ""
+                return True
+            except Exception as e:
+                self.vc_error = f"{type(e).__name__} {e}"
+                code = getattr(e, "code", None)
+                if code == 400 and hasattr(e, "read"):
+                    try: self.vc_error += ": " + " ".join(e.read(300).decode("utf-8", "replace").split())[:160]
+                    except Exception: pass
+                if code == 429: self.vc_wait = min(VC_BACKOFF_MAX, self.vc_wait * 2)   # refused: ask less often
+                if code != 400 or i == len(tries) - 1: return False
+        return False
 
     def refresh_ens(self, now=None):
         """Fetch the forecast-model ensemble if it is due. Never raises. True when new runs arrived."""
@@ -263,8 +273,15 @@ class CityTemp:
             for k, val in dist.items(): d[k] = d.get(k, 0.0) + val * w / tot
         parts = [x[1] for x in comps] if len(comps) > 1 else None
         used = {x[0]: round(w / tot, 2) for x, w in zip(comps, weights)}
-        return {"date": date, "mu": mu, "sigma": sigma, "seen": seen, "dist": d, "ens": ens, "parts": parts, "vc": vc, "used": used,
+        return {"date": date, "mu": mu, "high": mu if seen is None else max(mu, seen), "sigma": sigma, "seen": seen, "dist": d, "ens": ens, "parts": parts, "vc": vc, "used": used,
                 "running": round(gap, 1) if gap is not None else None}
+
+
+def high_words(e):
+    """'forecast high 52°F' while the day's high is still to come; 'high so far 70°F (rest of today forecast to reach 52°F)' once the record is above what is left of the forecast."""
+    if e.get("seen") is not None and e["seen"] > e["mu"] + 0.5:
+        return f"high so far {e['seen']:.0f}°F (the rest of today is forecast to reach only {e['mu']:.0f}°F)"
+    return f"forecast high {e['mu']:.0f}°F" + (f", {e['seen']:.0f}°F so far" if e.get("seen") is not None else "")
 
 
 class NYTemp(CityTemp):
