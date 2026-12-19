@@ -29,6 +29,7 @@ SPEC = {
                 "ens_weight": (0.5, 0.0, 1.0, "how much the roughly 80 forecast-model runs count against the single Weather Service forecast; 0 ignores the runs"),
                 "blend": (0.5, 0.0, 0.8, "share of the market's own price mixed into the rule's chance before looking for an edge; higher bets less often"),
                 "agree": (1.0, 0.0, 1.0, "1: the Weather Service curve and the model runs must each show the edge; 0: the blend alone is enough"),
+                "max_spread": (3.0, 1.5, 8.0, "°F: no bet when the Weather Service, the model runs and Visual Crossing publish highs more than this far apart; 8 turns the check off"),
                 "carry": (0.5, 0.0, 1.0, "how much of today's running gap (station now vs what the forecast said for now) is carried into the expected high"),
                 "veto": (1.0, 0.0, 1.0, "1: skip a bet that leans against what the forecaster's written discussion says; 0: ignore the discussion")},
 }

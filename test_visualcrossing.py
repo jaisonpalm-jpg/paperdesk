@@ -45,6 +45,21 @@ class VisualCrossingTests(unittest.TestCase):
         self.assertFalse(r.refresh_vc(NOW + weather.VC_RETRY + 1))                                   # waits the longer time now
 
 
+class SpreadTests(unittest.TestCase):
+    def test_sources_too_far_apart_means_no_bet_before_any_price_is_looked_at(self):
+        mk = lambda vc: weather.NYTemp(with_vc(api({14: 43, 15: 44, 16: 42}, [(9, 38), (13, 42)]), vc))
+        near = mk(44.4); near.refresh_vc(NOW); e = near.expected(NOW)
+        self.assertLessEqual(e["spread"], 3.0); self.assertEqual(set(e["raw"]), {"nws", "vc"})
+        far = mk(40.0); far.refresh_vc(NOW); f = far.expected(NOW)
+        self.assertAlmostEqual(f["spread"], 4.0, 1)
+        m = market(44, 45, 0.20, 0.18, 0.22)
+        self.assertIsNone(weather.decide(m, f, 0.035, {"blend": 0.5}))
+        self.assertEqual(weather.decide(m, f, 0.035, {"blend": 0.5, "max_spread": 8.0}) is None, weather.decide(m, {**f, "spread": 0.0}, 0.035, {"blend": 0.5}) is None)   # the setting lifts only this check
+
+    def test_one_source_alone_has_no_spread(self):
+        w = weather.NYTemp(api({14: 43, 15: 44}, [(13, 42)])); self.assertEqual(w.expected(NOW)["spread"], 0.0)
+
+
 class ErrorReasonTests(unittest.TestCase):
     def bad_request(self, text):
         import io

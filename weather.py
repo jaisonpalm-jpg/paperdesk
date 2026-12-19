@@ -259,6 +259,7 @@ class CityTemp:
             if v:
                 comps.append(("vc", v, VC_WEIGHT / (1 - VC_WEIGHT) * sum(x[2] for x in comps), vst))     # a third of the whole, as before any record
                 vc = {"high": self.vc[1], "centre": centre}
+        spread = max(raw.values()) - min(raw.values()) if len(raw) >= 2 else 0.0      # as each source published it, before any lean is corrected
         if card and raw: card.forecast(self.key, date, raw, lt.hour)
         scored = [x for x in comps if x[3]]
         if len(scored) == len(comps) and len(comps) > 1:         # every source has a record here: weight by accuracy, drop the clearly worse
@@ -273,7 +274,7 @@ class CityTemp:
             for k, val in dist.items(): d[k] = d.get(k, 0.0) + val * w / tot
         parts = [x[1] for x in comps] if len(comps) > 1 else None
         used = {x[0]: round(w / tot, 2) for x, w in zip(comps, weights)}
-        return {"date": date, "mu": mu, "high": mu if seen is None else max(mu, seen), "sigma": sigma, "seen": seen, "dist": d, "ens": ens, "parts": parts, "vc": vc, "used": used,
+        return {"date": date, "mu": mu, "high": mu if seen is None else max(mu, seen), "spread": round(spread, 1), "raw": {k: round(v, 1) for k, v in raw.items()}, "sigma": sigma, "seen": seen, "dist": d, "ens": ens, "parts": parts, "vc": vc, "used": used,
                 "running": round(gap, 1) if gap is not None else None}
 
 
@@ -291,6 +292,7 @@ class NYTemp(CityTemp):
 
 MIN_PRICE = 0.10
 STAKE, MIN_EDGE, MAX_GAP, PER_DAY, MAX_OPEN = 25.0, 0.08, 0.35, 12, 10
+MAX_SPREAD = 3.0    # °F: when the sources' own published highs differ by more than this, nobody is sure what the day will do, so no bet
 
 
 BLEND = 0.5     # share of the market's own price mixed into the rule's chance before it looks for an edge
@@ -302,6 +304,7 @@ def decide(m, exp, fee, p=None):
     and at least two are needed."""
     if not exp or not m.get("range"): return None
     p = p or {}
+    if exp.get("spread", 0.0) > p.get("max_spread", MAX_SPREAD): return None     # the sources disagree about the day itself: check that before looking at any price
     call = decide_one(m, exp, exp["dist"], fee, p)
     if not call: return None
     if p.get("agree", 1) >= 0.5:

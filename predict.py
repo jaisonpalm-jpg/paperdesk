@@ -931,7 +931,7 @@ class Predict:
 
     def weather_status(self):
         st, last = self.weather_state(), getattr(self, "wx_last", None) or {}
-        bits = [f"{weather.CITIES[k]['name']}: {weather.high_words(e)}" + (f", model runs {e['ens']['lo']:.0f}–{e['ens']['hi']:.0f}°F" if e.get("ens") else "") for k, e in sorted(last.items()) if e]
+        bits = [f"{weather.CITIES[k]['name']}: {weather.high_words(e)}" + (f", sources {e['spread']:.0f}°F apart, no bet" if e.get("spread", 0) > self.params("weather")["max_spread"] else "") + (f", model runs {e['ens']['lo']:.0f}–{e['ens']['hi']:.0f}°F" if e.get("ens") else "") for k, e in sorted(last.items()) if e]
         err = next((p.error for p in [self.wx, *self.wxs.values()] if p.error), "")
         text = ("; ".join(bits) + ".") if bits else ("The weather data could not be loaded right now." if err else "")
         live = sum(1 for e in last.values() if e and e.get("ens"))
