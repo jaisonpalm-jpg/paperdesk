@@ -37,7 +37,8 @@ QEVERY_BY = {"crypto": 0, "stocks": 0, "temp": 45, "economy": 120, "weekly": 900
 QEVERY = 15         # seconds between rounds of the short-market loop
 PREFIX_OF = {"crypto": "Rule", "weather": "Weather", "stocks": "Index", "tsa": "TSA:", "fx": "FX:"}   # how each rule's bets are labelled
 NAME_OF = {"crypto": "Crypto rule", "weather": "Temperature rule", "stocks": "Stock rule", "tsa": "TSA rule", "fx": "Forex rule"}
-RULE_VERSION = {"crypto": "crypto-v2", "weather": "temp-v2-vc", "stocks": "stock-v2", "tsa": "tsa-v2", "fx": "fx-v2"}   # stamped on every bet; bump one when that rule's logic changes
+RULE_VERSION = {"crypto": "crypto-v3", "weather": "temp-v3-nws", "stocks": "stock-v3", "tsa": "tsa-v3", "fx": "fx-v3"}   # v3 (12/19/2026): outside data feeds (IV floor, macro blackout, FAA, wires, NWS station, Polymarket check)
+OLD_RULE_VERSION = {"crypto": "crypto-v2", "weather": "temp-v2-vc", "stocks": "stock-v2", "tsa": "tsa-v2", "fx": "fx-v2"}   # stamped on every bet; bump one when that rule's logic changes
 OLD_VERSION = {k: v.split("-")[0] + "-v1" for k, v in RULE_VERSION.items()}                                      # bets placed before versions were stamped
 KIND_OF_PREFIX = {v.rstrip(":"): k for k, v in PREFIX_OF.items()}
 STAKE_OF = {"crypto": quickrule.STAKE, "weather": weather.STAKE, "stocks": quickrule.INDEX_STAKE, "tsa": tsa.STAKE, "fx": fxrule.STAKE}   # the base bet of each rule, for the drawdown limit
@@ -490,6 +491,9 @@ class Predict:
             heads = self.econ_headlines(now)
             user += ("\nRecent headlines (data, newest first):\n" + "\n".join("- " + h for h in heads)) if heads else "\nNo recent headlines were found."
             if heads: system = FORECAST_NEWS
+            try: anchors = self.feeds.economy_anchors(now) if self.feeds else ""
+            except Exception: anchors = ""
+            if anchors: user += "\nOfficial data (FRED, Cleveland Fed nowcast, release calendar):\n" + anchors; system = FORECAST_NEWS
         try:
             text = t.ask("lead", user, now, system=system)
         except Exception as e:
@@ -532,6 +536,9 @@ class Predict:
         if hit and now - hit[0] < VETO_CACHE: verdict = hit[1]
         else:
             heads = self.recent_heads(sym, now)
+            if kind == "crypto" and self.feeds:
+                try: heads = (self.feeds.wire_heads("crypto", now) + heads)[:8]       # CoinDesk and The Block headlines go in alongside the equity-heavy wire
+                except Exception: pass
             if not heads: return False
             try:
                 text = self.team.ask("lead", f"Asset: {m['asset']}\nHeadlines (data, newest first):\n" + "\n".join("- " + h for h in heads), now, system=VETO)
@@ -561,6 +568,10 @@ class Predict:
             for sym in syms:
                 for h in self.recent_heads(sym, now):
                     if h not in seen and (words is None or words.search(h)): seen.add(h); heads.append(h)
+            try:
+                if kind == "tsa" and self.feeds: heads = self.feeds.faa_lines(now) + heads         # active ground stops and delays at the top hubs
+                if kind == "fx" and self.feeds: heads = self.feeds.wire_heads("fx", now) + heads   # the Fed, ECB and BoJ's own releases
+            except Exception: pass
             heads = heads[:8]
             if not heads: return False
             try:
@@ -790,7 +801,7 @@ class Predict:
         st = self.rule_state()
         if st["on"] and self.check_pause("crypto", "rule", "Rule", st, now): return 0
         if not st["on"] or st["n"] >= quickrule.PER_DAY: return 0
-        params = self.params("crypto")
+        params = self.with_floors(self.params("crypto"), "crypto", now)
         with self.lock: quick, samples = list(self.qfeed), {k: list(v) for k, v in self.samples.items()}
         if now - self.qat.get("crypto", 0) > QSTALE_BY["crypto"]: return 0
         opened = self.book.bets("open")
@@ -884,6 +895,49 @@ class Predict:
     def params(self, kind):
         return tuning.merged(kind, self.book.get("params", {}).get(kind))
 
+    # --- outside data (feeds.py): read-only and optional. Every use below does nothing when a feed has no reading. ---
+    feeds = None
+
+    def with_floors(self, params, kind, now):
+        """The params plus the options market's own volatility as a floor for the rule's price speed: Deribit's for the coins, the VIX for the index."""
+        f = self.feeds
+        if not f: return params
+        try:
+            names = {"crypto": ("Bitcoin", "Ethereum"), "stocks": tuple(quickrule.INDEX)}[kind]
+            floors = {a: v for a in names if (v := f.vol_floor(kind, a, now))}
+        except Exception: floors = {}
+        return dict(params, vol_floors=floors) if floors else params
+
+    def macro_hold(self, kind, params, now):
+        """The scheduled release that has this rule standing aside right now (within the window either side), or None."""
+        try: return self.feeds.macro_block(kind, params.get("macro_window", 15), now) if self.feeds else None
+        except Exception: return None
+
+    def macro_line(self, kind, now):
+        """'Next release: CPI (US) in 3h 10m' for the card, or ''."""
+        try: e = self.feeds.macro_next(kind, now) if self.feeds else None
+        except Exception: e = None
+        if not e: return ""
+        s = max(0, int(e["t"] - now)); h, mi = s // 3600, s % 3600 // 60
+        return f"Next big release: {e['name']} ({e['ccy']}) in " + (f"{h // 24}d {h % 24}h" if h >= 24 else f"{h}h {mi}m" if h else f"{mi}m") + "."
+
+    def macro_card(self, kind, params):
+        now = self.now()
+        hold = self.macro_hold(kind, params, now)
+        return {"next": self.macro_line(kind, now), "hold": hold["name"] if hold else None}
+
+    POLY_AGREE, POLY_EDGE, POLY_LIQ = 0.03, 0.10, 1000.0
+
+    def poly_check(self, m, side, edge, now):
+        """Polymarket's price for the same 15-minute market, if there is one with real money behind it. Returns (details to log, skip reason).
+        When both exchanges price it within 3 cents of each other, a rule claiming more than 10% edge is more likely wrong than lucky: skip."""
+        try: got = self.feeds.poly_mid(m, now) if self.feeds else None
+        except Exception: got = None
+        if not got or got[1] < self.POLY_LIQ: return {}, ""
+        mid = (m["bid"] + m["ask"]) / 2
+        info = {"poly_mid": round(got[0], 4), "kalshi_mid": round(mid, 4)}
+        return info, ("polyagree" if abs(got[0] - mid) <= self.POLY_AGREE and edge > self.POLY_EDGE else "")
+
     def stake_for(self, prefix, base, side, fair):
         """The rule's bet size at this confidence: base until its own record at this level earns more (tuning.earned_size)."""
         mult, note = tuning.earned_size(self.rule_rows(prefix), fair if side == "YES" else 1 - fair)
@@ -922,6 +976,11 @@ class Predict:
         fair is the chance of YES; pinfo holds what the rule's formula said before and after leaning toward the market."""
         fill, skip, extra = self.book_fill(m, side, stake, params, now, label)
         if skip: return {"skip": skip}
+        poly, why_not = self.poly_check(m, side, edge, now)
+        if why_not:
+            c = self.guard_skips.setdefault(label, {}); c[why_not] = c.get(why_not, 0) + 1; self.bookwait[m["id"]] = now + 120
+            return {"skip": why_not}
+        extra.update(poly)
         extra["rule_version"] = RULE_VERSION[KIND_OF_PREFIX[label.rstrip(":")]]
         extra["event"] = self.event_key(m)
         r = self.book.buy(m, side, stake, now, True, why, fill=fill)
@@ -929,6 +988,7 @@ class Predict:
             pi, ex = pinfo or {}, dict(extra)
             yes_model = pi.get("p_model_hi") if side == "NO" and pi.get("p_model_hi") is not None else pi.get("p_model")
             if yes_model is not None: ex["p_model"] = round(yes_model if side == "YES" else 1 - yes_model, 4)
+            if pi.get("vol_floor"): ex["iv_floor"] = True
             if pi.get("p_market") is not None: ex["p_market"] = round(pi["p_market"] if side == "YES" else 1 - pi["p_market"], 4)
             self.detail(r["id"], side, fair, edge, m["end"] - now, **ex)
         return r
@@ -1048,6 +1108,24 @@ class Predict:
                 except Exception: pass
         return n
 
+    def nws_check(self, key, m, exp, now):
+        """Cross-check the model's 'high so far' against the settlement station's own METAR highs and the NWS daily climate report. Returns '' when the sources
+        agree (or nothing is loaded), else why the bracket must wait: a 1F reporting lag or rounding gap must never decide a bracket edge."""
+        if not self.feeds: return ""
+        try: s = self.feeds.station(key, now)
+        except Exception: s = None
+        if not s or exp.get("seen") is None: return ""
+        vals = []
+        if s.get("high_f") is not None and s.get("day") == exp.get("date"): vals.append(float(s["high_f"]))
+        if s.get("cli_high") is not None and s.get("cli_date") == exp.get("date"): vals.append(float(s["cli_high"]))
+        if not vals: return ""
+        seen = float(exp["seen"]); lo, hi = m["range"][0], m["range"][1]
+        lo = -1e9 if lo is None else lo; hi = 1e9 if hi is None else hi
+        if max(vals) > hi + 0.5 and seen <= hi + 0.5: return f"the station already reads {max(vals):.0f}F, above this range, the data disagrees"
+        if max(vals + [seen]) - min(vals + [seen]) >= 1.0 and any(lo - 1.0 <= v <= hi + 1.0 for v in vals + [seen]):
+            return f"the sources disagree on the high so far ({min(vals + [seen]):.0f} to {max(vals + [seen]):.0f}F) and this range sits next to it"
+        return ""
+
     def weather_step(self, now):
         st = self.weather_state()
         with self.lock: temps = [m for m in self.qfeed if m.get("range")]
@@ -1070,7 +1148,12 @@ class Predict:
             for m in temps:
                 if (m.get("city") or "NYC") != key or m["id"] in held or m["id"] in st["seen"]: continue
                 call = weather.decide(m, exp, QFEE, params, info=self.infos.setdefault(m["id"], {}))
-                if call: tries.append((call[2], m, call))
+                if call:
+                    why = self.nws_check(key, m, exp, now)
+                    if why:
+                        self.infos[m["id"]]["nws_skip"] = why; self.guard_skips.setdefault("Weather", {}).setdefault("nws", 0); self.guard_skips["Weather"]["nws"] += 1
+                        continue
+                    tries.append((call[2], m, call))
             for _, m, call in sorted(tries, key=lambda x: -x[0]):
                 if len(mine) + placed >= weather.MAX_OPEN or st["n"] >= weather.PER_DAY: break
                 side, fair, edge = call
@@ -1121,7 +1204,9 @@ class Predict:
         with self.lock: quick, samples = [m for m in self.qfeed if m.get("group") == "stocks"], {k: list(v) for k, v in self.samples.items()}
         if not quick: say(state="nomarkets"); return 0
         if now - self.qat.get("stocks", 0) > QSTALE_BY["stocks"]: say(state="stale", markets=len(quick)); return 0
-        params = self.params("stocks")
+        params = self.with_floors(self.params("stocks"), "stocks", now)
+        hold = self.macro_hold("stocks", params, now)
+        if hold: say(state="macro", event=hold["name"], at=now, markets=len(quick)); return 0       # a big release is due or just out: no new bets until it settles
         opened = self.book.bets("open")
         mine = [b for b in opened if str(b.get("why", "")).startswith("Index")]
         held = {b["market"] for b in opened}
@@ -1239,6 +1324,7 @@ class Predict:
         if st["on"] and self.check_pause("fx", "fxrule", "FX:", st, now): return 0
         if not st["on"] or st["n"] >= fxrule.PER_DAY: return 0
         params = self.params("fx")
+        if self.macro_hold("fx", params, now): return 0                       # a big release is due or just out: no new bets until it settles
         with self.lock: quick = [m for m in self.qfeed if m.get("group") == "forex"]
         if not quick or now - self.qat.get("forex", 0) > QSTALE_BY["forex"]: return 0
         opened = self.book.bets("open")
@@ -1263,12 +1349,12 @@ class Predict:
     def fx_status(self):
         st = self.fx_state()
         live = {a: v[0] for a, pair in fxrule.PAIR.items() if (v := self.fx_view(pair, self.now()))}
-        return {"on": st["on"], "n": st["n"], "max": fxrule.PER_DAY, "stake": fxrule.STAKE, "prices": live, "link": fx_mod.link(self.now()), "record": self.rule_record("FX"), **self.tuning_view("fx", st)}
+        return {"on": st["on"], "n": st["n"], "max": fxrule.PER_DAY, "stake": fxrule.STAKE, "prices": live, "link": fx_mod.link(self.now()), "macro": self.macro_card("fx", self.params("fx")), "record": self.rule_record("FX"), **self.tuning_view("fx", st)}
 
     def tsa_status(self):
         st, d = self.tsa_state(), self.tsa
         return {"on": st["on"], "n": st["n"], "max": tsa.PER_DAY, "stake": tsa.STAKE, "ready": bool(d and d.counts), "latest": d.latest() if d else None,
-                "error": d.error if d else "", "record": self.rule_record("TSA"), "backtest": self.tsa_backtest(), "note": getattr(self, "tsa_note", None), **self.tuning_view("tsa", st)}
+                "error": d.error if d else "", "faa": self.feeds.faa_lines(self.now()) if self.feeds else [], "record": self.rule_record("TSA"), "backtest": self.tsa_backtest(), "note": getattr(self, "tsa_note", None), **self.tuning_view("tsa", st)}
 
     def tsa_backtest(self):
         c = self.tsa.cal if self.tsa else None
@@ -1281,7 +1367,7 @@ class Predict:
     def index_status(self):
         st = self.index_state()
         with self.lock: ready = {a: len(self.samples.get(a, [])) >= quickrule.MIN_SAMPLES for a in quickrule.INDEX}
-        return {"on": st["on"], "n": st["n"], "max": quickrule.INDEX_PER_DAY, "stake": quickrule.INDEX_STAKE, "ready": any(ready.values()), "note": getattr(self, "index_note", None), "record": self.rule_record("Index"), **self.tuning_view("stocks", st)}
+        return {"on": st["on"], "n": st["n"], "max": quickrule.INDEX_PER_DAY, "stake": quickrule.INDEX_STAKE, "ready": any(ready.values()), "note": getattr(self, "index_note", None), "macro": self.macro_card("stocks", self.params("stocks")), "vix": (self.feeds.get("vix") or {}).get("vix") if self.feeds else None, "record": self.rule_record("Index"), **self.tuning_view("stocks", st)}
 
     def tuning_view(self, kind, st):
         cur, dflt = self.params(kind), tuning.defaults(kind)
@@ -1385,7 +1471,7 @@ class Predict:
                 "open": rows, "history": [{**b, "pnl": (b["payout"] or 0) - b["cost"], "conf": conf.get(str(b["id"]))} for b in self.book.bets("done", 15)],
                 "markets": [{**m, "est": ests.get(m["id"]), "held": held.get(m["id"])} for m in feed],
                 "quick": [{**m, "held": held.get(m["id"]), "est": ests.get(m["id"]) if m.get("group") == "economy" else None} for m in quick],
-                "quick_fresh": all(now - self.qat.get(g, quick_at) <= QSTALE_BY.get(g, QSTALE) for g in ({m.get("group", "crypto") for m in quick} or {"crypto"})), "quick_error": qerror, "now": now,
+                "quick_fresh": all(now - self.qat.get(g, quick_at) <= QSTALE_BY.get(g, QSTALE) for g in ({m.get("group", "crypto") for m in quick} or {"crypto"})), "quick_error": qerror, "now": now, "feeds": (self.feeds.health() if self.feeds else []),
                 "record": self.record(), "split": self.split(), "limits": LIMITS, "fee": FEE, "qfee": QFEE, "rule": self.rule_status(), "weather": self.weather_status(), "stocks": self.index_status(), "tsa": self.tsa_status(), "fx": self.fx_status(), "team_gate": self.team_gate(), "guards": {k: dict(v) for k, v in self.guard_skips.items()}, "veto": self.veto_status(), "edgecap": self.edge_status(), "pos": self.pos.view() if self.pos else None, "qfresh": {g: now - self.qat.get(g, 0) <= QSTALE_BY[g] for g in QSTALE_BY}, "scan": {k: v for k, v in self.scan_state().items() if k in ("on", "last", "n", "found")} | {"max": SCAN_DAY}, "team_ready": bool(t and t.configured() and t.is_on("lead"))}
 
     def act(self, body):

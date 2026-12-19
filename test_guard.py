@@ -1,5 +1,5 @@
 import unittest
-import guard, kalshi, quickrule
+import guard, kalshi, predict, quickrule
 from test_kalshi import BookBase, NOW, km
 
 
@@ -115,7 +115,7 @@ class BrierTests(unittest.TestCase):
 
 
 class PauseTests(BookBase, unittest.TestCase):
-    def add(self, n, p_model, p_market, win_every, base=3 * 86400, pad=True, version="crypto-v2"):
+    def add(self, n, p_model, p_market, win_every, base=3 * 86400, pad=True, version=predict.RULE_VERSION["crypto"]):
         log = self.p.book.get("rulelog", {})
         if pad: self.add(12, 0.5, 0.5, 1, base=5 * 86400, pad=False, version=version)                 # a long, fine record behind it: the older pause rules only look at short or same-day trouble
         for i in range(n):
@@ -142,8 +142,8 @@ class PauseTests(BookBase, unittest.TestCase):
         self.assertFalse(self.p.check_pause("crypto", "rule", "Rule", self.p.rule_state(), NOW))
         r = self.p.rule_record("Rule"); self.assertEqual(set(r["versions"]), {"crypto-v1"}); self.assertIsNone(r["brier"])
         self.add(12, 0.6, 0.5, 1, pad=False)
-        r = self.p.rule_record("Rule"); self.assertEqual(r["versions"]["crypto-v2"]["n"], 12); self.assertEqual(r["versions"]["crypto-v1"]["n"], 32)
-        self.assertEqual({t["rule_version"] for t in self.p.trades("crypto")}, {"crypto-v1", "crypto-v2"})
+        r = self.p.rule_record("Rule"); self.assertEqual(r["versions"][predict.RULE_VERSION["crypto"]]["n"], 12); self.assertEqual(r["versions"]["crypto-v1"]["n"], 32)
+        self.assertEqual({t["rule_version"] for t in self.p.trades("crypto")}, {"crypto-v1", predict.RULE_VERSION["crypto"]})
 
 
 class ReviewStatsTests(unittest.TestCase):

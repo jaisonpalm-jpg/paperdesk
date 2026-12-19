@@ -205,7 +205,7 @@ body:not(.deskhome) .heatallbtn{display:none}.deskname{color:var(--accent)}
 </main>
 <main id="predictpage" aria-label="Predictions">
 <section class="card" id="predhead"><div class="predtop"><h2>Predictions</h2><span class="small mute">Paper money · own $10,000 account</span></div>
-<div class="predsum" id="predsum"></div><div class="small" id="predwarn" role="status"></div>
+<div class="predsum" id="predsum"></div><div class="small feedstrip" id="feedstrip" aria-label="Data feeds"></div><div class="small" id="predwarn" role="status"></div>
 <details class="predhow"><summary>How this works</summary><div class="col small mute">
 <div>Odds come live from Polymarket's public data (no key). Each market is a yes/no question: a YES share costs between 1¢ and 99¢ and pays $1 if the answer is yes, nothing if not. The price is the crowd's probability. Nothing here can place a real bet.</div>
 <div>The list shows the most traded open markets. Fills pay the ask, plus a 1% paper cost for thin books.</div>
@@ -412,7 +412,7 @@ const $=id=>document.getElementById(id);
 function idxNote(n){
   if(!n)return '';
   const ago=Math.max(0,Math.round((Date.now()/1000-n.at)/60));
-  if(n.state!=='checked')return 'Last check '+ago+' min ago: '+({off:'the rule is off',paused:'paused',cap:'the day\'s limit is reached',nomarkets:'no hourly index markets are listed right now',stale:'the market list is out of date'}[n.state]||n.state)+'. ';
+  if(n.state!=='checked')return 'Last check '+ago+' min ago: '+({off:'the rule is off',paused:'paused',cap:'the day\'s limit is reached',nomarkets:'no hourly index markets are listed right now',stale:'the market list is out of date',macro:'a big release ('+(n.event||'macro')+') is due or just out, new bets wait'}[n.state]||n.state)+'. ';
   const w={bet:'bet placed',done:'already looked at',noquote:'no fresh fund quote (market closed or the feed is quiet)',nostart:'no fund quote from the start of the hour',badlevel:'fund moved too far to trust',time:'outside the betting window of the hour',vol:'not enough fund quotes yet to measure speed',gap:'its chance too far from the market\'s',price:'cheapest side too cheap',edge:'edge too small',maxedge:'edge too big to trust',veto:'news veto',full:'at its open-bet limit',nostrike:'no strike listed',other:'other'};
   const bits=Object.entries(n.reasons||{}).map(([k,v])=>v+' '+(w[k]||k));
   return 'Last check '+ago+' min ago: '+n.markets+' markets'+(bits.length?' — '+bits.join(', '):'')+(n.best!=null?'; best edge seen '+(n.best*100).toFixed(1)+'% vs '+(n.need*100).toFixed(0)+'% needed':'')+'. ';
@@ -796,7 +796,13 @@ function renderRule(d){
     $('predtsanote').textContent=tsaNote(ts);
     const tb=el('button',ts.on?'TSA rule off':'TSA rule on','btn');tb.style.minHeight='36px';tb.onclick=async()=>{await predPost({a:'tsa_on',on:!ts.on});loadPredict()};$('predtsarow').replaceChildren(tb);$('predtsatune').replaceChildren(tuneBlock('tsa',ts))}
   const sb=el('button',s.on?'Stock rule off':'Stock rule on','btn');sb.style.minHeight='36px';sb.onclick=async()=>{await predPost({a:'stocks_on',on:!s.on});loadPredict()};$('predsrow').replaceChildren(sb);$('predstune').replaceChildren(tuneBlock('stocks',s));ruleNotes(d)}
+function renderFeeds(d){
+  const e=$('feedstrip');if(!e)return;const fs=d.feeds||[];e.replaceChildren();if(!fs.length)return;
+  e.append(el('b','Data feeds '));
+  const col={live:'#7bd88f',stale:'#f2c14e',error:'#ff7a6b','missing key':'#9aa7b4',waiting:'#9aa7b4'};
+  fs.forEach(f=>{const c=el('span',f.label+' · '+f.state+(f.at?' · '+new Date(f.at*1000).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}):''));c.style.cssText='display:inline-block;margin:2px 8px 2px 0;padding:1px 8px;border-radius:10px;border:1px solid '+(col[f.state]||'#9aa7b4')+';color:'+(col[f.state]||'#9aa7b4');c.title=f.note||'';e.append(c)})}
 function ruleNotes(d){
+  renderFeeds(d);
   const g=d.guards||{};
   [['predruletext',d.rule,'Rule'],['predwxtext',d.weather,'Weather'],['predstext',d.stocks,'Index'],['predtsatext',d.tsa,'TSA:'],['predfxtext',d.fx,'FX:']].forEach(([id,x,label])=>{
     const e=$(id);if(!e||!x)return;const rec=x.record||{},b=rec.brier,sk=g[label]||{},bits=[];
@@ -806,6 +812,11 @@ function ruleNotes(d){
     if(wide+thin)bits.push('Order-book guard passed over '+(wide+thin)+' bet'+(wide+thin===1?'':'s')+' since the last restart ('+wide+' wide spread, '+thin+' thin book).');
     const vz=(d.veto&&d.veto.by||{})[{Rule:'crypto',Index:'stocks','FX:':'fx','TSA:':'tsa'}[label]];
     if(vz&&vz.n)bits.push('News veto skipped '+vz.n+' bet'+(vz.n===1?'':'s')+(vz.resolved?'; of '+vz.resolved+' settled, '+vz.would_win+' would have won, net '+(vz.net_saved>=0?'saved ':'cost ')+usd(Math.abs(vz.net_saved))+'.':'.'));
+    if(sk.polyagree)bits.push('Polymarket cross-check passed over '+sk.polyagree+' bet'+(sk.polyagree===1?'':'s')+': Polymarket priced the same window within 3 cents of Kalshi, so the claimed edge was not believed.');
+    if(sk.nws)bits.push('Settlement-station check passed over '+sk.nws+' bracket'+(sk.nws===1?'':'s')+': the station readings and the model disagreed on the high so far.');
+    if(x.macro&&x.macro.next)bits.push(x.macro.hold?'New bets are on hold around the release: '+x.macro.next:x.macro.next);
+    if(x.faa&&x.faa.length)bits.push('FAA: '+x.faa.join('; ')+'.');
+    if(x.vix)bits.push('VIX '+Number(x.vix).toFixed(1)+' sets the speed floor.');
     if(sk.feed)bits.push(sk.feed+' bet'+(sk.feed===1?'':'s')+' used the quoted price because the order book could not be read.');
     if(bits.length)e.textContent+=' '+bits.join(' ')})}
 function renderScan(d){

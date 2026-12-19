@@ -49,6 +49,7 @@ import cryptomiss
 import guards
 import riskstops
 import setupveto
+import feeds as feeds_mod
 from lockin import Lock
 
 SYMBOL = "BTC/USD"  # Bitcoin is always watched; it also keeps the original saved-state names
@@ -89,18 +90,18 @@ button{background:#cdf27e;color:#1c2630;font-weight:700}p{margin:0;color:#ffb4a8
 <form method="post" action="/login"><h1>Agent Desk (paper)</h1>%s<input type="password" name="password" placeholder="Password" aria-label="Password" autocomplete="current-password" autofocus required><button>Sign in</button></form></body></html>"""
 
 
-def get_json(url, body=None, headers=None):
+def get_json(url, body=None, headers=None, timeout=30):
     req = urllib.request.Request(url, data=json.dumps(body).encode() if body else None,
                                  headers={"User-Agent": "paperdesk", "Content-Type": "application/json", **(headers or {})})
-    with urllib.request.urlopen(req, timeout=30) as r:
+    with urllib.request.urlopen(req, timeout=timeout) as r:
         raw = r.read()
         if (r.headers.get("Content-Encoding") or "").lower() == "gzip": raw = gzip.decompress(raw)      # some services (Visual Crossing) insist on a gzip reply
         return json.loads(raw)
 
 
-def get_bytes(url, headers=None):
+def get_bytes(url, headers=None, timeout=20):
     req = urllib.request.Request(url, headers={"User-Agent": "paperdesk", **(headers or {})})
-    with urllib.request.urlopen(req, timeout=20) as r:
+    with urllib.request.urlopen(req, timeout=timeout) as r:
         return r.read(2_000_000)
 
 
@@ -1010,6 +1011,8 @@ def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, a
                     self.send(200, buf.getvalue().encode(), "text/csv; charset=utf-8", headers=[("Content-Disposition", f'attachment; filename="{name}"'), ("Cache-Control", "no-store")])
                 else:
                     self.send(200, json.dumps({"timezone": "America/New_York", "fields": list(predict.TRADE_FIELDS), "trades": rows}).encode(), headers=[("Cache-Control", "no-store")])
+            elif self.path == "/api/feeds" and predict and predict.feeds:
+                self.send(200, json.dumps({"feeds": predict.feeds.health()}).encode(), headers=[("Cache-Control", "no-store")])
             elif self.path == "/api/predict" and predict:
                 self.send(200, json.dumps(predict.snapshot()).encode())
             elif self.path == "/api/news" and feed:
@@ -1341,6 +1344,9 @@ def main():
 
     keys = {"APCA-API-KEY-ID": os.environ["APCA_API_KEY_ID"], "APCA-API-SECRET-KEY": os.environ["APCA_API_SECRET_KEY"]} if stock_keys() else {}
     team = Team(STORE / "team.db", get_json, os.environ, momentum_agent, news_mod.SymbolNews(get_json, os.environ, keys, headlines, get_raw=news_mod.http_get))
+    feeds = feeds_mod.Feeds(lambda url, body=None, headers=None: get_json(url, body, headers, timeout=5),      # outside data: 5 second timeouts, cached, never in a trading path
+                            lambda url, headers=None: get_bytes(url, headers, timeout=5).decode("utf-8", "replace"), os.environ)
+    threading.Thread(target=feeds.loop, daemon=True).start()
     crypto, stocks = parse_symbols(os.environ.get("SYMBOLS") or SYMBOLS)
     desks = {"crypto": Desk(STORE / "desk.db", team.decide, "Agent team", crypto)}
     desks["stocks"] = Desk(STORE / "stocks.db", team.decide, "Agent team", stocks or ["SPY", "QQQ"])
@@ -1370,6 +1376,12 @@ def main():
             x.guard_kind, x.guard_links, x.time_stop, x.fee_filter = kind, True, guards.HOLD[kind], True
             if kind == "crypto": x.rule_version = "team-crypto-v2"   # v1: 12-hour time stop
     threading.Thread(target=regime.loop, daemon=True).start()
+    def earnings_block(sym, m, now):   # a report within 24 hours: no new entry in that stock (AI team and Setup rule)
+        left = feeds.earnings_soon(sym, 24, now) if "/" not in sym else None
+        return f"Earnings: {sym} reports within 24 hours, new entries wait" if left is not None else ""
+    for x in (desks["stocks"], desks["stocks"].mirror):
+        prev = x.entry_filter
+        x.entry_filter = (lambda sym, m, now, p=prev: (p(sym, m, now) if p else "") or earnings_block(sym, m, now))
     for k, x in shadows.items():   # trend-v2 (12/19/2026): crypto and forex only. Longs need a trending mood, price at or above VWAP and a real (not whisker-thin) cross
         if k in ("crypto", "fx"):
             x.entry_filter, x.rule_version = trendfilter.make(regime if k == "crypto" else None, k), trendfilter.RULE_VERSION
@@ -1377,7 +1389,7 @@ def main():
     def setup_context(sym):
         c = team.setups.candles(sym) if team.setups else []
         now = time.time()
-        return "\n".join(x for x in (setups.line([x[4] for x in c][-200:]), setups.bigger(c, sym, now), setups.today_line(c, sym, now)) if x)
+        return "\n".join(x for x in (setups.line([x[4] for x in c][-200:]), setups.bigger(c, sym, now), setups.today_line(c, sym, now), feeds.derivs_context(sym, now) if "/" in sym else "") if x)
 
     setupdesks = {}
     for k in ("crypto", "stocks"):   # code finds the setup, the Skeptic may only veto: the same guards and exits as the team
@@ -1390,6 +1402,7 @@ def main():
             with x.lock: x.put("stop_mode", "atr"); x.db.commit()
         x.regime, x.guard_kind, x.guard_links, x.time_stop, x.fee_filter = regime, k, True, guards.HOLD[k], True
         x.rule_version = setupveto.RULE_VERSION[k]
+        if k == "stocks": x.entry_filter = earnings_block
         setupdesks[k] = x
     spike_agent = spike.make_agent(team.news.items)
     spikes = {k: Desk(STORE / f"spike_{k}.db", spike_agent, "Spike rule", list(d.symbols)) for k, d in desks.items()}
@@ -1537,6 +1550,7 @@ def main():
     feed = news_mod.Feed(team.news, lambda: [s for d in desks.values() for s in d.symbols])
     predict = Predict(PredictBook(STORE / "predict.db", alerts.add), get_json, team, candles=lambda sym: fetch_candles("1H", sym), prices=lambda sym: (lambda m: ((m["bid"] + m["ask"]) / 2, m["time"]) if m else None)(next((dk.markets[sym] for dk in desks.values() if sym in dk.markets), None)))
     predict.wxcard = wxcard.Card(STORE / "wxcard.json")
+    predict.feeds = feeds
     predict.afd = afd.Discussions(STORE / "afd.json", get_json, team)
     predict.start(warm=minute_closes)
     positioning = Positioning(get_json)
@@ -1552,7 +1566,7 @@ def main():
                                   lambda sym: team.setups.candles(sym) if team.setups else [], cats.line, team, lambda sym, why, now: autopilot.admit(sym, why, now))
     tshort.agent = teamshort.make_agent(team, scout.short_list, earnings_soon)
     book = hlbook.Book(get_json)
-    team.extra, predict.pos = (lambda sym: " ".join(x for x in (positioning.line(sym), cats.line(sym), book.line(sym),
+    team.extra, predict.pos = (lambda sym: " ".join(x for x in (positioning.line(sym), cats.line(sym), book.line(sym), feeds.derivs_context(sym) if "/" in sym else (predict.macro_line("stocks", time.time()) if sym in desks["stocks"].symbols else ""),
                                                                 (heat.snapshots(list(desks["stocks"].symbols)) and heat.mood()) if "/" not in sym and "_" not in sym and stock_keys() else "") if x)), positioning
 
     def book_loop():

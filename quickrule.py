@@ -55,6 +55,10 @@ def decide(m, price, samples, now, fee, p=None, skipped=None, why=None, info=Non
     if not p.get("min_left", MIN_LEFT) <= left <= p.get("max_left", MAX_LEFT) or not m.get("strike"): why["reason"] = "time"; return None
     vol = per_second_vol(samples)
     if not vol: why["reason"] = "vol"; return None
+    floor = (p.get("vol_floors") or {}).get(m.get("asset"))        # the options market's own view of how fast the price can move (Deribit IV, VIX)
+    if floor and floor > vol:
+        vol = floor
+        if info is not None: info["vol_floor"] = floor
     fair = fair_yes(price, m["strike"], left, vol * p.get("vol_scale", 1.0))
     if fair is None or abs(fair - m["yes"]) > p.get("max_gap", MAX_GAP): why["reason"] = "gap"; return None
     raw = fair
