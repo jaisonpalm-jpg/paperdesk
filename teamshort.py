@@ -8,21 +8,26 @@ Only stocks on the short scout's list get an AI call; anything else is held with
 guards, ahead of the team:
 - flat by 3:50 pm Eastern, and no new shorts after 3:30 pm: nothing held overnight;
 - no new short into an earnings report today or tomorrow;
-- at most $500 a short until the account has a record (the desk's own 1.5% stop limits each loss).
+- at most $500 a short until the account has a record.
+
+team-short-v2 (12/19/2026) brought it level with the long team: the 2x hourly ATR volatility stop with risk-normalised sizing (the 1.5% stop setting is now only the sizing yardstick),
+a 24 hour time stop, the 0.7 correlation cap (at most 2 linked shorts), the SPY market mood turned round for shorts (x0.5 size in a strong uptrend) and entries only in the busy
+hours (9:45-11:30 am, 2:00-3:45 pm ET).
 """
 import time
 from datetime import datetime, timezone
 
 import fx
 
-START, MAX_USD, STOP = 10_000.0, 500.0, 0.015
+START, MAX_USD, STOP = 10_000.0, 500.0, 0.015      # STOP: the yardstick for sizing; the real stop is the volatility stop
+RULE_VERSION = "team-short-v2"       # v1: fixed 1.5% stop, no time stop, no correlation cap, no mood scaling
 FLAT_AT, LAST_OPEN = 15 * 60 + 50, 15 * 60 + 30
 
 
 def fund(desk):
     if not desk.get("short_funded", False):
         desk.put("cash", START); desk.put("short_funded", True)
-    if desk.get("limits", {}).get("stop_loss") != STOP:      # restores the 1.5% stop if an earlier version let the stock desk overwrite it
+    if desk.get("limits", {}).get("stop_loss") != STOP:      # keeps the 1.5% sizing yardstick if an earlier version let the stock desk overwrite it
         desk.put("limits", {**desk.get("limits", {}), "stop_loss": STOP})
 
 

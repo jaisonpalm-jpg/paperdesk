@@ -23,6 +23,7 @@ FAST, SLOW, SLOPE = 20, 50, 5   # 20- and 50-day averages; the 20-day's slope ov
 MIN_SLOPE = 0.003        # the 20-day average must move at least 0.3% over those 5 days to count as rising or falling
 HIGH_VOL = 1.5            # last 20 days' swings this many times the 60 days before: a stormy market
 SIZE = {"trending": 1.0, "choppy": 0.6, "risk-off": 0.35}
+SIZE_SHORT = {"trending": 0.5, "choppy": 1.0, "risk-off": 1.0}   # a short account: SPY in a strong uptrend (trending) is the dangerous mood, so it is cut in half there
 RISK_OFF_MAX = 2          # in risk-off, at most this many positions open on a desk
 LEADER = {"stocks": "SPY", "crypto": "BTC/USD"}
 NAME = {"stocks": "SPY", "crypto": "Bitcoin"}
@@ -55,7 +56,7 @@ FEE_MOVE = 1.0            # a market's typical hourly move must be at least this
 # --- what a block cost or saved ---
 FOLLOW = 4 * 3600        # a blocked buy is checked this long after
 RULES = [("market is risk-off", "Market mood (risk-off)"), ("moves with positions already held", "Correlation cap"),
-         ("too quiet to beat the fees", "Fee filter")]
+         ("too quiet to beat the fees", "Fee filter"), ("outside entry session", "Session filter")]
 
 
 def rule_of(reason):

@@ -20,6 +20,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import fx
+import riskstops
+import sessions
 
 CONTRACTS = {
     "MES": {"name": "Micro S&P 500", "proxy": "SPY", "factor": 10.0, "mult": 5.0, "margin": 2500},
@@ -29,12 +31,13 @@ CONTRACTS = {
 }
 START, FEE, FUND_STAKE = 10_000.0, 1.50, 2000.0
 MAX_MARGIN = 0.5          # at most half the account tied up in margin
-DAILY_LOSS = 1000.0       # no new positions after losing this much in a day
-STOP = 0.01               # a 1% move against a position closes it
+DAILY_LOSS_PCT = 0.02     # no new positions after losing this share of the day's starting balance (was a flat $1,000, which is 10% of this $10,000 account)
+STOP = 0.01               # the flat stop micro-v1 and v2 used; still the fallback when there are too few hourly candles to read the ATR
+RISK_CAP = 0.02           # one contract's 2x ATR stop may risk at most this share of the account, or the trade is skipped
 FLAT_AT = 15 * 60 + 55    # minutes after midnight Eastern: everything is closed by 3:55 pm
 LOCK_AT = 0.01            # +1.0% in favor after fees: the stop moves up to break-even...
 LOCK_TRAIL = 0.005        # ...and then trails 0.5% behind the peak
-RULE_VERSION = "micro-v2" # v1: the 1% stop only (12/19/2026 added the profit lock)
+RULE_VERSION = "micro-v3" # v1: the 1% stop only; v2 (12/19/2026) added the profit lock; v3 (12/19/2026): 2x hourly ATR stop, 2% single-contract risk cap, entry windows
 STALE = 600               # a price older than this is not traded on
 
 
@@ -85,9 +88,29 @@ class Micro:
         return sum(CONTRACTS[c]["margin"] * p["qty"] for c, p in self.d["pos"].items())
 
     # --- trading ---
-    def open(self, code, px, now, why):
+    def stop_pct(self, candles):
+        """How far under the entry the stop sits: 2 hourly ATRs (kept between 0.4% and 8% like the stock desks), or the old flat 1% when there are too few candles. (share, from_atr)"""
+        a = riskstops.atr_pct(candles)
+        if a is None: return STOP, False
+        lo, hi = riskstops.BOUNDS
+        return min(hi, max(lo, riskstops.ATR_MULT * a)), True
+
+    def loss_cap(self):
+        return DAILY_LOSS_PCT * self.d["day_start"]
+
+    def risk_of_one(self, code, px, stop):
+        """Dollars one contract loses if the stop is hit."""
+        return stop * px * per_point(code)
+
+    def skip(self, why, now):
+        day = self.d["day"]
+        s = self.d.setdefault("skips", {})
+        if s.get("day") != day: s.clear(); s["day"] = day
+        s[why] = s.get(why, 0) + 1
+
+    def open(self, code, px, now, why, stop=STOP):
         self.d["cash"] -= FEE
-        self.d["pos"][code] = {"qty": 1, "entry": px, "t": now, "why": why, "peak": px, "locked": False, "v": RULE_VERSION}
+        self.d["pos"][code] = {"qty": 1, "entry": px, "t": now, "why": why, "peak": px, "locked": False, "v": RULE_VERSION, "stop": stop}
 
     def close(self, code, px, now, why):
         p = self.d["pos"].pop(code)
@@ -131,8 +154,8 @@ class Micro:
                 self.close(code, market["bid"], now, "Closed by 3:55 pm Eastern: no overnight positions."); done = "flat"
             elif p and p.get("locked") and market["bid"] <= self.lock_floor(code, p):
                 self.close(code, market["bid"], now, f"Profit lock: the peak was {p['peak'] / p['entry'] - 1:+.2%} from the entry, sold on a {LOCK_TRAIL:.1%} pullback (never below break-even)."); done = "lock"
-            elif p and market["bid"] <= p["entry"] * (1 - STOP):
-                self.close(code, market["bid"], now, f"Stop: down {STOP:.0%} from the entry."); done = "stop"
+            elif p and market["bid"] <= p["entry"] * (1 - p.get("stop", STOP)):
+                self.close(code, market["bid"], now, f"Stop: down {p.get('stop', STOP):.1%} from the entry" + (" (2x hourly ATR)." if p.get("v") == RULE_VERSION and p.get("atr") else ".")); done = "stop"
             elif session(now) and mins < FLAT_AT:
                 if p:      # the profit lock: track the peak, and arm once the move beats +1.0% after fees
                     was = p.get("peak")
@@ -150,9 +173,17 @@ class Micro:
                         self.close(code, market["bid"], now, call["why"]); done = "sell"
                     elif call["action"] == "BUY" and not p:
                         eq = self.equity()
-                        if self.d["day_start"] - eq >= DAILY_LOSS: done = "blocked: daily loss"
+                        stop, from_atr = self.stop_pct(market.get("candles"))
+                        gate = sessions.why_not("stocks", now)
+                        if self.d["day_start"] - eq >= self.loss_cap(): done = "blocked: daily loss"
+                        elif gate: done = "blocked: session"; self.skip("session", now)               # new entries only 9:45-11:30 and 2:00-3:45 ET; exits above run at all hours
+                        elif self.risk_of_one(code, market["ask"], stop) > RISK_CAP * eq:
+                            done = "skipped: 1 contract exceeds 2% risk cap"; self.skip("risk cap", now)
+                            self.log(f"{code}: skipped: 1 contract exceeds 2% risk cap (stop {stop:.2%} = ${self.risk_of_one(code, market['ask'], stop):,.0f} vs ${RISK_CAP * eq:,.0f})")
                         elif self.margin_used() + CONTRACTS[code]["margin"] > eq * MAX_MARGIN: done = "blocked: margin"
-                        else: self.open(code, market["ask"], now, call["why"]); done = "buy"
+                        else:
+                            self.open(code, market["ask"], now, call["why"] + (f" · Stop {stop:.2%} (2x hourly ATR)" if from_atr else f" · Stop {stop:.0%} (too few hourly candles for ATR)"), stop)
+                            self.d["pos"][code]["atr"] = from_atr; done = "buy"
             if done: self.save()
             return done
 
@@ -176,4 +207,4 @@ class Micro:
             return {"equity": round(eq, 2), "start": START, "cash": round(self.d["cash"], 2), "margin_used": self.margin_used(),
                     "today": round(eq - self.d["day_start"], 2), "trades": len(tr), "won": won, "fund_pnl": round(self.d["fund_pnl"], 2),
                     "futures_pnl": round(sum(x["pnl"] for x in tr), 2), "rows": rows, "recent": list(reversed(tr[-8:])), "since": self.d["born"],
-                    "limits": {"fee": FEE, "max_margin": MAX_MARGIN, "daily_loss": DAILY_LOSS, "stop": STOP, "fund_stake": FUND_STAKE, "lock_at": LOCK_AT, "lock_trail": LOCK_TRAIL, "rule_version": RULE_VERSION}}
+                    "limits": {"fee": FEE, "max_margin": MAX_MARGIN, "daily_loss_pct": DAILY_LOSS_PCT, "daily_loss": round(DAILY_LOSS_PCT * self.d["day_start"], 2), "stop": STOP, "atr_mult": riskstops.ATR_MULT, "risk_cap": RISK_CAP, "skips": dict(self.d.get("skips") or {}), "fund_stake": FUND_STAKE, "lock_at": LOCK_AT, "lock_trail": LOCK_TRAIL, "rule_version": RULE_VERSION}}

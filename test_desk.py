@@ -223,8 +223,8 @@ class LimitTests(unittest.TestCase):
     def test_limits_survive_a_restart(self):
         import tempfile, os
         path = os.path.join(tempfile.mkdtemp(), "d.db")
-        Desk(path).set_limits({"daily_loss": 250})
-        self.assertEqual(Desk(path).limit("daily_loss"), 250)
+        Desk(path).set_limits({"daily_loss_pct": 0.025})
+        self.assertEqual(Desk(path).limit("daily_loss_pct"), 0.025)
 
     def test_corrupt_saved_values_fall_back_to_the_defaults(self):
         d = Desk(":memory:"); d.put("limits", {"max_order": "lots", "stop_loss": 99}); d.db.commit()

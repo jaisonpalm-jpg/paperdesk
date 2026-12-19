@@ -1004,7 +1004,7 @@ async function loadWatch(){
     else if(w.analyst){const b=el('button','Analyze','btn');b.onclick=()=>{b.disabled=true;b.textContent='Reading…';send('api/analyze',{link:n.link})};box.append(b)}
     return box}));
 }
-const LABELS={max_order:['Largest single buy','$',1],max_symbol:['Most in one market','% of balance',100],max_total:['Most in all markets','% of balance',100],daily_loss:['Daily loss stop','$ lost today',1],
+const LABELS={max_order:['Largest single buy','$',1],max_symbol:['Most in one market','% of balance',100],max_total:['Most in all markets','% of balance',100],daily_loss_pct:['Daily loss stop','% of the day\'s starting balance',100],
   stop_loss:['Stop-loss','% down',100],take_arm:['Start watching for a turn at','% up',100],pullback:['Take profit after a drop of','% from the high',100],cool_off:['Pause after an exit','minutes',1/60]};
 let limits=null;
 const COPYABLE={BTC:'BTC/USD',ETH:'ETH/USD'};

@@ -7,10 +7,12 @@ from desk import momentum_agent
 OPEN = datetime(2026, 12, 15, 14, 30, tzinfo=timezone.utc).timestamp()     # Tuesday 9:30 am Eastern
 
 
-def mkt(price, t, bars_up=True, n=40):
+def mkt(price, t, bars_up=True, n=40, half=0.2):
+    """half: half of each 15-minute candle's range in dollars, which sets the hourly ATR (the default is small enough that the stop sits at the 0.4% floor)."""
     step = 0.1 if bars_up else -0.1
     closes = [price - step * (n - i) for i in range(n)]
-    return {"bid": price - 0.01, "ask": price + 0.01, "time": t, "bars": [(t - 900 * (n - i), c) for i, c in enumerate(closes)]}
+    return {"bid": price - 0.01, "ask": price + 0.01, "time": t, "bars": [(t - 900 * (n - i), c) for i, c in enumerate(closes)],
+            "candles": [[t - 900 * (n - i), c, c + half, c - half, c] for i, c in enumerate(closes)]}
 
 
 class MicroTests(unittest.TestCase):
@@ -40,6 +42,7 @@ class MicroTests(unittest.TestCase):
         self.m.tick("QQQ", mkt(500.0, t), t)
         self.assertEqual(self.m.tick("QQQ", mkt(494.0, t + 60), t + 60), "stop")
         late = datetime(2026, 12, 15, 20, 30, tzinfo=timezone.utc).timestamp()         # 3:30 pm
+        self.m.d["day_start"] = self.m.equity()                                        # the stop-out above was over 2% of the account: start a fresh day so this test is about the flat-by rule
         self.m.tick("DIA", mkt(450.0, late), late)
         self.assertIn("MYM", self.m.d["pos"])
         self.assertEqual(self.m.tick("DIA", mkt(451.0, late + 1500), late + 1500), "flat")  # 3:55 pm
@@ -89,8 +92,8 @@ class ProfitLockTests(unittest.TestCase):
         self.assertEqual(self.go(607.5, 3), "")                       # still above 0.5% under the 610 peak
         self.assertEqual(self.go(606.9, 4), "lock")
         tr = self.m.d["trades"][0]
-        self.assertGreater(tr["pnl"], 0); self.assertIn("Profit lock", tr["why"]); self.assertEqual(tr["v"], "micro-v2")
-        self.assertEqual(self.m.trips_between(0, self.t + 9999)[0]["notes"]["rule_version"], "micro-v2")
+        self.assertGreater(tr["pnl"], 0); self.assertIn("Profit lock", tr["why"]); self.assertEqual(tr["v"], "micro-v3")
+        self.assertEqual(self.m.trips_between(0, self.t + 9999)[0]["notes"]["rule_version"], "micro-v3")
 
     def test_the_lock_never_sells_below_break_even_and_old_positions_still_work(self):
         self.go(606.2, 1)

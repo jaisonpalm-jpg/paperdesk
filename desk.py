@@ -50,6 +50,7 @@ import guards
 import riskstops
 import setupveto
 import feeds as feeds_mod
+import sessions
 from lockin import Lock
 
 SYMBOL = "BTC/USD"  # Bitcoin is always watched; it also keeps the original saved-state names
@@ -58,7 +59,7 @@ START_CASH = 100_000.0
 MAX_ORDER = 5_000.0        # dollars per buy
 MAX_EXPOSURE = 0.50        # share of equity across ALL positions
 MAX_SYMBOL_EXPOSURE = 0.25 # share of equity in any one symbol
-DAILY_LOSS_STOP = 1_000.0  # blocks new buys for the rest of the UTC day
+DAILY_LOSS_PCT = 0.02      # blocks new buys for the rest of the day once the account is down this share of the day's starting balance (was a flat $1,000: 1% of $100k but 10% of $10k)
 FEE = 0.0025               # assumed crypto fee per fill
 STOCK_FEE = 0.0005         # assumed cost per stock fill (no commission; spread and slippage)
 MAX_QUOTE_AGE = 120        # seconds
@@ -70,7 +71,7 @@ COOL_OFF = 3600            # seconds without new buys after an automatic exit
 FX_EXITS = {"stop_loss": 0.004, "take_arm": 0.002, "pullback": 0.001}   # starting exits for the forex desk; changeable in Settings
 # The numbers above are the defaults. These can be changed in the app, inside these bounds: name -> (default, lowest, highest).
 LIMITS = {"max_order": (MAX_ORDER, 100, 50_000), "max_symbol": (MAX_SYMBOL_EXPOSURE, 0.05, 1), "max_total": (MAX_EXPOSURE, 0.05, 1),
-          "daily_loss": (DAILY_LOSS_STOP, 50, 50_000), "stop_loss": (STOP_LOSS, 0.002, 0.10), "take_arm": (TAKE_PROFIT_ARM, 0.001, 0.10),
+          "daily_loss_pct": (DAILY_LOSS_PCT, 0.002, 0.20), "stop_loss": (STOP_LOSS, 0.002, 0.10), "take_arm": (TAKE_PROFIT_ARM, 0.001, 0.10),
           "pullback": (PULLBACK, 0.001, 0.05), "cool_off": (COOL_OFF, 0, 86_400)}
 DATA = "https://data.alpaca.markets/v1beta3/crypto/us"
 STOCK_DATA = "https://data.alpaca.markets/v2/stocks"
@@ -301,6 +302,8 @@ class Desk:
         self.vwap_exit = False    # sell when the price reaches today's VWAP, if that is above the take-profit arm level (the dip rule)
         self.rule_version = None  # stamped on every new buy's notes, so a change of rules can be told apart in the results
         self.time_stop = None    # seconds a position may go nowhere before it is sold
+        self.session = None      # 'stocks' or 'fx': new entries only in that kind's busy hours (sessions.py); exits are never held back
+        self.regime_invert = False   # a short account: the market mood scales it the other way round (smaller when the leader is in a strong uptrend)
         self.fee_filter = False  # refuse a new position in a market too quiet to beat the fees
         self.mirror = None # another desk that takes the same team orders with the old fixed stop (see copy_in), for the stops test
         self.markets, self.error, self.thinking, self.notes = {}, "", False, {}
@@ -354,7 +357,7 @@ class Desk:
         if not 0 < m["bid"] <= m["ask"] <= m["bid"] * 1.01: return "quote looks wrong"
         if not math.isfinite(usd) or usd <= 0: return "bad order size"
         if action == "SELL": return None if qty > 0 else "nothing to sell"
-        if self.get("day_start", equity) - equity >= self.limit("daily_loss"): return "daily loss stop"
+        if self.get("day_start", equity) - equity >= self.loss_cap(equity): return "daily loss stop"
         if now < self.get(pos("cool_until", sym), 0): return "cooling off after an exit"
         if now < self.get(pos("wait_until", sym), 0): return "waiting out the opening half hour (morning pick)"
         if usd > self.limit("max_order"): return "over max order size"
@@ -366,7 +369,7 @@ class Desk:
         if qty <= 0 and (self.regime or self.guard_links):
             held = [s for s in self.symbols if s != sym and self.qty(s) > 0]
             r = self.regime.get(self.guard_kind) if self.regime else None
-            if r and r["label"] == "risk-off" and len(held) >= guards.RISK_OFF_MAX:
+            if r and r["label"] == "risk-off" and len(held) >= guards.RISK_OFF_MAX and not self.regime_invert:
                 strong = guards.own_strength(sym, m.get("candles"), m.get("ask"), now)
                 if not strong[0]:
                     return f"market is risk-off and {len(held)} positions are already open"
@@ -408,9 +411,9 @@ class Desk:
                 p = dict(p, usd=usd, why=(str(p.get("why", "")) + f" · Volatility stop {stop:.1%}, size x{k:.2f}")[:400])
         if action == "BUY" and self.regime and isinstance(usd, (int, float)) and math.isfinite(usd) and usd > 0:
             r = self.regime.get(self.guard_kind)
-            k = guards.SIZE.get(r["label"], 1.0) if r else 1.0
+            k = (guards.SIZE_SHORT if self.regime_invert else guards.SIZE).get(r["label"], 1.0) if r else 1.0
             note = f" · Market {r['label']}, size x{k:.2f}" if r else ""
-            if r and r["label"] == "risk-off" and sym in self.markets:   # a coin rising on its own in a weak market: treated as choppy, not risk-off
+            if r and r["label"] == "risk-off" and sym in self.markets and not self.regime_invert:   # a coin rising on its own in a weak market: treated as choppy, not risk-off
                 m = self.markets[sym]
                 strong = guards.own_strength(sym, m.get("candles"), m.get("ask"), now)
                 if strong[0]:
@@ -421,6 +424,11 @@ class Desk:
                 p = dict(p, usd=usd, why=(str(p.get("why", "")) + note)[:400])
         if action in ("BUY", "SELL"):
             blocked = self.risk_check(action, usd, now, sym)
+            if not blocked and action == "BUY" and self.session and self.qty(sym) <= 0 and not str(p.get("why", "")).startswith("Manual order"):
+                blocked = sessions.why_not(self.session, now) or None
+                if blocked:
+                    day = clock.day(now); s = self.get("sess_skips", {})
+                    self.put("sess_skips", {"day": day, "n": (s.get("n", 0) if s.get("day") == day else 0) + 1})
             if not blocked and action == "BUY" and self.entry_filter:
                 blocked = self.entry_filter(sym, self.markets.get(sym), now) or None
             if blocked:
@@ -472,10 +480,12 @@ class Desk:
             out.append(f"Stop-loss: sells a position {L('stop_loss'):.1%} down after fees")
         out.append(f"Take profit: arms at +{L('take_arm'):.1%} after fees, then sells after a {L('pullback'):.1%} pullback from the high")
         if self.time_stop: out.append(f"Time stop: sells after {self.time_stop / 3600:.0f} hours if the take profit never armed")
-        if self.regime: out.append(f"Market mood ({guards.NAME.get(self.guard_kind, self.guard_kind)}'s daily chart): new buys at x0.6 size when choppy, x0.35 and at most {guards.RISK_OFF_MAX} positions open when risk-off; a market rising on its own (hourly trend up, above today's VWAP) is treated as choppy instead, up to {guards.RISK_OFF_MAX + guards.STRONG_EXTRA} positions")
+        if self.regime and self.regime_invert: out.append(f"Market mood ({guards.NAME.get(self.guard_kind, self.guard_kind)}'s daily chart), turned around for shorts: full size when it is choppy or risk-off, new shorts at x{guards.SIZE_SHORT['trending']:.1f} size when it is in a strong uptrend")
+        elif self.regime: out.append(f"Market mood ({guards.NAME.get(self.guard_kind, self.guard_kind)}'s daily chart): new buys at x0.6 size when choppy, x0.35 and at most {guards.RISK_OFF_MAX} positions open when risk-off; a market rising on its own (hourly trend up, above today's VWAP) is treated as choppy instead, up to {guards.RISK_OFF_MAX + guards.STRONG_EXTRA} positions")
         if self.guard_links: out.append(f"Correlation cap: no new position that moves with {guards.MAX_LINKED} already held (correlation {guards.LINK} or more)")
         out.append(f"Size limits: at most ${L('max_order'):,.0f} an order, {L('max_symbol'):.0%} of the account in one market, {L('max_total'):.0%} in all")
-        out.append(f"Daily loss stop: no new buys after losing ${L('daily_loss'):,.0f} in a day")
+        out.append(self.loss_line())
+        if self.session: out.append(f"Session filter: {sessions.describe(self.session)}" + (f" ({self.session_skips_today()} entries skipped today)" if self.session_skips_today() else ""))
         if L("cool_off"): out.append(f"Cool-off: waits {L('cool_off') / 60:.0f} minutes before buying a market again after an exit")
         return out
 
@@ -494,7 +504,7 @@ class Desk:
     def regime_view(self):
         """The market's mood for this desk, for the Desk page; None where the guard is off or not yet read."""
         r = self.regime.get(self.guard_kind) if self.regime else None
-        return dict(r, size=guards.SIZE[r["label"]]) if r else None
+        return dict(r, size=(guards.SIZE_SHORT if self.regime_invert else guards.SIZE)[r["label"]]) if r else None
 
     def stop_mode(self):
         """'atr' (stop set from the market's own movement, orders sized to match) or 'fixed' (one stop_loss for everything)."""
@@ -528,7 +538,7 @@ class Desk:
         eq = equity if equity > 0 else 1.0
         out = {"total": {"used": self.exposure() / eq, "limit": self.limit("max_total")},
                "symbol": {"used": qty * self.bid(sym) / eq, "limit": self.limit("max_symbol")},
-               "loss": {"used": max(0.0, self.get("day_start", equity) - equity), "limit": self.limit("daily_loss")}}
+               "loss": {"used": max(0.0, self.get("day_start", equity) - equity), "limit": self.loss_cap(equity)}}
         gain = self.gain(sym)
         if gain is not None: out["stop"] = {"used": max(0.0, -gain), "limit": self.stop_pct(sym), "gain": gain}
         return out
@@ -763,6 +773,18 @@ class Desk:
             self.markets.pop(sym, None)
             self.put("symbols", self.symbols); self.db.commit()
 
+    def loss_cap(self, equity=None):
+        """Dollars the account may lose in a day before new buys stop: the daily-loss percent of the day's starting balance, so the same rule scales from $10k to $100k."""
+        if equity is None: equity = self.account()[2]
+        return self.limit("daily_loss_pct") * self.get("day_start", equity)
+
+    def loss_line(self):
+        return f"Daily loss stop: {self.limit('daily_loss_pct'):.1%} of the day's starting balance (${self.loss_cap():,.0f} today); no new buys after that, exits still run"
+
+    def session_skips_today(self):
+        s = self.get("sess_skips", {})
+        return s.get("n", 0) if s.get("day") == clock.day(time.time()) else 0
+
     def limit(self, name):
         default, lo, hi = LIMITS[name]
         v = self.get("limits", {}).get(name)
@@ -828,7 +850,7 @@ class Desk:
                     "today": equity - self.get("day_start", equity) if ready else None,
                     "open_pnl": btc * m["bid"] - self.get(pos("cost", sym), 0.0) if m else None,
                     "exposure": self.exposure() / equity if ready else 0, "max_exposure": self.limit("max_total"),
-                    "loss_stop": self.limit("daily_loss"), "bid": m["bid"] if m else None,
+                    "loss_stop": self.loss_cap(), "loss_pct": self.limit("daily_loss_pct"), "bid": m["bid"] if m else None,
                     "age": now - m["time"] if m else None,
                     "bars": m["bars"][-96:] if m else [],
                     "log": [dict(zip(self.COLUMNS, r)) for r in rows],
@@ -1375,6 +1397,7 @@ def main():
         for x in (d, d.mirror):
             x.regime = regime if kind != "fx" else None
             x.guard_kind, x.guard_links, x.time_stop, x.fee_filter = kind, True, guards.HOLD[kind], True
+            if kind in ("stocks", "fx"): x.session = kind      # new entries only in the busy hours (sessions.py); exits run at all hours
             if kind == "crypto": x.rule_version = "team-crypto-v2"   # v1: 12-hour time stop
     threading.Thread(target=regime.loop, daemon=True).start()
     def earnings_block(sym, m, now):   # a report within 24 hours: no new entry in that stock (AI team and Setup rule)
@@ -1403,7 +1426,7 @@ def main():
             with x.lock: x.put("stop_mode", "atr"); x.db.commit()
         x.regime, x.guard_kind, x.guard_links, x.time_stop, x.fee_filter = regime, k, True, guards.HOLD[k], True
         x.rule_version = setupveto.RULE_VERSION[k]
-        if k == "stocks": x.entry_filter = earnings_block
+        if k == "stocks": x.entry_filter, x.session = earnings_block, "stocks"
         setupdesks[k] = x
     spike_agent = spike.make_agent(team.news.items)
     spikes = {k: Desk(STORE / f"spike_{k}.db", spike_agent, "Spike rule", list(d.symbols)) for k, d in desks.items()}
@@ -1423,6 +1446,10 @@ def main():
     shorts = {k: Desk(STORE / f"short_{k}.db", short.make_agent(), "Short rule", list(d.symbols)) for k, d in desks.items()}
     tshort = Desk(STORE / "team_short.db", lambda c, h, symbol="SPY": {"action": "HOLD", "usd": 0, "why": "Starting up."}, "Team shorts", list(desks["stocks"].symbols))
     teamshort.fund(tshort)
+    tshort.regime, tshort.guard_kind, tshort.guard_links, tshort.time_stop = regime, "stocks", True, guards.HOLD["stocks"]     # parity with the long team (team-short-v2): SPY mood, correlation cap, 24 hour time stop
+    tshort.regime_invert, tshort.session, tshort.rule_version = True, "stocks", teamshort.RULE_VERSION                             # the mood scales shorts the other way round; entries only in the busy hours
+    if tshort.get("stop_mode", None) != "atr":                                                                                   # the same 2x hourly ATR stop and risk-normalised sizing as AI team stocks
+        with tshort.lock: tshort.put("stop_mode", "atr"); tshort.db.commit()
     copies = {"long": Desk(STORE / "copy_long.db", copytrade.agent, "Copy longs", list(desks["crypto"].symbols)),
               "short": Desk(STORE / "copy_short.db", copytrade.agent, "Copy shorts", list(desks["crypto"].symbols))}
     for c in copies.values(): copytrade.fund(c)
@@ -1706,8 +1733,8 @@ def main():
         return {"group": "Other tests", "name": "Micro futures", "status": "Testing", "what": "One-contract micro futures on the trend rule.",
                 "start": microfut.START, "cash": v["equity"], "open": sum(1 for r in v["rows"] if r.get("open")), "open_value": 0,
                 "open_note": "open contracts are counted in the balance", "trips": micro.trips_between(0, time.time() + 1),
-                "rules": ["Entry: one contract when the trend rule turns, long or short", f"Stop: closes a contract after a {microfut.STOP:.0%} move against it", f"Profit lock (micro-v2): at +{microfut.LOCK_AT:.1%} after fees the stop moves to break-even, then trails {microfut.LOCK_TRAIL:.1%} behind the peak",
-                          f"Limits: at most {microfut.MAX_MARGIN:.0%} of the account in margin; no new positions after losing ${microfut.DAILY_LOSS:,.0f} in a day"]}
+                "rules": ["Entry: one contract when the trend rule turns, long or short", f"Stop (micro-v3): 2x hourly ATR under the entry (0.4% to 8%; the flat {microfut.STOP:.0%} only when there are too few hourly candles)", f"Risk cap: one contract may risk at most {microfut.RISK_CAP:.0%} of the account at that stop, or the trade is skipped ({(micro.d.get('skips') or {}).get('risk cap', 0) if (micro.d.get('skips') or {}).get('day') == micro.d['day'] else 0} skipped today)", f"Entry windows: new positions only 9:45-11:30 am and 2:00-3:45 pm ET; exits, stops and the profit lock run at all hours ({(micro.d.get('skips') or {}).get('session', 0) if (micro.d.get('skips') or {}).get('day') == micro.d['day'] else 0} skipped today)", f"Profit lock (micro-v2): at +{microfut.LOCK_AT:.1%} after fees the stop moves to break-even, then trails {microfut.LOCK_TRAIL:.1%} behind the peak",
+                          f"Limits: at most {microfut.MAX_MARGIN:.0%} of the account in margin; no new positions after losing {microfut.DAILY_LOSS_PCT:.1%} of the day's starting balance (${microfut.DAILY_LOSS_PCT * micro.d['day_start']:,.0f} today)"]}
 
     def all_accounts():
         status = {"AI team": "Live", "Comparison rules": "Comparison", "Other tests": "Testing"}
