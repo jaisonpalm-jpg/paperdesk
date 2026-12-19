@@ -864,8 +864,14 @@ def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, a
             except (KeyError, ValueError):
                 return False
 
+        def stale_cookie(self):
+            """A desk cookie the server will not accept (signed before a secret changed, expired, or mangled): the headers that clear it."""
+            try: has = "desk" in SimpleCookie(self.headers.get("Cookie", ""))
+            except Exception: has = False
+            return [("Set-Cookie", "desk=; Path=/; Max-Age=0")] if has and not self.authed() else []
+
         def login_page(self, code=200, note=""):
-            self.send(code, (LOGIN_PAGE % (f"<p role='alert'>{note}</p>" if note else "")).encode(), "text/html; charset=utf-8")
+            self.send(code, (LOGIN_PAGE % (f"<p role='alert'>{note}</p>" if note else "")).encode(), "text/html; charset=utf-8", headers=self.stale_cookie())
 
         def login(self):
             who = (self.headers.get("X-Forwarded-For") or self.client_address[0]).split(",")[-1].strip()
@@ -916,12 +922,13 @@ def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, a
             if self.path in FILES:
                 name, kind = FILES[self.path]
                 return self.send(200, (HERE / "static" / name).read_bytes(), kind)
-            if self.path == "/login":
+            here = urllib.parse.urlsplit(self.path).path             # /login?x=1 is /login
+            if here == "/login":
                 return self.send(303, b"", headers=[("Location", "/")]) if self.authed() else self.login_page()
-            if self.path == "/logout":
+            if here == "/logout":
                 return self.send(303, b"", headers=[("Location", "/login"), ("Set-Cookie", "desk=; Path=/; Max-Age=0")])
             if not self.authed():
-                return self.send(303, b"", headers=[("Location", "/login")]) if self.path == "/" else self.send(401, b"{}")
+                return self.send(303, b"", headers=[("Location", "/login"), *self.stale_cookie()]) if self.path == "/" else self.send(401, b"{}", headers=self.stale_cookie())
             if self.path == "/":
                 self.send(200, (HERE / "static" / "index.html").read_bytes(), "text/html; charset=utf-8")
             elif urllib.parse.urlsplit(self.path).path == "/api/state":
@@ -1017,7 +1024,7 @@ def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, a
                 self.send(404, b"{}")
 
         def do_POST(self):
-            if self.path == "/login":
+            if urllib.parse.urlsplit(self.path).path == "/login":
                 return self.login()
             if self.path in ("/brief/post", "/api/brief/push"):        # bots: their brief key only, never the password
                 try:

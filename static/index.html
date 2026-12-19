@@ -406,6 +406,7 @@ body:not(.deskhome) .heatallbtn{display:none}.deskname{color:var(--accent)}
 <div id="moremenu" hidden><a href="#headlines">News</a><a href="#accounts">Accounts</a><a href="#results">Results</a><a href="#journal">Journal</a><a href="#calendar">Calendar</a><a href="#settings">Settings</a><a href="#about">About</a></div></nav>
 <script src="lightweight-charts.js"></script>
 <script>
+(()=>{const f=window.fetch;window.fetch=async(...a)=>{const r=await f(...a);if(r.status===401&&!location.pathname.endsWith('/login')){location.href='/login';await new Promise(()=>{})}return r}})();   // a session the server no longer accepts: go to the sign-in page, not "Connecting…"
 const $=id=>document.getElementById(id);
 function idxNote(n){
   if(!n)return '';

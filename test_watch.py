@@ -113,6 +113,20 @@ class LoginTests(unittest.TestCase):
             r = e
         return r.code, r.headers, r.read()
 
+    def test_a_stale_cookie_is_cleared_and_never_traps_the_browser(self):
+        stale = "desk=9999999999.deadbeef"                                     # a cookie signed before a deploy changed the secret
+        code, h, _ = self.call("/", cookie=stale)
+        self.assertEqual((code, h["Location"]), (303, "/login")); self.assertIn("Max-Age=0", h["Set-Cookie"])
+        code, h, body = self.call("/login", cookie=stale)                      # not bounced back to / because a cookie merely exists
+        self.assertEqual(code, 200); self.assertIn("Max-Age=0", h["Set-Cookie"]); self.assertIn(b"password", body)
+        self.assertEqual(self.call("/login?x=1", cookie=stale)[0], 200)        # a query string is not a 404
+        self.assertEqual(self.call("/login?x=1")[0], 200)
+        code, h, _ = self.call("/api/state", cookie=stale); self.assertEqual(code, 401); self.assertIn("Max-Age=0", h["Set-Cookie"])
+        self.assertIsNone(self.call("/login")[1]["Set-Cookie"])                # nothing to clear when there is no cookie
+        _, h, _ = self.call("/login", ("password=" + self.PW.replace(" ", "+")).encode()); good = h["Set-Cookie"].split(";")[0]
+        code, h, _ = self.call("/login?x=1", cookie=good); self.assertEqual((code, h["Location"]), (303, "/"))     # a valid one does go in
+        self.assertEqual(self.call("/", cookie=good)[0], 200)
+
     def test_everything_needs_login_except_health_and_icons(self):
         self.assertEqual(self.call("/api/state")[0], 401)
         self.assertEqual(self.call("/")[0], 303)
