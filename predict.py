@@ -956,32 +956,43 @@ class Predict:
     def index_step(self, now):
         """Hourly S&P 500 and Nasdaq-100 up/down. The index level is the SPY or QQQ price scaled so the start of the hour matches the market's own strike."""
         st = self.index_state()
-        if st["on"] and self.check_pause("stocks", "idx", "Index", st, now): return 0
-        if not st["on"] or st["n"] >= quickrule.INDEX_PER_DAY: return 0
+        say = lambda **k: setattr(self, "index_note", {"at": now, **k})
+        if st["on"] and self.check_pause("stocks", "idx", "Index", st, now): say(state="paused"); return 0
+        if not st["on"]: say(state="off"); return 0
+        if st["n"] >= quickrule.INDEX_PER_DAY: say(state="cap"); return 0
         with self.lock: quick, samples = [m for m in self.qfeed if m.get("group") == "stocks"], {k: list(v) for k, v in self.samples.items()}
-        if not quick or now - self.qat.get("stocks", 0) > QSTALE_BY["stocks"]: return 0
+        if not quick: say(state="nomarkets"); return 0
+        if now - self.qat.get("stocks", 0) > QSTALE_BY["stocks"]: say(state="stale", markets=len(quick)); return 0
         params = self.params("stocks")
         opened = self.book.bets("open")
         mine = [b for b in opened if str(b.get("why", "")).startswith("Index")]
         held = {b["market"] for b in opened}
-        placed = 0
+        placed, reasons, best = 0, {}, None
+        why_not = lambda r: reasons.__setitem__(r, reasons.get(r, 0) + 1)
         for m in sorted(quick, key=lambda m: m["end"]):
-            if len(mine) + placed >= quickrule.INDEX_MAX_OPEN or st["n"] >= quickrule.INDEX_PER_DAY: break
+            if len(mine) + placed >= quickrule.INDEX_MAX_OPEN or st["n"] >= quickrule.INDEX_PER_DAY: why_not("full"); break
             buf = samples.get(m.get("asset")) or []
-            if m["id"] in held or m["id"] in st["seen"] or not m.get("strike") or not buf or now - buf[-1][0] > quickrule.INDEX_AGE: continue
+            if m["id"] in held or m["id"] in st["seen"]: why_not("done"); continue
+            if not m.get("strike"): why_not("nostrike"); continue
+            if not buf or now - buf[-1][0] > quickrule.INDEX_AGE: why_not("noquote"); continue
             start = m["end"] - 3600
             ref = min(buf, key=lambda x: abs(x[0] - start))
-            if abs(ref[0] - start) > 150: continue                       # no quote from the start of the hour: the level cannot be lined up
+            if abs(ref[0] - start) > 150: why_not("nostart"); continue                       # no quote from the start of the hour: the level cannot be lined up
             level = m["strike"] * buf[-1][1] / ref[1]
-            if abs(math.log(level / m["strike"])) > 0.02: continue       # a move this big in an hour is more likely a bad quote
-            call = quickrule.decide(m, level, buf, now, QFEE, params)
-            if not call: continue
+            if abs(math.log(level / m["strike"])) > 0.02: why_not("badlevel"); continue       # a move this big in an hour is more likely a bad quote
+            why = {}
+            call = quickrule.decide(m, level, buf, now, QFEE, params, why=why)
+            if not call:
+                why_not(why.get("reason", "other"))
+                if why.get("reason") == "edge" and (best is None or why["edge"] > best): best = why["edge"]
+                continue
             side, fair, edge = call
-            if self.veto_check(m, side, m["ask"] if side == "YES" else 1 - m["bid"], "stocks", now): st["seen"].append(m["id"]); continue
+            if self.veto_check(m, side, m["ask"] if side == "YES" else 1 - m["bid"], "stocks", now): st["seen"].append(m["id"]); why_not("veto"); continue
             stake, tag = self.stake_for("Index:", quickrule.INDEX_STAKE, side, fair)
             r = self.book.buy(m, side, stake, now, True, f"Index: {fair:.0%} chance of yes from the {m['asset']} fund's moves vs {m['yes']:.0%} in the market" + tag)
             st["seen"].append(m["id"])
-            if r.get("verdict") == "Filled on paper": st["n"] += 1; placed += 1; self.detail(r["id"], side, fair, edge, m["end"] - now)
+            if r.get("verdict") == "Filled on paper": st["n"] += 1; placed += 1; why_not("bet"); self.detail(r["id"], side, fair, edge, m["end"] - now)
+        say(state="checked", markets=len(quick), reasons=reasons, best=best, need=params.get("min_edge", quickrule.MIN_EDGE), samples={k: len(samples.get(k) or []) for k in quickrule.INDEX})
         self.book.put("idx", st)
         return placed
 
@@ -1088,7 +1099,7 @@ class Predict:
     def index_status(self):
         st = self.index_state()
         with self.lock: ready = {a: len(self.samples.get(a, [])) >= quickrule.MIN_SAMPLES for a in quickrule.INDEX}
-        return {"on": st["on"], "n": st["n"], "max": quickrule.INDEX_PER_DAY, "stake": quickrule.INDEX_STAKE, "ready": any(ready.values()), "record": self.rule_record("Index"), **self.tuning_view("stocks", st)}
+        return {"on": st["on"], "n": st["n"], "max": quickrule.INDEX_PER_DAY, "stake": quickrule.INDEX_STAKE, "ready": any(ready.values()), "note": getattr(self, "index_note", None), "record": self.rule_record("Index"), **self.tuning_view("stocks", st)}
 
     def tuning_view(self, kind, st):
         cur, dflt = self.params(kind), tuning.defaults(kind)

@@ -90,12 +90,14 @@ class IndexTests(RigBase, unittest.TestCase):
         self.p.quick_tick(); s = self.p.snapshot()
         self.assertTrue(s["open"] and all(b["why"].startswith("Index") for b in s["open"]), s["stocks"]); self.assertEqual(s["open"][0]["side"], "YES")
         n = len(s["open"]); self.p.quick_tick(); self.assertEqual(len(self.p.snapshot()["open"]), n)       # once per market
+        self.assertEqual(self.p.snapshot()["stocks"]["note"]["reasons"].get("done"), 1)
         self.assertIn("K:KXINXHUD-26DEC141115", [m["id"] for m in s["quick"]]); self.assertEqual(s["stocks"]["max"], quickrule.INDEX_PER_DAY)
 
     def test_no_bet_without_a_quote_from_the_start_of_the_hour_or_with_stale_quotes(self):
         self.t[0] = NOW; self.spy[0] = (600.0, NOW); self.p.sample(NOW)       # a single fresh quote, none from an hour earlier
         self.rows["KXINXHUD"] = [hud("KXINXHUD-26DEC141115", NOW + 900, 6900.0, 0.2, 0.25)]
         self.p.quick_tick(); self.assertEqual(self.p.snapshot()["open"], [])
+        n = self.p.snapshot()["stocks"]["note"]; self.assertEqual(n["state"], "checked"); self.assertEqual(n["markets"], 1); self.assertTrue(set(n["reasons"]) & {"nostart", "noquote"})   # the card says why
         self.p.act({"a": "stocks_on", "on": False}); self.assertFalse(self.p.snapshot()["stocks"]["on"])
 
     def test_stock_rule_pauses_like_the_others_and_shows_on_the_calendar(self):

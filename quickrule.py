@@ -43,22 +43,27 @@ def fair_yes(price, strike, left, vol):
     return cdf(math.log(price / strike) / (vol * math.sqrt(left)))
 
 
-def decide(m, price, samples, now, fee, p=None, skipped=None):
+def decide(m, price, samples, now, fee, p=None, skipped=None, why=None):
     """Returns (side, fair chance of yes, edge) or None. m is one quick market; price is the live price of its coin.
-    A bet passed over only because its edge is over max_edge is appended to skipped, if given, as (side, fair, edge, price paid)."""
+    A bet passed over only because its edge is over max_edge is appended to skipped, if given, as (side, fair, edge, price paid).
+    When why is given, the reason for passing is put in it: why["reason"] is time, vol, gap, price, edge or maxedge (and why["edge"] the best edge seen)."""
     p = p or {}
+    why = why if why is not None else {}
     left = m["end"] - now
-    if not p.get("min_left", MIN_LEFT) <= left <= p.get("max_left", MAX_LEFT) or not m.get("strike"): return None
+    if not p.get("min_left", MIN_LEFT) <= left <= p.get("max_left", MAX_LEFT) or not m.get("strike"): why["reason"] = "time"; return None
     vol = per_second_vol(samples)
-    fair = fair_yes(price, m["strike"], left, vol * p.get("vol_scale", 1.0) if vol else vol)
-    if fair is None or abs(fair - m["yes"]) > p.get("max_gap", MAX_GAP): return None
+    if not vol: why["reason"] = "vol"; return None
+    fair = fair_yes(price, m["strike"], left, vol * p.get("vol_scale", 1.0))
+    if fair is None or abs(fair - m["yes"]) > p.get("max_gap", MAX_GAP): why["reason"] = "gap"; return None
     yes_cost, no_cost = m["ask"] / (1 - fee), (1 - m["bid"]) / (1 - fee)    # what a dollar of payout really costs after the fee
     ey, en = fair - yes_cost, (1 - fair) - no_cost
     side, edge = ("YES", ey) if ey >= en else ("NO", en)
     paid = m["ask"] if side == "YES" else 1 - m["bid"]
-    if paid < p.get("min_price", MIN_PRICE): return None                    # cheap long shots win far less often than their price implies
-    if edge < p.get("min_edge", MIN_EDGE): return None
+    why["edge"] = edge
+    if paid < p.get("min_price", MIN_PRICE): why["reason"] = "price"; return None                    # cheap long shots win far less often than their price implies
+    if edge < p.get("min_edge", MIN_EDGE): why["reason"] = "edge"; return None
     if edge > p.get("max_edge", 1.0):
+        why["reason"] = "maxedge"
         if skipped is not None: skipped.append((side, fair, edge, paid))
         return None
     return (side, fair, edge)
