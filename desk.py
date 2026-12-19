@@ -1,5 +1,5 @@
 """Paper trading desk. Real BTC prices, simulated money. No broker, no real orders."""
-import gzip, hashlib, hmac, inspect, json, math, os, re, sqlite3, threading, time, urllib.error, urllib.parse, urllib.request
+import csv, gzip, hashlib, io, hmac, inspect, json, math, os, re, sqlite3, threading, time, urllib.error, urllib.parse, urllib.request
 from http.cookies import SimpleCookie
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -969,6 +969,16 @@ def serve(desks, port, watch=None, password=None, host="127.0.0.1", team=None, a
             elif urllib.parse.urlsplit(self.path).path == "/api/predict/history" and predict:
                 q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
                 self.send(200, json.dumps(predict.history(str(q.get("id", [""])[0])[:40], str(q.get("r", ["1d"])[0])[:8])).encode())
+            elif urllib.parse.urlsplit(self.path).path == "/api/predict/trades" and predict:
+                q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+                rows = predict.trades(str(q.get("rule", ["all"])[0]).lower()[:12])
+                if str(q.get("format", ["json"])[0]).lower() == "csv":
+                    buf = io.StringIO(); w = csv.DictWriter(buf, fieldnames=predict.TRADE_FIELDS); w.writeheader()
+                    for r in rows: w.writerow({k: ("'" + v if isinstance(v, str) and v[:1] in ("=", "+", "-", "@") else v) for k, v in r.items()})   # a spreadsheet must never run a market's text as a formula
+                    name = "paperdesk-trades-" + time.strftime("%Y%m%d", time.gmtime()) + ".csv"
+                    self.send(200, buf.getvalue().encode(), "text/csv; charset=utf-8", headers=[("Content-Disposition", f'attachment; filename="{name}"'), ("Cache-Control", "no-store")])
+                else:
+                    self.send(200, json.dumps({"timezone": "America/New_York", "fields": list(predict.TRADE_FIELDS), "trades": rows}).encode(), headers=[("Cache-Control", "no-store")])
             elif self.path == "/api/predict" and predict:
                 self.send(200, json.dumps(predict.snapshot()).encode())
             elif self.path == "/api/news" and feed:

@@ -338,6 +338,7 @@ body:not(.deskhome) .heatallbtn{display:none}.deskname{color:var(--accent)}
 <div class="rscroll"><table class="rtable" id="dectable"></table></div><div class="small" id="decverdict" role="status"></div><div class="small" id="dectrust"></div><div class="col" id="decmisses"></div>
 <h3 class="subh">Quick markets</h3>
 <div class="small mute">Settled Kalshi bets from the prediction account, after the 3.5% fee. "Need" is the win rate that only breaks even at the prices paid: a rule is doing better than chance when its win rate stays above it.</div>
+<div class="row" id="qcsv"><a class="btn" href="api/predict/trades?format=csv&rule=all" download style="min-height:36px;display:inline-flex;align-items:center">Download CSV</a><span class="small mute">Every quick-market bet, open and settled: ticker, side, entry price, stake, the rule's own chance and edge, fee, times in Eastern, outcome and profit. Add &amp;rule=crypto, temperature, stock, forex or tsa to the address to get one rule.</span></div>
 <div class="rscroll"><table class="rtable" id="qscoretable"></table></div><div class="small" id="qscoreverdict" role="status"></div><details id="qbuckets" hidden><summary class="small">Where each rule wins and loses</summary><div class="col" id="qbucketrows"></div></details>
 <h3 class="subh">Missed movers</h3>
 <div class="small mute" id="missednote">After each session: the day's gainers at $5 and up, up to 30: every one up 10% or more that closed rising (above its open and VWAP), and every one up at all that closed fading (below its open or VWAP). For each, what the trend rule and spike rule would have made, deciding only on candles they could have seen, $2,000 a trade, out by the close.</div>
@@ -825,6 +826,9 @@ function renderPredict(){
   const chips=WHO.filter(([k])=>k==='all'||counts[k]);$('predbetchips').style.display=chips.length>2?'':'none';
   $('predbetchips').replaceChildren(...chips.map(([k,w])=>{const c=el('button',w+' '+(k==='all'?d.open.length:counts[k]));c.setAttribute('aria-pressed',String(predBetWho===k));c.onclick=()=>{predBetWho=k;predBetAll=false;renderPredict()};return c}));
   const shown=d.open.filter(b=>predBetWho==='all'||who(b)===predBetWho),cut=predBetAll?shown:shown.slice(0,BET_FIRST);
+  const csvLink=()=>{const a=el('a','Download every bet (CSV)','btn');a.href='api/predict/trades?format=csv&rule=all';a.download='';a.style.minHeight='36px';a.style.display='inline-flex';a.style.alignItems='center';a.style.alignSelf='flex-start';return a};
+  const tradeFacts=b=>{const t=b.opened?new Date(b.opened*1000).toLocaleString([],{weekday:'short',month:'short',day:'numeric',hour:'numeric',minute:'2-digit',timeZone:'America/New_York'})+' ET':'–';
+    return 'Placed '+t+' · stake '+usd(b.cost)+(b.conf&&b.conf.fair!=null?' · model '+Math.round(b.conf.fair*100)+'% to win'+(b.conf.edge!=null?', edge '+(b.conf.edge*100).toFixed(1)+'% after the fee':''):'')+' · '+String(b.market||'').replace(/^K:/,'')};
   const confTag=b=>b.conf&&b.conf.fair!=null?' · '+Math.round(b.conf.fair*100)+'%':'';
   const confLine=(b,det)=>{if(!b.conf||b.conf.fair==null)return;const f=b.conf.fair,e=b.conf.edge||0,lvl=f>=0.7?'Likely':f>=0.55?'Leaning':'Long shot';
     const line=el('div',null,'small confline');line.append(el('b',lvl+': '),document.createTextNode(`the rule put its chance at ${Math.round(f*100)}% against a price of ${cents(b.entry)}, an edge of ${e>=0?'+':'−'}${Math.round(Math.abs(e)*100)} points`+(e>0.15?' (above the 15-point cap the crypto rule now skips)':'')+'.'));
@@ -845,9 +849,9 @@ function renderPredict(){
   set('predhistsum','Settled and sold'+(d.history.length?' · '+d.history.length+', '+hw+' won · '+sgn(hp):''));
   const hcut=predHistAll?d.history:d.history.slice(0,HIST_FIRST);
   $('predhistrows').replaceChildren(...(d.history.length?hcut.map(b=>betRow(b,b.side+confTag(b),sgn(b.pnl),b.pnl>=0?'up':'down',det=>{confLine(b,det);
-      det.append(el('div',({won:'Won',lost:'Lost',sold:'Sold'}[b.status]||b.status)+' · '+sgn(b.pnl)+' on '+usd(b.cost),'small '+(b.pnl>=0?'up':'down')));if(b.why&&who(b)!=='yours')det.append(el('div',b.why,'small mute'))}))
+      det.append(el('div',({won:'Won',lost:'Lost',sold:'Sold'}[b.status]||b.status)+' · '+sgn(b.pnl)+' on '+usd(b.cost),'small '+(b.pnl>=0?'up':'down')));det.append(el('div',tradeFacts(b),'small mute'));if(b.why&&who(b)!=='yours')det.append(el('div',b.why,'small mute'))}))
     .concat(d.history.length>HIST_FIRST?[(()=>{const m=el('button',predHistAll?'Show fewer':'Show all '+d.history.length,'btn');m.style.minHeight='36px';m.onclick=()=>{predHistAll=!predHistAll;renderPredict()};return m})()]:[])
-    :[el('div','Nothing settled yet.','small mute')]));
+    :[el('div','Nothing settled yet.','small mute')]).concat([csvLink()]));
   const qk=predMode==='quick',cities=[...new Set(d.quick.filter(m=>gOf(m)==='temp').map(m=>m.asset))].sort();
   $('predgroup').style.display=qk?'':'none';
   $('predgroup').replaceChildren(...PGROUPS.map(([k,w])=>{const n=d.quick.filter(m=>gOf(m)===k).length,c=el('button',w+(n?' '+n:''));c.setAttribute('aria-pressed',String(predGroup===k));c.onclick=()=>{predGroup=k;predCity='';renderPredict()};return c}));

@@ -1141,6 +1141,31 @@ class Predict:
         self.book.put("scan", st)
         return {"error": err, "done": done}
 
+    # --- the trade log, for download ---
+    TRADE_RULES = {"crypto": "Crypto rule", "temperature": "Temperature rule", "stock": "Stock rule", "forex": "Forex rule", "tsa": "TSA rule"}
+    TRADE_FIELDS = ("id", "rule", "ticker", "question", "side", "entry_price", "stake", "model_prob", "edge_after_fee", "fee", "placed_at", "settled_at", "outcome", "pnl")
+
+    def trades(self, rule="all"):
+        """Every open and settled bet, oldest first, one flat row each. model_prob is the rule's own chance that the side it bought wins; times are New York time with the offset."""
+        want = self.TRADE_RULES.get(rule)
+        log = self.book.get("rulelog", {})
+        def et(t):
+            if not t: return ""
+            u = datetime.fromtimestamp(t, timezone.utc); e = fx_mod.eastern(u)
+            return e.replace(tzinfo=timezone(e.replace(tzinfo=None) - u.replace(tzinfo=None))).isoformat(timespec="seconds")
+        out = []
+        for b in sorted(self.book.bets(), key=lambda b: b["id"]):
+            name = rule_label(b.get("why"))
+            if rule != "all" and name != want: continue
+            d = log.get(str(b["id"])) or {}
+            quick = b["market"].startswith(kalshi.PREFIX)
+            done = b["status"] != "open"
+            out.append({"id": b["id"], "rule": name, "ticker": b["market"].removeprefix(kalshi.PREFIX) if quick else b["market"], "question": b["question"], "side": b["side"],
+                        "entry_price": round(b["entry"], 4) if b["entry"] is not None else "", "stake": round(b["cost"], 2), "model_prob": d.get("fair", ""), "edge_after_fee": d.get("edge", ""),
+                        "fee": round(b["cost"] * (QFEE if quick else FEE), 2), "placed_at": et(b["opened"]), "settled_at": et(b["closed"]) if done else "",
+                        "outcome": b["status"], "pnl": round((b["payout"] or 0) - b["cost"], 2) if done else ""})
+        return out
+
     # --- what the page shows ---
     def snapshot(self):
         now = self.now()
