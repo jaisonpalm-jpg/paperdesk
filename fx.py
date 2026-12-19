@@ -5,6 +5,7 @@ Pairs use OANDA's own spelling, EUR_USD, so nothing in the app mistakes them for
 Currencies trade from Sunday 5 pm to Friday 5 pm New York time.
 """
 import os
+import time
 import re
 import urllib.parse
 from datetime import datetime, timedelta, timezone
@@ -29,6 +30,27 @@ def ready(): return bool(os.environ.get("OANDA_API_TOKEN"))
 
 def headers():
     return {"Authorization": "Bearer " + os.environ.get("OANDA_API_TOKEN", ""), "Accept-Datetime-Format": "UNIX"}
+
+
+LINK = {"ok": 0.0, "tick": 0.0, "rejected": False, "error": ""}      # what the last OANDA calls said: when one worked, the time of the newest quote, whether the token was refused
+
+
+def note_reply(ok, code=0, tick=0.0, error=""):
+    """Remember how an OANDA call went, so the banner can tell a refused token from closed markets."""
+    if ok:
+        LINK["ok"], LINK["rejected"], LINK["error"] = time.time(), False, ""
+        if tick: LINK["tick"] = max(LINK["tick"], tick)
+    elif code in (401, 403): LINK["rejected"], LINK["error"] = True, f"HTTP {code}"
+    else: LINK["error"] = error[:80]
+
+
+def link(now):
+    """The forex banner, split into token problems, closed markets and live prices: {state, text}."""
+    if not ready() or LINK["rejected"]: return {"state": "auth", "text": "OANDA_API_TOKEN missing or rejected"}
+    if not is_open(now): return {"state": "closed", "text": "OANDA connected · FX markets closed until Sunday 5:00 PM ET"} if LINK["ok"] else {"state": "closed", "text": "FX markets closed until Sunday 5:00 PM ET"}
+    if not LINK["tick"] or now - LINK["tick"] > 600:
+        return {"state": "stale", "text": "OANDA: no recent price" + (f" ({LINK['error']})" if LINK["error"] else "") if LINK["ok"] or LINK["error"] else "OANDA: waiting for the first price"}
+    return {"state": "live", "text": f"OANDA live · last tick {max(0, int(now - LINK['tick']))}s ago"}
 
 
 def eastern(t):
@@ -59,7 +81,10 @@ def candles(get_json, sym, granularity="M15", count=None, start=None, end=None):
     if count: q["count"] = count
     if start: q["from"] = f"{start:.0f}"
     if end: q["to"] = f"{end:.0f}"
-    reply = get_json(f"{BASE}/instruments/{sym}/candles?{urllib.parse.urlencode(q)}", None, headers()) or {}
+    try: reply = get_json(f"{BASE}/instruments/{sym}/candles?{urllib.parse.urlencode(q)}", None, headers()) or {}
+    except Exception as e:
+        note_reply(False, getattr(e, "code", 0), error=f"{type(e).__name__}"); raise
+    note_reply(True)
     return [c for c in reply.get("candles") or [] if "bid" in c and "ask" in c]
 
 
@@ -71,6 +96,7 @@ def fetch_market(get_json, sym):
     hist = candles(get_json, sym, "M15", count=200)
     last = (candles(get_json, sym, "S5", count=1) or hist[-1:])[-1]
     done = [c for c in hist if c.get("complete")]
+    note_reply(True, tick=float(last["time"]) + 5)
     return {"symbol": sym, "bid": float(last["bid"]["c"]), "ask": float(last["ask"]["c"]), "time": float(last["time"]) + 5,
             "bars": [(float(c["time"]), mid(c, "c")) for c in done], "vols": [float(c.get("volume") or 0) for c in done],
             "candles": [as_candle(c) for c in hist][-96:]}

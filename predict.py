@@ -1121,7 +1121,7 @@ class Predict:
     def fx_status(self):
         st = self.fx_state()
         live = {a: v[0] for a, pair in fxrule.PAIR.items() if (v := self.fx_view(pair, self.now()))}
-        return {"on": st["on"], "n": st["n"], "max": fxrule.PER_DAY, "stake": fxrule.STAKE, "prices": live, "record": self.rule_record("FX")}
+        return {"on": st["on"], "n": st["n"], "max": fxrule.PER_DAY, "stake": fxrule.STAKE, "prices": live, "link": fx_mod.link(self.now()), "record": self.rule_record("FX")}
 
     def tsa_status(self):
         st, d = self.tsa_state(), self.tsa
