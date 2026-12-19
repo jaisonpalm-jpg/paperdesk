@@ -365,7 +365,13 @@ class Predict:
             first, self.warned = not self.warned, True
         if first: self.log(f"Predictions problem: {what}: {type(e).__name__} {e}", flush=True)
 
-    def start(self):
+    def start(self, warm=None):
+        if warm:
+            def warmup():
+                try: n = self.warm_index(warm); self.log(f"Stock rule warm-up: {n} one-minute points loaded", flush=True)
+                except Exception as e: self.log(f"Predictions problem: stock warm-up: {type(e).__name__} {e}", flush=True)
+            threading.Thread(target=warmup, daemon=True).start()
+
         def quick():
             while True:
                 try: self.quick_tick()
@@ -701,6 +707,20 @@ class Predict:
                 buf.append((got[1], got[0]))
                 del buf[:max(0, len(buf) - 600)]
                 while buf and now - buf[0][0] > quickrule.INDEX_SPAN: buf.pop(0)
+
+    def warm_index(self, bars):
+        """Fill the SPY and QQQ quote history from the last hour of 1-minute bars, so the stock rule is ready right after a deploy instead of waiting an hour.
+        bars(symbol) -> [(time, close), ...]. Live quotes already held are kept; only older points are added. Returns how many points went in."""
+        now, added = self.now(), 0
+        for asset, sym in quickrule.INDEX.items():
+            try: rows = bars(sym) or []
+            except Exception as e: self.log(f"Predictions problem: stock warm-up {sym}: {type(e).__name__} {e}", flush=True); continue
+            rows = sorted((float(t), float(c)) for t, c in rows if c and 0 <= now - float(t) <= quickrule.INDEX_SPAN)
+            with self.lock:
+                buf = self.samples.setdefault(asset, [])
+                older = [r for r in rows if not buf or r[0] < buf[0][0]]
+                buf[:0] = older; added += len(older)
+        return added
 
     def rule_step(self, now):
         st = self.rule_state()

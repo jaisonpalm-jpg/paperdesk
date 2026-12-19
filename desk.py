@@ -186,6 +186,16 @@ def fetch_candles(name, sym=SYMBOL):
     return out
 
 
+def minute_closes(sym):
+    """The last hour and a bit of 1-minute closes for a stock fund as [(time of the close, price)], for warming the stock rule after a deploy. Data only."""
+    if not stock_keys(): return []
+    base, extra, headers, _ = source(sym, 1)
+    start = datetime.fromtimestamp(time.time() - 5400, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    q = urllib.parse.urlencode({"symbols": sym, "timeframe": "1Min", "start": start, "limit": 200, "sort": "asc", **extra})
+    rows = (get_json(f"{base}/bars?{q}", None, headers).get("bars") or {}).get(sym, [])
+    return [(parse_time(x["t"]) + 60, float(x["c"])) for x in rows if x.get("c")]
+
+
 def fetch_bars(sym, start_ts, end_ts):
     """Every 15-minute candle between two times, oldest first, for a replay. Follows Alpaca's pages."""
     if fx.is_fx(sym): return fx.fetch_bars(get_json, sym, start_ts, end_ts)
@@ -1490,7 +1500,7 @@ def main():
     predict = Predict(PredictBook(STORE / "predict.db", alerts.add), get_json, team, candles=lambda sym: fetch_candles("1H", sym), prices=lambda sym: (lambda m: ((m["bid"] + m["ask"]) / 2, m["time"]) if m else None)(next((dk.markets[sym] for dk in desks.values() if sym in dk.markets), None)))
     predict.wxcard = wxcard.Card(STORE / "wxcard.json")
     predict.afd = afd.Discussions(STORE / "afd.json", get_json, team)
-    predict.start()
+    predict.start(warm=minute_closes)
     positioning = Positioning(get_json)
     cats = catalysts.Catalysts(get_json, os.environ, get_raw=get_bytes)
     heat = heatmap.Heat(get_json, lambda: source("SPY", 1)[2] if stock_keys() else None)

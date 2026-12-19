@@ -93,6 +93,15 @@ class IndexTests(RigBase, unittest.TestCase):
         self.assertEqual(self.p.snapshot()["stocks"]["note"]["reasons"].get("done"), 1)
         self.assertIn("K:KXINXHUD-26DEC141115", [m["id"] for m in s["quick"]]); self.assertEqual(s["stocks"]["max"], quickrule.INDEX_PER_DAY)
 
+    def test_a_warm_up_from_one_minute_bars_gives_a_start_of_hour_quote_and_keeps_live_quotes(self):
+        bars = lambda sym: [(NOW - 3600 + 60 * i, 600.0 * (1 + 0.0002 * (1 if i % 2 else -1))) for i in range(61)] + [(NOW - 99999, 1.0)]   # an hour of minutes, and one far too old
+        self.t[0] = NOW; self.spy[0] = (600.0, NOW); self.p.sample(NOW)                       # a live quote already held
+        added = self.p.warm_index(bars)
+        buf = self.p.samples["S&P 500"]; self.assertEqual(added, 60 + 61)                       # SPY: 60 points older than the live quote; QQQ has none live, so all 61; the far too old one is dropped
+        self.assertEqual(buf[-1], (NOW, 600.0)); self.assertEqual(buf, sorted(buf)); self.assertTrue(all(NOW - t <= quickrule.INDEX_SPAN for t, _ in buf))
+        self.assertIsNotNone(quickrule.per_second_vol(buf))                                    # enough to measure the move
+        self.assertEqual(self.p.warm_index(lambda s: (_ for _ in ()).throw(RuntimeError("down"))), 0)   # a data failure leaves things as they were
+
     def test_no_bet_without_a_quote_from_the_start_of_the_hour_or_with_stale_quotes(self):
         self.t[0] = NOW; self.spy[0] = (600.0, NOW); self.p.sample(NOW)       # a single fresh quote, none from an hour earlier
         self.rows["KXINXHUD"] = [hud("KXINXHUD-26DEC141115", NOW + 900, 6900.0, 0.2, 0.25)]
@@ -231,3 +240,21 @@ class EconomyTests(RigBase, unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MinuteClosesTests(unittest.TestCase):
+    def test_closes_are_stamped_at_the_end_of_each_minute_and_need_keys(self):
+        import desk
+        old, keys, gj = dict(os.environ), desk.stock_keys, desk.get_json
+        try:
+            desk.stock_keys = lambda: False
+            self.assertEqual(desk.minute_closes("SPY"), [])                               # no data keys: nothing, no error
+            desk.stock_keys = lambda: True; os.environ["APCA_API_KEY_ID"] = os.environ["APCA_API_SECRET_KEY"] = "k"
+            seen = []
+            def fake(url, body=None, headers=None): seen.append(url); return {"bars": {"SPY": [{"t": "2026-12-14T15:00:00Z", "c": 601.5}, {"t": "2026-12-14T15:01:00Z", "c": 601.7}]}}
+            desk.get_json = fake
+            out = desk.minute_closes("SPY")
+            self.assertEqual([c for _, c in out], [601.5, 601.7]); self.assertEqual(out[1][0] - out[0][0], 60)
+            self.assertIn("timeframe=1Min", seen[0]); self.assertIn("feed=iex", seen[0])
+        finally:
+            desk.stock_keys, desk.get_json = keys, gj; os.environ.clear(); os.environ.update(old)
