@@ -1,5 +1,5 @@
 """Paper trading desk. Real BTC prices, simulated money. No broker, no real orders."""
-import hashlib, hmac, inspect, json, math, os, re, sqlite3, threading, time, urllib.error, urllib.parse, urllib.request
+import gzip, hashlib, hmac, inspect, json, math, os, re, sqlite3, threading, time, urllib.error, urllib.parse, urllib.request
 from http.cookies import SimpleCookie
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -92,7 +92,9 @@ def get_json(url, body=None, headers=None):
     req = urllib.request.Request(url, data=json.dumps(body).encode() if body else None,
                                  headers={"User-Agent": "paperdesk", "Content-Type": "application/json", **(headers or {})})
     with urllib.request.urlopen(req, timeout=30) as r:
-        return json.load(r)
+        raw = r.read()
+        if (r.headers.get("Content-Encoding") or "").lower() == "gzip": raw = gzip.decompress(raw)      # some services (Visual Crossing) insist on a gzip reply
+        return json.loads(raw)
 
 
 def get_bytes(url, headers=None):

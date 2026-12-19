@@ -125,7 +125,7 @@ class CityTemp:
                  base.rsplit("/today", 1)[0] + "?" + urllib.parse.urlencode({"unitGroup": "us", "contentType": "json"})]
         for i, url in enumerate(tries):
             try:
-                day = (self.get_json(url, None, {"User-Agent": UA}).get("days") or [{}])[0]
+                day = (self.get_json(url, None, {"User-Agent": UA, "Accept-Encoding": "gzip"}).get("days") or [{}])[0]
                 high = float(day["tempmax"]); date = str(day["datetime"])[:10]
                 if not -60 < high < 140: raise ValueError(f"odd high {high}")
                 self.vc, self.vc_at, self.vc_wait, self.vc_error = (date, high), now, VC_RETRY, ""

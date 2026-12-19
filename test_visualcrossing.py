@@ -45,6 +45,30 @@ class VisualCrossingTests(unittest.TestCase):
         self.assertFalse(r.refresh_vc(NOW + weather.VC_RETRY + 1))                                   # waits the longer time now
 
 
+class GzipTests(unittest.TestCase):
+    def test_the_request_asks_for_gzip_and_the_fetcher_unpacks_it(self):
+        import gzip, json, threading, http.server, desk
+        seen = {}
+        class H(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                seen["enc"] = self.headers.get("Accept-Encoding"); body = gzip.compress(json.dumps({"days": [{"datetime": "2026-12-13", "tempmax": 44.0}]}).encode())
+                self.send_response(200); self.send_header("Content-Encoding", "gzip"); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+            def log_message(self, *a): pass
+        srv = http.server.HTTPServer(("127.0.0.1", 0), H); threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            got = desk.get_json(f"http://127.0.0.1:{srv.server_port}/x", None, {"Accept-Encoding": "gzip"})
+        finally:
+            srv.shutdown(); srv.server_close()
+        self.assertEqual(seen["enc"], "gzip"); self.assertEqual(got["days"][0]["tempmax"], 44.0)
+
+    def test_visual_crossing_requests_carry_the_gzip_header(self):
+        heads = []
+        def get(url, body=None, headers=None):
+            if "visualcrossing" in url: heads.append(headers); return {"days": [{"datetime": "2026-12-13", "tempmax": 44.0}]}
+            return api({14: 43}, [(13, 42)])(url, body, headers)
+        weather.NYTemp(get).refresh_vc(NOW); self.assertEqual(heads[0].get("Accept-Encoding"), "gzip")
+
+
 class SpreadTests(unittest.TestCase):
     def test_sources_too_far_apart_means_no_bet_before_any_price_is_looked_at(self):
         mk = lambda vc: weather.NYTemp(with_vc(api({14: 43, 15: 44, 16: 42}, [(9, 38), (13, 42)]), vc))
