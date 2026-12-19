@@ -2,7 +2,9 @@
 recent speed of the live price, ends above the strike. It only ever makes paper bets, and its record is kept apart so it can be judged."""
 import math
 
-MIN_PRICE = 0.10   # the cheapest side the rule will pay for: long shots below this lose more often than their price says
+import guard
+
+MIN_PRICE = 0.20   # the cheapest side the rule will pay for: long shots below this lose more often than their price says
 STAKE = 25.0          # dollars per bet
 MIN_EDGE = 0.07       # the rule's chance must beat what you pay by this much, after the paper fee
 MAX_EDGE = 0.15       # an edge bigger than this is skipped: in the record such bets won far less often than the rule said
@@ -43,7 +45,7 @@ def fair_yes(price, strike, left, vol):
     return cdf(math.log(price / strike) / (vol * math.sqrt(left)))
 
 
-def decide(m, price, samples, now, fee, p=None, skipped=None, why=None):
+def decide(m, price, samples, now, fee, p=None, skipped=None, why=None, info=None):
     """Returns (side, fair chance of yes, edge) or None. m is one quick market; price is the live price of its coin.
     A bet passed over only because its edge is over max_edge is appended to skipped, if given, as (side, fair, edge, price paid).
     When why is given, the reason for passing is put in it: why["reason"] is time, vol, gap, price, edge or maxedge (and why["edge"] the best edge seen)."""
@@ -55,12 +57,15 @@ def decide(m, price, samples, now, fee, p=None, skipped=None, why=None):
     if not vol: why["reason"] = "vol"; return None
     fair = fair_yes(price, m["strike"], left, vol * p.get("vol_scale", 1.0))
     if fair is None or abs(fair - m["yes"]) > p.get("max_gap", MAX_GAP): why["reason"] = "gap"; return None
+    raw = fair
+    fair = guard.shrink(raw, m["yes"], p.get("model_weight", guard.MODEL_WEIGHT))        # lean toward the market: big disagreements with it have been mostly the rule's own error
+    if info is not None: info.update(p_model=round(raw, 4), p_adj=round(fair, 4), p_market=round(m["yes"], 4))
     yes_cost, no_cost = m["ask"] / (1 - fee), (1 - m["bid"]) / (1 - fee)    # what a dollar of payout really costs after the fee
     ey, en = fair - yes_cost, (1 - fair) - no_cost
     side, edge = ("YES", ey) if ey >= en else ("NO", en)
     paid = m["ask"] if side == "YES" else 1 - m["bid"]
     why["edge"] = edge
-    if paid < p.get("min_price", MIN_PRICE): why["reason"] = "price"; return None                    # cheap long shots win far less often than their price implies
+    if not guard.price_ok(paid, {"min_price": p.get("min_price", MIN_PRICE), "max_price": p.get("max_price", guard.MAX_PRICE)}): why["reason"] = "price"; return None   # cheap long shots win far less often than their price implies; at the top the fee eats the room
     if edge < p.get("min_edge", MIN_EDGE): why["reason"] = "edge"; return None
     if edge > p.get("max_edge", 1.0):
         why["reason"] = "maxedge"

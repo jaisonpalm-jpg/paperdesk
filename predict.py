@@ -15,6 +15,7 @@ import kalshi
 import quickrule
 import tsa
 import fxrule
+import guard
 import fx as fx_mod
 import tuning
 import weather
@@ -34,8 +35,8 @@ QSTALE = 60          # short Kalshi markets: odds older than this cannot be trad
 QSTALE_BY = {"crypto": 60, "stocks": 60, "temp": 150, "economy": 600, "weekly": 3600, "forex": 300}      # the same, by kind of market: slower markets are refreshed less often
 QEVERY_BY = {"crypto": 0, "stocks": 0, "temp": 45, "economy": 120, "weekly": 900, "forex": 60}         # seconds between refreshes of each kind (0: every round, which is every QEVERY seconds)
 QEVERY = 15         # seconds between rounds of the short-market loop
-PREFIX_OF = {"crypto": "Rule", "weather": "Weather", "stocks": "Index", "tsa": "TSA:"}   # how each rule's bets are labelled
-NAME_OF = {"crypto": "Crypto rule", "weather": "Temperature rule", "stocks": "Stock rule", "tsa": "TSA rule"}
+PREFIX_OF = {"crypto": "Rule", "weather": "Weather", "stocks": "Index", "tsa": "TSA:", "fx": "FX:"}   # how each rule's bets are labelled
+NAME_OF = {"crypto": "Crypto rule", "weather": "Temperature rule", "stocks": "Stock rule", "tsa": "TSA rule", "fx": "Forex rule"}
 QMIN_LEFT = 90      # a short market is closed to new bets this many seconds before it ends
 STALE = 600         # odds older than this cannot be traded on
 EVERY = 90          # seconds between refreshes
@@ -197,7 +198,7 @@ class Book:
         return r[0]
 
     # --- betting ---
-    def buy(self, m, side, stake, now, fresh=True, why="Your bet"):
+    def buy(self, m, side, stake, now, fresh=True, why="Your bet", fill=None):
         """The risk gate and the fill, in one place. Returns {error, verdict, price, shares, stake, id}."""
         stake = fnum(stake)
         if side not in ("YES", "NO"): return block("pick YES or NO.")
@@ -210,7 +211,7 @@ class Book:
             if not quick and (m["volume24h"] < lim["min_volume"] or m["liquidity"] < lim["min_liquidity"]): return block("too little trading in this market.")
             if quick and m["end"] is not None and m["end"] - now < QMIN_LEFT: return block("this market is about to close.")
             if not quick and m["end"] is not None and m["end"] - now < lim["min_hours"] * 3600: return block("this market closes within the hour.")
-            price = entry_price(m, side)
+            price = clip(fill["price"]) if fill and fill.get("price") else entry_price(m, side)     # a fill from the real order book, else the quoted ask
             if not lim["min_price"] <= price <= lim["max_price"]: return block("the price is too close to 0 or 1.")
             if stake > lim["max_stake"]: return block("over the max stake.")
             if stake > self.get("cash", 0): return block("not enough cash.")
@@ -291,6 +292,7 @@ class Predict:
         self.qgroups, self.qat = {}, {}
         self.qreport, self.qwarned = {}, {}   # per Kalshi series: (sent, kept, error); when each was last logged
         self.veto_cache, self.veto_at, self.edge_at = {}, 0, 0
+        self.bookwait, self.guard_skips, self.infos = {}, {}, {}      # per market: when to look at its book again; what the book guard skipped; what each rule formula said
         self.pos = None   # a positioning.Positioning, set by main(); read only
         self.tsa = None   # a tsa.TsaData, set by main()
         self.fx_bars = None   # fx_bars(pair) -> recent 15-minute closes from the forex desk, set by main()
@@ -744,7 +746,7 @@ class Predict:
             buf = samples[m["asset"]]
             if not buf: continue
             over = []
-            call = quickrule.decide(m, buf[-1][1], buf, now, QFEE, params, over)
+            call = quickrule.decide(m, buf[-1][1], buf, now, QFEE, params, over, info=self.infos.setdefault(m["id"], {}))
             if over:   # passed over by the edge cap: remembered so its result shows whether the cap pays
                 side, fair, edge, paid = over[0]
                 log = self.book.get("edgeskips", [])
@@ -759,10 +761,11 @@ class Predict:
             side, fair, edge = call
             if self.veto_check(m, side, m["ask"] if side == "YES" else 1 - m["bid"], "crypto", now): st["seen"].append(m["id"]); continue
             stake, tag = self.stake_for("Rule:", quickrule.STAKE, side, fair)
-            r = self.book.buy(m, side, stake, now, True, f"Rule: {fair:.0%} chance of yes by price speed vs {m['yes']:.0%} in the market" + tag)
+            r = self.rule_buy(m, side, stake, now, f"Rule: {fair:.0%} chance of yes by price speed vs {m['yes']:.0%} in the market" + tag, params, fair, edge, "Rule", self.infos.pop(m["id"], None))
+            if r.get("skip"): continue
             st["seen"].append(m["id"])
             if r.get("verdict") == "Filled on paper":
-                st["n"] += 1; placed += 1; per[ev] = per.get(ev, 0) + 1; st["events"] = [*(st.get("events") or [])[-60:], ev]; self.detail(r["id"], side, fair, edge, m["end"] - now)
+                st["n"] += 1; placed += 1; per[ev] = per.get(ev, 0) + 1; st["events"] = [*(st.get("events") or [])[-60:], ev]
         self.book.put("rule", st)
         return placed
 
@@ -817,9 +820,44 @@ class Predict:
         mult, note = tuning.earned_size(self.rule_rows(prefix), fair if side == "YES" else 1 - fair)
         return base * mult, (f" · size x{mult} earned: {note}" if mult > 1 else "")
 
-    def detail(self, bet_id, side, fair, edge, left):
+    def book_fill(self, m, side, stake, params, now, label):
+        """Look at the real Kalshi order book before a rule bets. Returns (fill or None, skip reason, details to log).
+        Skips a wide spread or a book too thin near the best ask for the stake; otherwise the paper fill is the average price over the levels the stake would take.
+        If the book cannot be read the bet falls back to the quoted prices and says so in its log, so a data outage does not silently stop a rule."""
+        mx = params.get("max_book_spread", guard.MAX_BOOK_SPREAD)
+        if now < self.bookwait.get(m["id"], 0): return None, "wait", {}
+        counts = self.guard_skips.setdefault(label, {})
+        try:
+            book = guard.parse_book(self.get_json(f"{kalshi.BASE}/{m['id'].removeprefix(kalshi.PREFIX)}/orderbook"))
+            if book is None: raise ValueError("not an order book")
+        except Exception:
+            sp = round(m["ask"] - m["bid"], 4)
+            if sp > mx + 1e-9: counts["spread"] = counts.get("spread", 0) + 1; self.bookwait[m["id"]] = now + 60; return None, "spread", {}
+            counts["feed"] = counts.get("feed", 0) + 1
+            return None, "", {"spread_at_entry": sp, "book_depth_usd": None, "book_src": "feed"}
+        a = guard.assess(book, side, stake, mx)
+        if not a["ok"]:
+            counts[a["reason"]] = counts.get(a["reason"], 0) + 1; self.bookwait[m["id"]] = now + 60
+            return None, a["reason"], {}
+        return {"price": a["price"]}, "", {"spread_at_entry": a["spread"], "book_depth_usd": a["depth_usd"], "book_src": "book"}
+
+    def rule_buy(self, m, side, stake, now, why, params, fair, edge, label, pinfo=None):
+        """One rule bet through the order-book guard: returns the buy result, or {"skip": reason} when the book said no.
+        fair is the chance of YES; pinfo holds what the rule's formula said before and after leaning toward the market."""
+        fill, skip, extra = self.book_fill(m, side, stake, params, now, label)
+        if skip: return {"skip": skip}
+        r = self.book.buy(m, side, stake, now, True, why, fill=fill)
+        if r.get("verdict") == "Filled on paper":
+            pi, ex = pinfo or {}, dict(extra)
+            yes_model = pi.get("p_model_hi") if side == "NO" and pi.get("p_model_hi") is not None else pi.get("p_model")
+            if yes_model is not None: ex["p_model"] = round(yes_model if side == "YES" else 1 - yes_model, 4)
+            if pi.get("p_market") is not None: ex["p_market"] = round(pi["p_market"] if side == "YES" else 1 - pi["p_market"], 4)
+            self.detail(r["id"], side, fair, edge, m["end"] - now, **ex)
+        return r
+
+    def detail(self, bet_id, side, fair, edge, left, **extra):
         log = self.book.get("rulelog", {})
-        log[str(bet_id)] = {"fair": round(fair if side == "YES" else 1 - fair, 4), "edge": round(edge, 4), "left": int(left)}
+        log[str(bet_id)] = {"fair": round(fair if side == "YES" else 1 - fair, 4), "p_adj": round(fair if side == "YES" else 1 - fair, 4), "edge": round(edge, 4), "left": int(left), **extra}
         if len(log) > 800:
             for k in sorted(log, key=int)[:len(log) - 800]: del log[k]
         self.book.put("rulelog", log)
@@ -942,17 +980,18 @@ class Predict:
             tries = []                                           # every range that qualifies, best edge first: the one bet goes on the strongest
             for m in temps:
                 if (m.get("city") or "NYC") != key or m["id"] in held or m["id"] in st["seen"]: continue
-                call = weather.decide(m, exp, QFEE, params)
+                call = weather.decide(m, exp, QFEE, params, info=self.infos.setdefault(m["id"], {}))
                 if call: tries.append((call[2], m, call))
             for _, m, call in sorted(tries, key=lambda x: -x[0]):
                 if len(mine) + placed >= weather.MAX_OPEN or st["n"] >= weather.PER_DAY: break
                 side, fair, edge = call
                 if self.afd and params.get("veto", 1.0) >= 0.5 and self.afd.check(key, m, side, exp["mu"], now): continue
                 stake, tag = self.stake_for("Weather:", weather.STAKE, side, fair)
-                r = self.book.buy(m, side, stake, now, True, f"Weather: {weather.CITIES[key]['name']} {weather.high_words(exp)} gives {fair:.0%} for this range vs {m['yes']:.0%} in the market" + (f" (blended with {exp['ens']['n']} forecast-model runs)" if exp.get("ens") else "") + (f"; Visual Crossing says {exp['vc']['high']:.0f}°F" if exp.get("vc") else "") + (f"; running {exp['running']:+.1f}°F vs the forecast right now" if exp.get("running") else "") + tag)
+                r = self.rule_buy(m, side, stake, now, f"Weather: {weather.CITIES[key]['name']} {weather.high_words(exp)} gives {fair:.0%} for this range vs {m['yes']:.0%} in the market" + (f" (blended with {exp['ens']['n']} forecast-model runs)" if exp.get("ens") else "") + (f"; Visual Crossing says {exp['vc']['high']:.0f}°F" if exp.get("vc") else "") + (f"; running {exp['running']:+.1f}°F vs the forecast right now" if exp.get("running") else "") + tag, params, fair, edge, "Weather", self.infos.pop(m["id"], None))
+                if r.get("skip"): continue
                 st["seen"].append(m["id"])
                 if r.get("verdict") == "Filled on paper":
-                    st["n"] += 1; placed += 1; self.detail(r["id"], side, fair, edge, m["end"] - now)
+                    st["n"] += 1; placed += 1
                     st["days"] = [*(st.get("days") or [])[-40:], f"{key}|{exp['date']}"]
                     break
         self.wx_last = last
@@ -1011,7 +1050,7 @@ class Predict:
             level = m["strike"] * buf[-1][1] / ref[1]
             if abs(math.log(level / m["strike"])) > 0.02: why_not("badlevel"); continue       # a move this big in an hour is more likely a bad quote
             why = {}
-            call = quickrule.decide(m, level, buf, now, QFEE, params, why=why)
+            call = quickrule.decide(m, level, buf, now, QFEE, params, why=why, info=self.infos.setdefault(m["id"], {}))
             if not call:
                 why_not(why.get("reason", "other"))
                 if why.get("reason") == "edge" and (best is None or why["edge"] > best): best = why["edge"]
@@ -1019,9 +1058,10 @@ class Predict:
             side, fair, edge = call
             if self.veto_check(m, side, m["ask"] if side == "YES" else 1 - m["bid"], "stocks", now): st["seen"].append(m["id"]); why_not("veto"); continue
             stake, tag = self.stake_for("Index:", quickrule.INDEX_STAKE, side, fair)
-            r = self.book.buy(m, side, stake, now, True, f"Index: {fair:.0%} chance of yes from the {m['asset']} fund's moves vs {m['yes']:.0%} in the market" + tag)
+            r = self.rule_buy(m, side, stake, now, f"Index: {fair:.0%} chance of yes from the {m['asset']} fund's moves vs {m['yes']:.0%} in the market" + tag, params, fair, edge, "Index", self.infos.pop(m["id"], None))
+            if r.get("skip"): why_not("book" + r["skip"]); continue
             st["seen"].append(m["id"])
-            if r.get("verdict") == "Filled on paper": st["n"] += 1; placed += 1; why_not("bet"); self.detail(r["id"], side, fair, edge, m["end"] - now)
+            if r.get("verdict") == "Filled on paper": st["n"] += 1; placed += 1; why_not("bet")
         say(state="checked", markets=len(quick), reasons=reasons, best=best, need=params.get("min_edge", quickrule.MIN_EDGE), samples={k: len(samples.get(k) or []) for k in quickrule.INDEX})
         self.book.put("idx", st)
         return placed
@@ -1047,7 +1087,8 @@ class Predict:
         opened = self.book.bets("open")
         mine, held, placed = [b for b in opened if str(b.get("why", "")).startswith("TSA:")], {b["market"] for b in opened}, 0
         reasons, info, best, skipped = {}, {}, None, 0
-        cap = int(self.params("tsa").get("max_bets_per_event", 1))
+        tparams = self.params("tsa")
+        cap = int(tparams.get("max_bets_per_event", 1))
         week_of = lambda mid, end: str(tsa.week_end(mid) or end)           # the strikes of one week all ride on the same weekly average
         per = {}
         for b in mine: wk = week_of(b["market"], b["end"]); per[wk] = per.get(wk, 0) + 1
@@ -1058,7 +1099,7 @@ class Predict:
             if st["n"] >= tsa.PER_DAY: break
             if m["id"] in held or m["id"] in st["seen"]: skipped += 1; continue
             why = {}
-            call = tsa.decide(m, self.tsa.counts, QFEE, cal=self.tsa.cal, why=why)
+            call = tsa.decide(m, self.tsa.counts, QFEE, params=tparams, cal=self.tsa.cal, why=why, info=self.infos.setdefault(m["id"], {}))
             if not call:
                 r = why.get("reason", "other"); reasons[r] = reasons.get(r, 0) + 1
                 if not info and "known" in why: info = {k: why[k] for k in ("end", "known", "need", "next", "holiday") if k in why}
@@ -1070,10 +1111,12 @@ class Predict:
             wk = week_of(m["id"], m["end"])
             if per.get(wk, 0) >= cap: reasons["sameweek"] = reasons.get("sameweek", 0) + 1; continue
             side, fair, edge, known = call
-            stake, tag = self.stake_for("TSA:", tsa.STAKE, side, fair)
-            r = self.book.buy(m, side, stake, now, True, f"TSA: {known} of 7 days published; {fair:.0%} chance of {side.lower()} in both readings of which days count, vs {m['yes']:.0%} yes in the market" + tag)
+            fair_yes = fair if side == "YES" else 1 - fair                      # this rule hands back the chance of the side it takes; the log and the sizing want the chance of yes
+            stake, tag = self.stake_for("TSA:", tsa.STAKE, side, fair_yes)
+            r = self.rule_buy(m, side, stake, now, f"TSA: {known} of 7 days published; {fair:.0%} chance of {side.lower()} in both readings of which days count, vs {m['yes']:.0%} yes in the market" + tag, tparams, fair_yes, edge, "TSA:", self.infos.pop(m["id"], None))
+            if r.get("skip"): reasons["book" + r["skip"]] = reasons.get("book" + r["skip"], 0) + 1; continue
             st["seen"].append(m["id"])
-            if r.get("verdict") == "Filled on paper": st["n"] += 1; placed += 1; per[wk] = per.get(wk, 0) + 1; self.detail(r["id"], side, fair, edge, m["end"] - now)
+            if r.get("verdict") == "Filled on paper": st["n"] += 1; placed += 1; per[wk] = per.get(wk, 0) + 1
         if not (getattr(self, "tsa_note", None) or {}).get("at") == now or placed:
             say(state="checked", markets=len(quick), skipped=skipped, placed=placed, reasons=reasons, best=best, **info)
         self.book.put("tsarule", st)
@@ -1098,7 +1141,9 @@ class Predict:
 
     def fx_step(self, now):
         st = self.fx_state()
+        if st["on"] and self.check_pause("fx", "fxrule", "FX:", st, now): return 0
         if not st["on"] or st["n"] >= fxrule.PER_DAY: return 0
+        params = self.params("fx")
         with self.lock: quick = [m for m in self.qfeed if m.get("group") == "forex"]
         if not quick or now - self.qat.get("forex", 0) > QSTALE_BY["forex"]: return 0
         opened = self.book.bets("open")
@@ -1108,20 +1153,21 @@ class Predict:
             if m["id"] in held or m["id"] in st["seen"]: continue
             view = self.fx_view(fxrule.PAIR.get(m.get("asset"), ""), now)
             if not view: continue
-            call = fxrule.decide(m, view[0], view[1], now, QFEE)
+            call = fxrule.decide(m, view[0], view[1], now, QFEE, params, info=self.infos.setdefault(m["id"], {}))
             if not call: continue
             side, fair, edge = call
             stake, tag = self.stake_for("FX:", fxrule.STAKE, side, fair)
-            r = self.book.buy(m, side, stake, now, True, f"FX: {m['asset']} at {view[0]:g}; its recent movement gives {fair:.0%} for this, vs {m['yes']:.0%} in the market" + tag)
+            r = self.rule_buy(m, side, stake, now, f"FX: {m['asset']} at {view[0]:g}; its recent movement gives {fair:.0%} for this, vs {m['yes']:.0%} in the market" + tag, params, fair, edge, "FX:", self.infos.pop(m["id"], None))
+            if r.get("skip"): continue
             st["seen"].append(m["id"])
-            if r.get("verdict") == "Filled on paper": st["n"] += 1; placed += 1; self.detail(r["id"], side, fair, edge, m["end"] - now)
+            if r.get("verdict") == "Filled on paper": st["n"] += 1; placed += 1
         self.book.put("fxrule", st)
         return placed
 
     def fx_status(self):
         st = self.fx_state()
         live = {a: v[0] for a, pair in fxrule.PAIR.items() if (v := self.fx_view(pair, self.now()))}
-        return {"on": st["on"], "n": st["n"], "max": fxrule.PER_DAY, "stake": fxrule.STAKE, "prices": live, "link": fx_mod.link(self.now()), "record": self.rule_record("FX")}
+        return {"on": st["on"], "n": st["n"], "max": fxrule.PER_DAY, "stake": fxrule.STAKE, "prices": live, "link": fx_mod.link(self.now()), "record": self.rule_record("FX"), **self.tuning_view("fx", st)}
 
     def tsa_status(self):
         st, d = self.tsa_state(), self.tsa
@@ -1183,7 +1229,7 @@ class Predict:
 
     # --- the trade log, for download ---
     TRADE_RULES = {"crypto": "Crypto rule", "temperature": "Temperature rule", "stock": "Stock rule", "forex": "Forex rule", "tsa": "TSA rule"}
-    TRADE_FIELDS = ("id", "rule", "ticker", "question", "side", "entry_price", "stake", "model_prob", "edge_after_fee", "fee", "placed_at", "settled_at", "outcome", "pnl")
+    TRADE_FIELDS = ("id", "rule", "ticker", "question", "side", "entry_price", "stake", "model_prob", "edge_after_fee", "fee", "placed_at", "settled_at", "outcome", "pnl", "p_model", "p_adj", "p_market", "spread_at_entry", "book_depth_usd")
 
     def trades(self, rule="all"):
         """Every open and settled bet, oldest first, one flat row each. model_prob is the rule's own chance that the side it bought wins; times are New York time with the offset."""
@@ -1203,7 +1249,9 @@ class Predict:
             out.append({"id": b["id"], "rule": name, "ticker": b["market"].removeprefix(kalshi.PREFIX) if quick else b["market"], "question": b["question"], "side": b["side"],
                         "entry_price": round(b["entry"], 4) if b["entry"] is not None else "", "stake": round(b["cost"], 2), "model_prob": d.get("fair", ""), "edge_after_fee": d.get("edge", ""),
                         "fee": round(b["cost"] * (QFEE if quick else FEE), 2), "placed_at": et(b["opened"]), "settled_at": et(b["closed"]) if done else "",
-                        "outcome": b["status"], "pnl": round((b["payout"] or 0) - b["cost"], 2) if done else ""})
+                        "outcome": b["status"], "pnl": round((b["payout"] or 0) - b["cost"], 2) if done else "",
+                        "p_model": d.get("p_model", ""), "p_adj": d.get("p_adj", d.get("fair", "")), "p_market": d.get("p_market", ""),
+                        "spread_at_entry": d.get("spread_at_entry", ""), "book_depth_usd": "" if d.get("book_depth_usd") is None else d.get("book_depth_usd")})
         return out
 
     # --- what the page shows ---
@@ -1230,7 +1278,7 @@ class Predict:
                 "markets": [{**m, "est": ests.get(m["id"]), "held": held.get(m["id"])} for m in feed],
                 "quick": [{**m, "held": held.get(m["id"]), "est": ests.get(m["id"]) if m.get("group") == "economy" else None} for m in quick],
                 "quick_fresh": all(now - self.qat.get(g, quick_at) <= QSTALE_BY.get(g, QSTALE) for g in ({m.get("group", "crypto") for m in quick} or {"crypto"})), "quick_error": qerror, "now": now,
-                "record": self.record(), "limits": LIMITS, "fee": FEE, "qfee": QFEE, "rule": self.rule_status(), "weather": self.weather_status(), "stocks": self.index_status(), "tsa": self.tsa_status(), "fx": self.fx_status(), "veto": self.veto_status(), "edgecap": self.edge_status(), "pos": self.pos.view() if self.pos else None, "qfresh": {g: now - self.qat.get(g, 0) <= QSTALE_BY[g] for g in QSTALE_BY}, "scan": {k: v for k, v in self.scan_state().items() if k in ("on", "last", "n", "found")} | {"max": SCAN_DAY}, "team_ready": bool(t and t.configured() and t.is_on("lead"))}
+                "record": self.record(), "limits": LIMITS, "fee": FEE, "qfee": QFEE, "rule": self.rule_status(), "weather": self.weather_status(), "stocks": self.index_status(), "tsa": self.tsa_status(), "fx": self.fx_status(), "guards": {k: dict(v) for k, v in self.guard_skips.items()}, "veto": self.veto_status(), "edgecap": self.edge_status(), "pos": self.pos.view() if self.pos else None, "qfresh": {g: now - self.qat.get(g, 0) <= QSTALE_BY[g] for g in QSTALE_BY}, "scan": {k: v for k, v in self.scan_state().items() if k in ("on", "last", "n", "found")} | {"max": SCAN_DAY}, "team_ready": bool(t and t.configured() and t.is_on("lead"))}
 
     def act(self, body):
         now, a = self.now(), body.get("a")

@@ -3,6 +3,8 @@ Each market settles on one named station's maximum for the day, a whole number o
 import math
 import time
 import urllib.parse
+
+import guard
 from datetime import datetime, timedelta, timezone
 
 # key -> Kalshi series, the station it settles on, where to ask for the forecast, and the plain-time offset from UTC (hours) and whether the city uses daylight time
@@ -291,7 +293,7 @@ class NYTemp(CityTemp):
         super().__init__(get_json, now, "NYC")
 
 
-MIN_PRICE = 0.10
+MIN_PRICE = 0.20
 STAKE, MIN_EDGE, MAX_GAP, PER_DAY, MAX_OPEN = 25.0, 0.08, 0.35, 12, 10
 MAX_SPREAD = 3.0    # °F: when the sources' own published highs differ by more than this, nobody is sure what the day will do, so no bet
 
@@ -299,14 +301,14 @@ MAX_SPREAD = 3.0    # °F: when the sources' own published highs differ by more 
 BLEND = 0.5     # share of the market's own price mixed into the rule's chance before it looks for an edge
 
 
-def decide(m, exp, fee, p=None):
+def decide(m, exp, fee, p=None, info=None):
     """(side, fair chance of yes, edge) for one temperature market, or None. exp comes from NYTemp.expected().
     Every source loaded (the Weather Service curve, the forecast-model runs, Visual Crossing) must show an edge on the same side,
     and at least two are needed."""
     if not exp or not m.get("range"): return None
     p = p or {}
     if exp.get("spread", 0.0) > p.get("max_spread", MAX_SPREAD): return None     # the sources disagree about the day itself: check that before looking at any price
-    call = decide_one(m, exp, exp["dist"], fee, p)
+    call = decide_one(m, exp, exp["dist"], fee, p, info)
     if not call: return None
     if p.get("agree", 1) >= 0.5:
         parts = exp.get("parts")
@@ -317,14 +319,15 @@ def decide(m, exp, fee, p=None):
     return call
 
 
-def decide_one(m, exp, dist, fee, p):
+def decide_one(m, exp, dist, fee, p, info=None):
     lo, hi, day = m["range"]
     if day != exp["date"]: return None                       # only today's high: tomorrow's forecast is too loose to trade
     raw = bucket_prob(dist, lo, hi)
     if abs(raw - m["yes"]) > p.get("max_gap", MAX_GAP): return None            # this far apart is more likely a mistake than a bargain
     b = p.get("blend", BLEND)
     fair = (1 - b) * raw + b * m["yes"]                      # lean toward the market: a real mispricing survives this, a model error mostly does not
+    if info is not None: info.update(p_model=round(raw, 4), p_adj=round(fair, 4), p_market=round(m["yes"], 4))
     ey, en = fair - m["ask"] / (1 - fee), (1 - fair) - (1 - m["bid"]) / (1 - fee)
     side, edge = ("YES", ey) if ey >= en else ("NO", en)
-    if (m["ask"] if side == "YES" else 1 - m["bid"]) < p.get("min_price", MIN_PRICE): return None      # cheap long shots lose more often than their price says
+    if not guard.price_ok(m["ask"] if side == "YES" else 1 - m["bid"], {"min_price": p.get("min_price", MIN_PRICE), "max_price": p.get("max_price", guard.MAX_PRICE)}): return None      # cheap long shots lose more often than their price says; at the top the fee eats the room
     return (side, fair, edge) if edge >= p.get("min_edge", MIN_EDGE) else None

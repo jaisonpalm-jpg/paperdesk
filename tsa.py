@@ -18,13 +18,15 @@ Plain code, no AI, paper money only.
 import math
 import re
 import statistics
+
+import guard
 from datetime import date, datetime, timedelta, timezone
 
 URL = "https://www.tsa.gov/travel/passenger-volumes"
 EVERY, YEAR_EVERY = 2 * 3600, 24 * 3600
 DAY_ERR, GROWTH_ERR = 0.045, 0.02      # how far one estimated day, and the growth factor, tend to miss
 STAKE, PER_DAY, MAX_OPEN = 25, 4, 4
-MIN_EDGE, MIN_PRICE = 0.08, 0.10
+MIN_EDGE, MIN_PRICE = 0.08, 0.20
 BLEND = 0.5
 ROW = re.compile(r"<td[^>]*>\s*(\d{1,2})/(\d{1,2})/(\d{4})\s*</td>\s*<td[^>]*>\s*([\d,]+)\s*</td>", re.I)
 MONTHS = {m: i + 1 for i, m in enumerate("JAN FEB MAR APR MAY JUN JUL AUG SEP OCT NOV DEC".split())}
@@ -196,7 +198,7 @@ def is_holiday_week(end):
     return any(holiday_of(end - timedelta(days=i)) for i in range(7))
 
 
-def decide(m, counts, fee, params=None, cal=None, why=None):
+def decide(m, counts, fee, params=None, cal=None, why=None, info=None):
     """(side, fair, edge, note) when both readings beat the price by MIN_EDGE after the fee, else None.
     With a backtest (cal): no bet before its fewest reliable published days, none at all if no number of days was reliable,
     and none in a holiday week unless holiday weeks tested as reliable. Without one: at least 3 days, and no holiday weeks."""
@@ -218,11 +220,14 @@ def decide(m, counts, fee, params=None, cal=None, why=None):
     elif known < 3: note(reason="days"); return None
     elif is_holiday_week(end): note(reason="holiday"); return None
     b = p.get("blend", BLEND)                              # lean toward the market's price, as the temperature rule does
+    raw_lo, raw_hi = lo, hi
     lo, hi = (1 - b) * lo + b * m["yes"], (1 - b) * hi + b * m["yes"]
-    edge_need, floor = p.get("min_edge", MIN_EDGE), p.get("min_price", MIN_PRICE)
+    edge_need = p.get("min_edge", MIN_EDGE)
+    rng = {"min_price": p.get("min_price", MIN_PRICE), "max_price": p.get("max_price", guard.MAX_PRICE)}
     yes_cost, no_cost = m["ask"] / (1 - fee), (1 - m["bid"]) / (1 - fee)
-    if lo - yes_cost >= edge_need and m["ask"] >= floor: return "YES", lo, lo - yes_cost, known
-    if (1 - hi) - no_cost >= edge_need and 1 - m["bid"] >= floor: return "NO", 1 - hi, (1 - hi) - no_cost, known
+    if info is not None: info.update(p_model=round(raw_lo, 4), p_model_hi=round(raw_hi, 4), p_adj=round(lo, 4), p_market=round(m["yes"], 4))
+    if lo - yes_cost >= edge_need and guard.price_ok(m["ask"], rng): return "YES", lo, lo - yes_cost, known
+    if (1 - hi) - no_cost >= edge_need and guard.price_ok(1 - m["bid"], rng): return "NO", 1 - hi, (1 - hi) - no_cost, known
     note(reason="edge", edge=max(lo - yes_cost, (1 - hi) - no_cost), need_edge=edge_need)
     return None
 

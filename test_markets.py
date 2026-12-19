@@ -63,6 +63,9 @@ class ParseTests(unittest.TestCase):
         self.assertEqual({m["group"] for m in got}, {"economy"}); self.assertEqual(len(got), 2); self.assertFalse(any("KXBTC" in u or "KXHIGH" in u for u in urls))
 
 
+RAW = {"model_weight": 1.0, "min_price": 0.10}
+
+
 class RigBase:
     def setUp(self):
         self.t = [NOW]; self.spy = [(600.0, NOW)]; self.rows = {}
@@ -74,6 +77,7 @@ class RigBase:
                 return {"markets": []}
             return fake_wx(url, body, headers)
         self.p = Predict(Book(os.path.join(tempfile.mkdtemp(), "p.db")), get, None, now=lambda: self.t[0], log=lambda *a, **k: None, prices=lambda sym: self.spy[0] if sym == "SPY" else None)
+        self.p.book.put("params", {"crypto": RAW, "stocks": RAW})                    # the machinery alone: no leaning toward the market, the old price floor
 
 
 class IndexTests(RigBase, unittest.TestCase):

@@ -131,7 +131,7 @@ class PredictTsaTests(RigBase, unittest.TestCase):
         self.assertEqual(len(mine), 1)
         self.p.book.put("params", {"tsa": {"max_bets_per_event": 3}}); self.p.quick_tick()
         self.assertGreater(len([b for b in self.p.snapshot()["open"] if b["why"].startswith("TSA:")]), 1)
-        self.assertIn("params", self.p.snapshot()["tsa"]); self.assertEqual(self.p.snapshot()["tsa"]["params"][0]["name"], "max_bets_per_event")
+        self.assertIn("params", self.p.snapshot()["tsa"]); self.assertIn("max_bets_per_event", [x["name"] for x in self.p.snapshot()["tsa"]["params"]])
 
     def test_off_switch_and_no_data_mean_no_bets(self):
         self.p.act({"a": "tsa_on", "on": False}); self.p.quick_tick(); self.assertFalse(self.p.snapshot()["open"])

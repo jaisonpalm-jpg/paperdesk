@@ -122,7 +122,7 @@ class RuleBettorTests(BookBase, unittest.TestCase):
         self.p.prices = lambda sym: (self.price[0], self.t[0]) if sym == "BTC/USD" else None
         for i in range(60):                                            # a warm-up of 15 second samples
             self.t[0] = NOW - 900 + 15 * i; self.price[0] = 100000 * (1 + 0.0002 * (1 if i % 2 else -1)); self.p.sample(self.t[0])
-        if self.cap_off: self.p.book.put("params", {"crypto": {"max_edge": 0.40}})   # the betting machinery, with the edge cap off
+        self.p.book.put("params", {"crypto": {"model_weight": 1.0, "min_price": 0.10, **({"max_edge": 0.40} if self.cap_off else {})}})   # the betting machinery alone: no leaning toward the market, the old price floor, the edge cap off when asked
         self.t[0] = NOW; self.price[0] = 100150.0; self.p.quick_tick()
 
     cap_off = True
@@ -151,7 +151,7 @@ class LadderTests(BookBase, unittest.TestCase):
         self.p.prices = lambda sym: (self.price[0], self.t[0]) if sym == "BTC/USD" else None
         for i in range(60):
             self.t[0] = NOW - 900 + 15 * i; self.price[0] = 100000 * (1 + 0.0002 * (1 if i % 2 else -1)); self.p.sample(self.t[0])
-        self.p.book.put("params", {"crypto": {"max_edge": 0.40, **({"max_bets_per_event": per} if per else {})}})
+        self.p.book.put("params", {"crypto": {"max_edge": 0.40, "model_weight": 1.0, "min_price": 0.10, **({"max_bets_per_event": per} if per else {})}})
         self.t[0] = NOW; self.price[0] = 100150.0; self.p.quick_tick()
         return [b for b in self.p.snapshot()["open"] if b["why"].startswith("Rule")]
 

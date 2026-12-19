@@ -71,6 +71,9 @@ class KalshiFxTests(unittest.TestCase):
         self.assertIn("5 pm", kalshi.parse(raw("KXEURUSDAW-26DEC18-T1.17", "greater", 1.17), "KXEURUSDAW", MON)["question"])
 
 
+RAW = {"model_weight": 1.0, "min_price": 0.10}      # the formula alone: no leaning toward the market, the old price floor
+
+
 class RuleTests(unittest.TestCase):
     def mk(self, lo, hi, bid, ask, left=6 * 3600): return {"lo": lo, "hi": hi, "bid": bid, "ask": ask, "yes": (bid + ask) / 2, "end": MON + left}
 
@@ -85,22 +88,23 @@ class RuleTests(unittest.TestCase):
         fair = fxrule.chance(near, p, closes, MON)
         self.assertGreater(fair, 0.3)                                        # a 0.2% band around the price, 6 hours out
         cheap = self.mk(p * 0.999, p * 1.001, fair - 0.20, fair - 0.16)
-        self.assertEqual(fxrule.decide(cheap, p, closes, MON, 0.035)[0], "YES")
+        self.assertEqual(fxrule.decide(cheap, p, closes, MON, 0.035, RAW)[0], "YES")
         dear = self.mk(p * 0.999, p * 1.001, fair + 0.16, fair + 0.20)
-        self.assertEqual(fxrule.decide(dear, p, closes, MON, 0.035)[0], "NO")
-        mid = round(fair, 2); self.assertIsNone(fxrule.decide(self.mk(p * 0.999, p * 1.001, mid - .02, mid + .02), p, closes, MON, 0.035))
+        self.assertEqual(fxrule.decide(dear, p, closes, MON, 0.035, RAW)[0], "NO")
+        mid = round(fair, 2); self.assertIsNone(fxrule.decide(self.mk(p * 0.999, p * 1.001, mid - .02, mid + .02), p, closes, MON, 0.035, RAW))
 
     def test_skips_markets_too_close_or_too_far_thin_history_and_longshots(self):
         closes = walk(); p = closes[-1]
-        self.assertIsNone(fxrule.decide(self.mk(p, None, .1, .14, left=300), p, closes, MON, 0.035))
-        self.assertIsNone(fxrule.decide(self.mk(p, None, .1, .14, left=40 * 3600), p, closes, MON, 0.035))
-        self.assertIsNone(fxrule.decide(self.mk(p, None, .1, .14), p, closes[:30], MON, 0.035))
-        self.assertIsNone(fxrule.decide(self.mk(p * 1.05, None, .01, .04), p, closes, MON, 0.035))
+        self.assertIsNone(fxrule.decide(self.mk(p, None, .1, .14, left=300), p, closes, MON, 0.035, RAW))
+        self.assertIsNone(fxrule.decide(self.mk(p, None, .1, .14, left=40 * 3600), p, closes, MON, 0.035, RAW))
+        self.assertIsNone(fxrule.decide(self.mk(p, None, .1, .14), p, closes[:30], MON, 0.035, RAW))
+        self.assertIsNone(fxrule.decide(self.mk(p * 1.05, None, .01, .04), p, closes, MON, 0.035, RAW))
 
 
 class PredictFxTests(RigBase, unittest.TestCase):
     def setUp(self):
         super().setUp()
+        self.p.book.put("params", {"fx": {**RAW, "max_book_spread": 0.15}})
         self.closes = walk(); self.px = self.closes[-1]
         self.p.prices = lambda s: (self.px, NOW) if s == "EUR_USD" else (600.0, NOW) if s == "SPY" else None
         self.p.fx_bars = lambda s: self.closes if s == "EUR_USD" else []

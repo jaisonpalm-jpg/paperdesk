@@ -7,9 +7,11 @@ each range or threshold, which is compared with Kalshi's price after the fee.
 import math
 import statistics
 
+import guard
+
 PAIR = {"EUR/USD": "EUR_USD", "USD/JPY": "USD_JPY"}
 STAKE, PER_DAY, MAX_OPEN = 25.0, 8, 4
-MIN_EDGE, MIN_PRICE, MAX_GAP = 0.08, 0.10, 0.30
+MIN_EDGE, MIN_PRICE, MAX_GAP = 0.08, 0.20, 0.30
 MIN_LEFT, MAX_LEFT = 600, 30 * 3600
 LOOK, MIN_BARS, TAIL = 192, 60, 1.2      # two days of candles; at least 15 hours; widen the spread by 20%
 MAX_AGE = 120
@@ -37,16 +39,19 @@ def chance(m, price, closes, now, tail=TAIL):
     return max(0.0, min(1.0, up - down))
 
 
-def decide(m, price, closes, now, fee, p=None):
+def decide(m, price, closes, now, fee, p=None, info=None):
     """(side, fair chance of yes, edge) or None."""
     p = p or {}
     left = m["end"] - now
     if not MIN_LEFT <= left <= MAX_LEFT or (m.get("lo") is None and m.get("hi") is None): return None
     fair = chance(m, price, closes, now, p.get("tail", TAIL))
     if fair is None or abs(fair - m["yes"]) > p.get("max_gap", MAX_GAP): return None
+    raw = fair
+    fair = guard.shrink(raw, m["yes"], p.get("model_weight", guard.MODEL_WEIGHT))
+    if info is not None: info.update(p_model=round(raw, 4), p_adj=round(fair, 4), p_market=round(m["yes"], 4))
     yes_cost, no_cost = m["ask"] / (1 - fee), (1 - m["bid"]) / (1 - fee)
     ey, en = fair - yes_cost, (1 - fair) - no_cost
     side, edge = ("YES", ey) if ey >= en else ("NO", en)
     paid = m["ask"] if side == "YES" else 1 - m["bid"]
-    if paid < p.get("min_price", MIN_PRICE): return None
+    if not guard.price_ok(paid, {"min_price": p.get("min_price", MIN_PRICE), "max_price": p.get("max_price", guard.MAX_PRICE)}): return None
     return (side, fair, edge) if edge >= p.get("min_edge", MIN_EDGE) else None
