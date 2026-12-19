@@ -37,6 +37,7 @@ QEVERY_BY = {"crypto": 0, "stocks": 0, "temp": 45, "economy": 120, "weekly": 900
 QEVERY = 15         # seconds between rounds of the short-market loop
 PREFIX_OF = {"crypto": "Rule", "weather": "Weather", "stocks": "Index", "tsa": "TSA:", "fx": "FX:"}   # how each rule's bets are labelled
 NAME_OF = {"crypto": "Crypto rule", "weather": "Temperature rule", "stocks": "Stock rule", "tsa": "TSA rule", "fx": "Forex rule"}
+STAKE_OF = {"crypto": quickrule.STAKE, "weather": weather.STAKE, "stocks": quickrule.INDEX_STAKE, "tsa": tsa.STAKE, "fx": fxrule.STAKE}   # the base bet of each rule, for the drawdown limit
 QMIN_LEFT = 90      # a short market is closed to new bets this many seconds before it ends
 STALE = 600         # odds older than this cannot be traded on
 EVERY = 90          # seconds between refreshes
@@ -776,6 +777,7 @@ class Predict:
         staked = sum(b["cost"] for b in done)
         out = {"n": len(done), "won": len(won), "pnl": round(pnl, 2), "staked": round(staked, 2)}
         n = len(done)
+        out["brier"] = self.rule_brier(prefix)
         out["verdict"] = (f"Too early: {n} of {MIN_RECORD} bets have settled." if n < MIN_RECORD else
                           ("Ahead on paper so far, after a 3.5% fee. Keep watching: this is a small sample." if pnl > 0 else "Not making money on paper. Not worth trusting yet."))
         return out
@@ -869,14 +871,23 @@ class Predict:
             d = log.get(str(b["id"]))
             if d and b["market"].startswith(kalshi.PREFIX) and str(b.get("why", "")).startswith(prefix) and b["status"] in ("won", "lost"):
                 hour = fx_mod.eastern(datetime.fromtimestamp(b["opened"], timezone.utc)).hour if b.get("opened") else None
-                rows.append({"won": b["status"] == "won", "pnl": (b["payout"] or 0) - b["cost"], "cost": b["cost"], "price": b.get("entry"), "hour": hour, **d})
+                rows.append({"won": b["status"] == "won", "pnl": (b["payout"] or 0) - b["cost"], "cost": b["cost"], "price": b.get("entry"), "hour": hour, "closed": b.get("closed") or 0, **d})
         return rows
+
+    def rule_brier(self, prefix):
+        """How the rule's own chances scored against the market's price at entry, once at least 10 of its bets have settled: {n, rule, market, adj}, else None."""
+        rows = sorted(self.rule_rows(prefix), key=lambda r: r["closed"])
+        s = guard.scores(rows)
+        return s if s["n"] >= guard.MIN_SHOWN else None
 
     def check_pause(self, kind, key, prefix, st, now):
         """Pause a rule that keeps losing. Returns True if it just paused."""
         done = [b for b in self.book.bets("done", 60) if b["market"].startswith(kalshi.PREFIX) and str(b.get("why", "")).startswith(prefix)]
         day0 = clock.midnight(now)
         why = tuning.pause_reason(done, day0, st.get("since", 0))
+        if not why:      # the rolling check: its last 20 settled bets against the market's own price, and the money lost from a peak within them
+            rows = sorted((r for r in self.rule_rows(prefix) if r["closed"] > st.get("since", 0)), key=lambda r: r["closed"])
+            why = guard.breaker(rows, STAKE_OF[kind])
         if not why: return False
         st["on"], st["paused"] = False, why
         self.book.put(key, st)
@@ -1069,16 +1080,19 @@ class Predict:
     def tsa_state(self):
         st = self.book.get("tsarule", {})
         day = clock.day(self.now())
-        return {"on": st.get("on", True), "day": day, "n": st.get("n", 0) if st.get("day") == day else 0, "seen": st.get("seen", [])[-300:]}
+        return {"on": st.get("on", True), "day": day, "n": st.get("n", 0) if st.get("day") == day else 0, "seen": st.get("seen", [])[-300:], "paused": st.get("paused", ""), "since": st.get("since", 0)}
 
     def set_tsa(self, on):
-        st = self.tsa_state(); st["on"] = bool(on); self.book.put("tsarule", st)
+        st = self.tsa_state(); st["on"] = bool(on)
+        if on: st["paused"], st["since"] = "", self.now()
+        self.book.put("tsarule", st)
         return {"error": "", "on": st["on"]}
 
     def tsa_step(self, now):
         """Weekly TSA markets: bet when the days already published plus estimates for the rest beat the price in both readings of the rules."""
         st = self.tsa_state()
         say = lambda **k: setattr(self, "tsa_note", {"at": now, **k})
+        if st["on"] and self.check_pause("tsa", "tsarule", "TSA:", st, now): say(state="paused"); return 0
         if not st["on"]: say(state="off"); return 0
         if st["n"] >= tsa.PER_DAY: say(state="cap"); return 0
         if not self.tsa or not self.tsa.counts: say(state="loading"); return 0
@@ -1125,10 +1139,12 @@ class Predict:
     def fx_state(self):
         st = self.book.get("fxrule", {})
         day = clock.day(self.now())
-        return {"on": st.get("on", True), "day": day, "n": st.get("n", 0) if st.get("day") == day else 0, "seen": st.get("seen", [])[-300:]}
+        return {"on": st.get("on", True), "day": day, "n": st.get("n", 0) if st.get("day") == day else 0, "seen": st.get("seen", [])[-300:], "paused": st.get("paused", ""), "since": st.get("since", 0)}
 
     def set_fx(self, on):
-        st = self.fx_state(); st["on"] = bool(on); self.book.put("fxrule", st)
+        st = self.fx_state(); st["on"] = bool(on)
+        if on: st["paused"], st["since"] = "", self.now()
+        self.book.put("fxrule", st)
         return {"error": "", "on": st["on"]}
 
     def fx_view(self, pair, now):

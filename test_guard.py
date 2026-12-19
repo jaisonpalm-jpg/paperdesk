@@ -90,4 +90,52 @@ class ModelWeightTests(unittest.TestCase):
         self.assertIsNone(quickrule.decide(m, 100150.0, buf, NOW, 0.035, {"model_weight": 1.0, "max_edge": 1.0, "min_edge": 0.0}, why=w)); self.assertEqual(w["reason"], "price")
 
 
+def row(won, p_model, p_market, pnl=None, **k):
+    return {"won": won, "fair": p_model, "p_model": p_model, "p_market": p_market, "pnl": (10.0 if won else -25.0) if pnl is None else pnl, **k}
+
+
+class BrierTests(unittest.TestCase):
+    def test_scores_use_the_raw_model_and_the_markets_price_at_entry(self):
+        rows = [row(True, 0.9, 0.6), row(False, 0.9, 0.6)]
+        s = guard.scores(rows)
+        self.assertEqual(s["n"], 2); self.assertAlmostEqual(s["rule"], (0.01 + 0.81) / 2, 4); self.assertAlmostEqual(s["market"], (0.16 + 0.36) / 2, 4)
+        old = guard.scores([{"won": True, "fair": 0.7, "price": 0.5, "pnl": 1}]); self.assertAlmostEqual(old["rule"], 0.09); self.assertAlmostEqual(old["market"], 0.25)   # an older bet: the price it paid stands in for the market
+        self.assertIsNone(guard.scores([])["rule"])
+
+    def test_the_breaker_needs_twenty_and_trips_on_calibration_or_on_a_drawdown(self):
+        good = [row(i % 2 == 0, 0.5, 0.5, pnl=10.0 if i % 2 == 0 else -10.0) for i in range(20)]
+        self.assertEqual(guard.breaker(good[:19], 25.0), "")
+        self.assertEqual(guard.breaker(good, 25.0), "")
+        over = [row(i % 4 == 0, 0.9, 0.3, pnl=0.0) for i in range(20)]                    # sure of itself and wrong, while the market was nearer
+        self.assertIn("Brier", guard.breaker(over, 25.0))
+        slide = [row(True, 0.5, 0.5, pnl=10.0)] * 10 + [row(False, 0.5, 0.5, pnl=-14.0)] * 10      # up 100, then down 140 from the peak: over 5 bets (125)
+        self.assertIn("fell $140", guard.breaker(slide, 25.0))
+        mild = [row(True, 0.5, 0.5, pnl=10.0)] * 10 + [row(False, 0.5, 0.5, pnl=-10.0)] * 10
+        self.assertEqual(guard.breaker(mild, 25.0), "")
+
+
+class PauseTests(BookBase, unittest.TestCase):
+    def add(self, n, p_model, p_market, win_every, base=3 * 86400, pad=True):
+        log = self.p.book.get("rulelog", {})
+        if pad: self.add(12, 0.5, 0.5, 1, base=5 * 86400, pad=False)                 # a long, fine record behind it: the older pause rules only look at short or same-day trouble
+        for i in range(n):
+            won = i % win_every == 0
+            cur = self.p.book.db.execute("INSERT INTO bets (market, question, side, shares, cost, entry, opened, end, status, closed, payout, why, url) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                                         (f"K:KXBTC15M-X-{i}", "q", "YES", 50.0, 25.0, 0.5, NOW - 5000 + i, NOW - 4000 + i, "won" if won else "lost", NOW - base + i, 50.0 if won else 0.0, "Rule: x", ""))
+            log[str(cur.lastrowid)] = {"fair": p_model, "p_model": p_model, "p_market": p_market, "edge": 0.1, "left": 600}
+        self.p.book.db.commit(); self.p.book.put("rulelog", log)
+
+    def test_twenty_overconfident_bets_pause_the_rule_and_a_switch_back_on_starts_fresh(self):
+        self.add(20, 0.95, 0.4, 4)                                  # one in four won: the rule said 95%, the market said 40%
+        st = self.p.rule_state()
+        self.assertTrue(self.p.check_pause("crypto", "rule", "Rule", st, NOW)); self.assertFalse(self.p.rule_state()["on"]); self.assertIn("Brier", self.p.rule_state()["paused"])
+        self.p.set_rule(True); self.assertFalse(self.p.check_pause("crypto", "rule", "Rule", self.p.rule_state(), NOW + 1))      # only bets settled after the switch count
+        r = self.p.rule_record("Rule"); self.assertEqual(r["brier"]["n"], 20); self.assertGreater(r["brier"]["rule"], r["brier"]["market"])
+
+    def test_a_well_calibrated_rule_is_not_paused_and_under_ten_shows_no_score(self):
+        self.add(20, 0.5, 0.5, 2)
+        self.assertFalse(self.p.check_pause("crypto", "rule", "Rule", self.p.rule_state(), NOW)); self.assertEqual(self.p.rule_record("Rule")["brier"]["n"], 20)
+        self.p.book.db.execute("DELETE FROM bets"); self.add(9, 0.5, 0.5, 2, pad=False); self.assertIsNone(self.p.rule_record("Rule")["brier"])
+
+
 if __name__ == "__main__": unittest.main()

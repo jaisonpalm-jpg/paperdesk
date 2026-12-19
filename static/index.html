@@ -224,7 +224,7 @@ body:not(.deskhome) .heatallbtn{display:none}.deskname{color:var(--accent)}
 <details id="predwxcard"><summary id="predwxcardsum">Source scorecard by city</summary><div class="small mute">Each source's forecast of the day's high, taken after 9 am local, against what the city's station recorded, over the last 30 days. Lean: + means it forecasts too warm. Miss: its typical error in °F. After 10 days in a city a source is corrected for its lean there and weighted by its misses; one that misses far more than the best there is dropped. Station highs come from its regular readings and can run up to a degree under the official report.</div><div class="rscroll"><table class="rtable" id="predwxcardtable"></table></div></details>
 <div class="small mute" id="predwxcredit">Weather data provided by <a href="https://www.visualcrossing.com/" target="_blank" rel="noopener">Visual Crossing Weather</a>.</div><div class="row" id="predwxrow"></div><div id="predwxtune" class="col"></div></div>
 <div id="predrulestock" class="col"><div class="small" id="predstext"></div><div class="row" id="predsrow"></div><div id="predstune" class="col"></div></div>
-<div id="predrulefx" class="col"><div class="small" id="predfxtext"></div><div class="row" id="predfxrow"></div></div>
+<div id="predrulefx" class="col"><div class="small" id="predfxtext"></div><div class="row" id="predfxrow"></div><div id="predfxtune" class="col"></div></div>
 <div id="predruletsa" class="col"><div class="small" id="predtsanote" style="font-weight:600"></div><div class="small" id="predtsatext"></div><div class="row" id="predtsarow"></div><div id="predtsatune"></div></div>
 <div id="predruleeco" class="small mute"></div></div>
 <div class="predbar"><div class="group" id="predsort" role="group" aria-label="Sort markets"></div>
@@ -789,13 +789,22 @@ function renderRule(d){
   const fxs=d.fx;if(fxs){const fr=fxs.record||{n:0},pr=Object.entries(fxs.prices||{});
     set('predfxtext','Forex rule '+(fxs.on?'on':'off')+' · $'+fxs.stake+' a bet, '+fxs.n+' of '+fxs.max+' today. For Kalshi\'s EUR/USD and USD/JPY price-range markets (settled at 10 am Eastern) and the EUR/USD above-a-price markets (5 pm), it takes the live price from the Forex desk and how far the pair has moved over the last two days, widened a little for sudden jumps, and bets only when its chance beats Kalshi\'s price by 8 points after the fee. These markets are thin, so paper fills may be kinder than real ones. No AI, paper money only. '+
       ((fxs.link?fxs.link.text+'. ':'')+(pr.length?'Live: '+pr.map(([a,v])=>a+' '+v.toFixed(a.includes('JPY')?3:5)).join(', ')+'. ':''))+(fr.n?'Settled '+fr.n+', won '+fr.won+', '+sgn(fr.pnl)+'. ':''));
-    const fb=el('button',fxs.on?'Forex rule off':'Forex rule on','btn');fb.style.minHeight='36px';fb.onclick=async()=>{await predPost({a:'fx_on',on:!fxs.on});loadPredict()};$('predfxrow').replaceChildren(fb)}
+    const fb=el('button',fxs.on?'Forex rule off':'Forex rule on','btn');fb.style.minHeight='36px';fb.onclick=async()=>{await predPost({a:'fx_on',on:!fxs.on});loadPredict()};$('predfxrow').replaceChildren(fb);$('predfxtune').replaceChildren(tuneBlock('fx',fxs))}
   const ts=d.tsa;if(ts){const tc=ts.record||{n:0};
     set('predtsatext','TSA rule '+(ts.on?'on':'off')+' · $'+ts.stake+' a bet, '+ts.n+' of '+ts.max+' today. For Kalshi\'s weekly "average TSA screenings above X" markets, it uses the days TSA has already published (public government data, out weekday mornings) and estimates the rest from the same weekday a year earlier (near a holiday, the same day relative to that holiday), scaled by how this year compares. Kalshi averages only the days published before the market expires, so it works the chance out both ways and bets only when both beat the price. No AI, paper money only. '+tsaBacktest(ts.backtest)+
       (ts.latest?'Latest TSA count: '+Number(ts.latest.count).toLocaleString()+' on '+ts.latest.date+'. ':(ts.error?'TSA numbers could not be loaded ('+ts.error+'). ':'Loading TSA numbers… '))+(tc.n?'Settled '+tc.n+', won '+tc.won+', '+sgn(tc.pnl)+' on '+usd(tc.staked)+' staked. ':'')+(tc.verdict||'')+' One bet per week of markets: the strikes of one week all rest on the same weekly average, so only the best edge is kept.');
     $('predtsanote').textContent=tsaNote(ts);
     const tb=el('button',ts.on?'TSA rule off':'TSA rule on','btn');tb.style.minHeight='36px';tb.onclick=async()=>{await predPost({a:'tsa_on',on:!ts.on});loadPredict()};$('predtsarow').replaceChildren(tb);$('predtsatune').replaceChildren(tuneBlock('tsa',ts))}
-  const sb=el('button',s.on?'Stock rule off':'Stock rule on','btn');sb.style.minHeight='36px';sb.onclick=async()=>{await predPost({a:'stocks_on',on:!s.on});loadPredict()};$('predsrow').replaceChildren(sb);$('predstune').replaceChildren(tuneBlock('stocks',s))}
+  const sb=el('button',s.on?'Stock rule off':'Stock rule on','btn');sb.style.minHeight='36px';sb.onclick=async()=>{await predPost({a:'stocks_on',on:!s.on});loadPredict()};$('predsrow').replaceChildren(sb);$('predstune').replaceChildren(tuneBlock('stocks',s));ruleNotes(d)}
+function ruleNotes(d){
+  const g=d.guards||{};
+  [['predruletext',d.rule,'Rule'],['predwxtext',d.weather,'Weather'],['predstext',d.stocks,'Index'],['predtsatext',d.tsa,'TSA:'],['predfxtext',d.fx,'FX:']].forEach(([id,x,label])=>{
+    const e=$(id);if(!e||!x)return;const rec=x.record||{},b=rec.brier,sk=g[label]||{},bits=[];
+    if(b&&b.n>=10&&b.market!=null)bits.push('Calibration over '+b.n+' settled bets (Brier, lower is better): the rule '+b.rule.toFixed(3)+', the market '+b.market.toFixed(3)+(b.rule<b.market?', ahead of the market.':', not better than the market.'));
+    const wide=sk.spread||0,thin=(sk.depth||0)+(sk.empty||0);
+    if(wide+thin)bits.push('Order-book guard passed over '+(wide+thin)+' bet'+(wide+thin===1?'':'s')+' since the last restart ('+wide+' wide spread, '+thin+' thin book).');
+    if(sk.feed)bits.push(sk.feed+' bet'+(sk.feed===1?'':'s')+' used the quoted price because the order book could not be read.');
+    if(bits.length)e.textContent+=' '+bits.join(' ')})}
 function renderScan(d){
   const sc=d.scan;if(!sc)return;
   set('predscan',!d.team_ready?'Team scan needs an AI model and the Desk Lead on in Agents.':'Team scan '+(sc.on?'on':'off')+' · '+sc.n+' of '+sc.max+' estimates today'+(sc.found?' · '+sc.found+' disagree with the price':''));
