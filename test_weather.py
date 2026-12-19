@@ -90,6 +90,21 @@ class WeatherBettorTests(unittest.TestCase):
         n = len(bets); self.p.quick_tick(); self.assertEqual(len(self.p.snapshot()["open"]), n)
         self.assertIn("NYC: forecast high 44°F", s["weather"]["now"])
 
+    def test_one_bet_per_city_per_day_and_it_is_the_strongest(self):
+        bets = self.p.snapshot()["open"]; self.assertEqual(len(bets), 1)
+        self.p.book.put("params", {"weather": {"agree": 0, "blend": 0, "min_edge": 0.0}})      # even with every range now qualifying, still one
+        self.t[0] += 300; self.p.quick_tick(); self.p.quick_tick(); self.assertEqual(len(self.p.snapshot()["open"]), 1)
+        self.p.book.db.execute("DELETE FROM bets"); self.t[0] += 300; self.p.quick_tick()
+        self.assertEqual(self.p.snapshot()["open"], [])                                         # the day is spent even after the bet is gone
+        self.assertIn("NYC|2026-12-13", self.p.weather_state()["days"])
+
+    def test_the_one_bet_goes_on_the_range_with_the_biggest_edge(self):
+        e = self.p.wx.expected(NOW); best = None
+        for r in self.rows[:4]:
+            m = kalshi.parse(r, "KXHIGHNY", NOW); c = weather.decide(m, e, 0.035, {"agree": 0, "blend": 0}) if m else None
+            if c and (best is None or c[2] > best[1]): best = (r["ticker"], c[2])
+        self.assertTrue(best); self.assertEqual(self.p.snapshot()["open"][0]["market"], "K:" + best[0])
+
     def test_off_switch_and_no_data(self):
         self.p.book.db.execute("DELETE FROM bets"); self.p.act({"a": "weather_on", "on": False}); self.p.quick_tick(); self.assertEqual(self.p.snapshot()["open"], [])
         self.p.act({"a": "weather_on", "on": True}); self.p.wx = weather.NYTemp(lambda *a, **k: (_ for _ in ()).throw(OSError("down")), lambda: NOW)

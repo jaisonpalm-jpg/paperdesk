@@ -862,7 +862,7 @@ class Predict:
     def weather_state(self):
         st = self.book.get("wx", {})
         day = clock.day(self.now())
-        return {"on": st.get("on", True), "day": day, "n": st.get("n", 0) if st.get("day") == day else 0, "seen": st.get("seen", [])[-300:], "paused": st.get("paused", ""), "since": st.get("since", 0)}
+        return {"on": st.get("on", True), "day": day, "n": st.get("n", 0) if st.get("day") == day else 0, "seen": st.get("seen", [])[-300:], "paused": st.get("paused", ""), "since": st.get("since", 0), "days": st.get("days", [])[-40:]}
 
     def set_weather(self, on):
         st = self.weather_state(); st["on"] = bool(on)
@@ -901,21 +901,30 @@ class Predict:
         mine = [b for b in opened if str(b.get("why", "")).startswith("Weather")]
         held = {b["market"] for b in opened}
         placed, last = 0, {}
+        by_id = {m["id"]: m for m in temps}
+        taken = {f"{(by_id[b['market']].get('city') or 'NYC')}|{by_id[b['market']]['range'][2]}" for b in mine if b["market"] in by_id}
+        taken |= set(st.get("days") or [])                       # one bet per city per day: bets in one city on one day all stand on the same forecast, so they win or lose together
         for key in sorted({m.get("city") or "NYC" for m in temps}):
             exp = self.provider(key).expected(now, params["sigma_scale"], params["ens_weight"], params.get("carry", weather.CARRY))
             last[key] = exp
             if not st["on"] or not exp: continue
+            if f"{key}|{exp['date']}" in taken: continue
+            tries = []                                           # every range that qualifies, best edge first: the one bet goes on the strongest
             for m in temps:
-                if len(mine) + placed >= weather.MAX_OPEN or st["n"] >= weather.PER_DAY: break
                 if (m.get("city") or "NYC") != key or m["id"] in held or m["id"] in st["seen"]: continue
                 call = weather.decide(m, exp, QFEE, params)
-                if not call: continue
+                if call: tries.append((call[2], m, call))
+            for _, m, call in sorted(tries, key=lambda x: -x[0]):
+                if len(mine) + placed >= weather.MAX_OPEN or st["n"] >= weather.PER_DAY: break
                 side, fair, edge = call
                 if self.afd and params.get("veto", 1.0) >= 0.5 and self.afd.check(key, m, side, exp["mu"], now): continue
                 stake, tag = self.stake_for("Weather:", weather.STAKE, side, fair)
                 r = self.book.buy(m, side, stake, now, True, f"Weather: {weather.CITIES[key]['name']} {weather.high_words(exp)} gives {fair:.0%} for this range vs {m['yes']:.0%} in the market" + (f" (blended with {exp['ens']['n']} forecast-model runs)" if exp.get("ens") else "") + (f"; Visual Crossing says {exp['vc']['high']:.0f}°F" if exp.get("vc") else "") + (f"; running {exp['running']:+.1f}°F vs the forecast right now" if exp.get("running") else "") + tag)
                 st["seen"].append(m["id"])
-                if r.get("verdict") == "Filled on paper": st["n"] += 1; placed += 1; self.detail(r["id"], side, fair, edge, m["end"] - now)
+                if r.get("verdict") == "Filled on paper":
+                    st["n"] += 1; placed += 1; self.detail(r["id"], side, fair, edge, m["end"] - now)
+                    st["days"] = [*(st.get("days") or [])[-40:], f"{key}|{exp['date']}"]
+                    break
         self.wx_last = last
         self.book.put("wx", st)
         return placed
