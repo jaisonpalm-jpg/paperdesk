@@ -102,6 +102,9 @@ class Micro:
         """Dollars one contract loses if the stop is hit."""
         return stop * px * per_point(code)
 
+    def tel(self, name, n=1):
+        t = self.d.setdefault("tel", {}); t[name] = t.get(name, 0) + n
+
     def skip(self, why, now):
         day = self.d["day"]
         s = self.d.setdefault("skips", {})
@@ -156,6 +159,8 @@ class Micro:
                 self.close(code, market["bid"], now, f"Profit lock: the peak was {p['peak'] / p['entry'] - 1:+.2%} from the entry, sold on a {LOCK_TRAIL:.1%} pullback (never below break-even)."); done = "lock"
             elif p and market["bid"] <= p["entry"] * (1 - p.get("stop", STOP)):
                 self.close(code, market["bid"], now, f"Stop: down {p.get('stop', STOP):.1%} from the entry" + (" (2x hourly ATR)." if p.get("v") == RULE_VERSION and p.get("atr") else ".")); done = "stop"
+            elif p and p.get("md") and (mx := sessions.midday_exit(p["md"], market.get("candles"), proxy, p["t"], market["bid"] / p["entry"] - 1 - self.fee_move(code, p["entry"]), now)):
+                self.close(code, market["bid"], now, mx); self.tel("midday_failed_breakout_exits"); done = "midday exit"
             elif session(now) and mins < FLAT_AT:
                 if p:      # the profit lock: track the peak, and arm once the move beats +1.0% after fees
                     was = p.get("peak")
@@ -175,15 +180,21 @@ class Micro:
                         eq = self.equity()
                         stop, from_atr = self.stop_pct(market.get("candles"))
                         gate = sessions.why_not("stocks", now)
+                        md, cap = None, RISK_CAP
+                        if gate and sessions.is_midday(now):      # midday exception: one contract is the smallest size, so "half size" is half the risk cap (1% of equity)
+                            ok, md, miss = sessions.midday_check(market.get("candles"), proxy, now)
+                            if ok: gate, cap = "", RISK_CAP * sessions.MIDDAY_SIZE
+                            else: md = None
                         if self.d["day_start"] - eq >= self.loss_cap(): done = "blocked: daily loss"
-                        elif gate: done = "blocked: session"; self.skip("session", now)               # new entries only 9:45-11:30 and 2:00-3:45 ET; exits above run at all hours
-                        elif self.risk_of_one(code, market["ask"], stop) > RISK_CAP * eq:
+                        elif gate: done = "blocked: session"; self.skip("session", now); self.tel("skipped_session")   # new entries only 9:45-11:30 and 2:00-3:45 ET; exits above run at all hours
+                        elif self.risk_of_one(code, market["ask"], stop) > cap * eq:
                             done = "skipped: 1 contract exceeds 2% risk cap"; self.skip("risk cap", now)
                             self.log(f"{code}: skipped: 1 contract exceeds 2% risk cap (stop {stop:.2%} = ${self.risk_of_one(code, market['ask'], stop):,.0f} vs ${RISK_CAP * eq:,.0f})")
                         elif self.margin_used() + CONTRACTS[code]["margin"] > eq * MAX_MARGIN: done = "blocked: margin"
                         else:
                             self.open(code, market["ask"], now, call["why"] + (f" · Stop {stop:.2%} (2x hourly ATR)" if from_atr else f" · Stop {stop:.0%} (too few hourly candles for ATR)"), stop)
                             self.d["pos"][code]["atr"] = from_atr; done = "buy"
+                            if md: self.d["pos"][code]["md"] = md; self.tel("midday_breakout_entries")
             if done: self.save()
             return done
 
@@ -207,4 +218,4 @@ class Micro:
             return {"equity": round(eq, 2), "start": START, "cash": round(self.d["cash"], 2), "margin_used": self.margin_used(),
                     "today": round(eq - self.d["day_start"], 2), "trades": len(tr), "won": won, "fund_pnl": round(self.d["fund_pnl"], 2),
                     "futures_pnl": round(sum(x["pnl"] for x in tr), 2), "rows": rows, "recent": list(reversed(tr[-8:])), "since": self.d["born"],
-                    "limits": {"fee": FEE, "max_margin": MAX_MARGIN, "daily_loss_pct": DAILY_LOSS_PCT, "daily_loss": round(DAILY_LOSS_PCT * self.d["day_start"], 2), "stop": STOP, "atr_mult": riskstops.ATR_MULT, "risk_cap": RISK_CAP, "skips": dict(self.d.get("skips") or {}), "fund_stake": FUND_STAKE, "lock_at": LOCK_AT, "lock_trail": LOCK_TRAIL, "rule_version": RULE_VERSION}}
+                    "limits": {"tel": dict(self.d.get("tel", {})), "fee": FEE, "max_margin": MAX_MARGIN, "daily_loss_pct": DAILY_LOSS_PCT, "daily_loss": round(DAILY_LOSS_PCT * self.d["day_start"], 2), "stop": STOP, "atr_mult": riskstops.ATR_MULT, "risk_cap": RISK_CAP, "skips": dict(self.d.get("skips") or {}), "fund_stake": FUND_STAKE, "lock_at": LOCK_AT, "lock_trail": LOCK_TRAIL, "rule_version": RULE_VERSION}}

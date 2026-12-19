@@ -192,3 +192,93 @@ class MicroV3Tests(unittest.TestCase):
 
 
 if __name__ == "__main__": unittest.main()
+
+
+def vol_market(price, t, surge=True, last_close=None, n=40, half=0.2, sym="SPY", step=0.1, base_vol=1000):
+    """15-minute candles with volume, rising into `price`. The last finished bar trades 3x the average when `surge`."""
+    cs = []
+    for i in range(n):
+        c = price - step * (n - i); v = base_vol
+        cs.append([t - 900 * (n - i), c, c + half, c - half, c, v])
+    if last_close is not None: cs[-1][4] = last_close; cs[-1][3] = min(cs[-1][3], last_close - 0.01)
+    if surge: cs[-1][5] = base_vol * 3
+    return {"symbol": sym, "bid": price * 0.9999, "ask": price * 1.0001, "time": t, "bars": [(c[0], c[4]) for c in cs], "candles": cs}
+
+
+class MiddayTests(unittest.TestCase):
+    NOON = TUE(12, 0)
+
+    def test_the_check_needs_a_volume_surge_and_price_above_vwap(self):
+        ok, info, _ = sessions.midday_check(vol_market(500.0, self.NOON)["candles"], "SPY", self.NOON)
+        self.assertTrue(ok); self.assertIn("low", info)
+        ok, _, why = sessions.midday_check(vol_market(500.0, self.NOON, surge=False)["candles"], "SPY", self.NOON)
+        self.assertFalse(ok); self.assertIn("1.0x", why)
+        falling = vol_market(500.0, self.NOON, step=-0.1)["candles"]                                       # surge, but price sits under today's VWAP
+        ok, _, why = sessions.midday_check(falling, "SPY", self.NOON); self.assertFalse(ok); self.assertIn("VWAP", why)
+        self.assertFalse(sessions.midday_check([], "SPY", self.NOON)[0])
+
+    def test_midday_applies_only_between_1130_and_200(self):
+        self.assertTrue(sessions.is_midday(TUE(11, 30))); self.assertTrue(sessions.is_midday(TUE(13, 59)))
+        self.assertFalse(sessions.is_midday(TUE(11, 29))); self.assertFalse(sessions.is_midday(TUE(14, 0))); self.assertFalse(sessions.is_midday(TUE(9, 35)))
+
+    def desk(self):
+        d = Desk(":memory:", buyer(1000), symbols=["SPY"]); d.session = "stocks"; d.set_limits({"cool_off": 0, "take_arm": 0.5, "stop_loss": 0.2}); return d
+
+    def test_a_surge_buys_half_size_at_midday_and_counts_it(self):
+        d = self.desk(); tk(d, vol_market(500.0, TUE(10, 30)))
+        full = d.snapshot()["log"][0]["usd"]
+        d2 = self.desk(); tk(d2, vol_market(500.0, self.NOON))
+        row = d2.snapshot()["log"][0]
+        self.assertEqual(row["action"], "BUY"); self.assertAlmostEqual(row["usd"], full * 0.5, places=1); self.assertIn("Midday breakout", row["why"])
+        self.assertEqual(d2.get("sess_tel", {})["midday_breakout_entries"], 1); self.assertTrue(d2.get("midday|SPY", None))
+
+    def test_without_a_surge_the_midday_entry_is_skipped_and_counted(self):
+        d = self.desk(); tk(d, vol_market(500.0, self.NOON, surge=False))
+        self.assertEqual(d.qty("SPY"), 0); self.assertEqual(d.get("sess_tel", {})["skipped_session"], 1)
+        self.assertIn("midday exception not met", d.snapshot()["log"][0]["verdict"])
+        self.assertIn("0 breakout entries", d.tel_line())
+
+    def test_a_later_bar_closing_under_the_breakout_low_exits_at_once(self):
+        d = self.desk(); tk(d, vol_market(500.0, self.NOON)); self.assertGreater(d.qty("SPY"), 0)
+        low = d.get("midday|SPY", None)["low"]
+        tk(d, vol_market(500.0, self.NOON + 900, surge=False, last_close=low - 0.5))                        # the next finished bar fails
+        self.assertEqual(d.qty("SPY"), 0)
+        sell = d.snapshot()["log"][0]; self.assertEqual(sell["action"], "SELL"); self.assertIn("Midday failed breakout", sell["why"])
+        self.assertEqual(d.get("sess_tel", {})["midday_failed_breakout_exits"], 1); self.assertIsNone(d.get("midday|SPY", None))
+
+    def test_a_bar_closing_back_under_vwap_also_exits(self):
+        d = self.desk(); tk(d, vol_market(500.0, self.NOON)); info = d.get("midday|SPY", None)
+        m = vol_market(500.0, self.NOON + 900, surge=False)
+        vw = sessions.setupveto.vwap_today(m["candles"], "SPY", self.NOON + 900)
+        info = dict(info, low=vw - 5)                                                                      # a breakout low well under the close, so only the VWAP rule can fire
+        m = vol_market(500.0, self.NOON + 900, surge=False, last_close=vw - 0.05)
+        self.assertIn("under today's VWAP", sessions.midday_exit(info, m["candles"], "SPY", self.NOON, 0.0, self.NOON + 900))
+
+    def test_the_90_minute_leash_closes_a_dead_trade_but_a_winner_stays(self):
+        d = self.desk(); tk(d, vol_market(500.0, self.NOON)); self.assertGreater(d.qty("SPY"), 0)
+        tk(d, vol_market(500.0, self.NOON + 3600, surge=False)); self.assertGreater(d.qty("SPY"), 0)      # 60 minutes: still held
+        tk(d, vol_market(500.0, self.NOON + 5400, surge=False)); self.assertEqual(d.qty("SPY"), 0)           # 90 minutes, under +0.5%
+        self.assertIn("Midday leash", d.snapshot()["log"][0]["why"])
+        w = self.desk(); tk(w, vol_market(500.0, self.NOON)); tk(w, vol_market(504.0, self.NOON + 5400, surge=False))   # +0.8% after 90 minutes: no leash
+        self.assertGreater(w.qty("SPY"), 0)
+
+    def test_a_normal_window_entry_is_not_a_midday_trade(self):
+        d = self.desk(); tk(d, vol_market(500.0, TUE(10, 30)))
+        self.assertIsNone(d.get("midday|SPY", None)); tk(d, vol_market(500.0, TUE(10, 30) + 8000, surge=False))
+        self.assertNotIn("midday_failed_breakout_exits", d.get("sess_tel", {}))
+
+    def test_micro_midday_entry_uses_half_the_risk_cap_and_exits_on_a_failed_breakout(self):
+        m = microfut.Micro(Path(tempfile.mkdtemp()) / "m.json", momentum_agent, log=lambda *a: None)
+        quiet = vol_market(400.0, self.NOON, surge=False); self.assertEqual(m.tick("SPY", quiet, self.NOON), "blocked: session")
+        self.assertEqual(m.d["tel"]["skipped_session"], 1)
+        t = self.NOON + 900; mk = vol_market(400.0, t)
+        self.assertEqual(m.tick("SPY", mk, t), "buy"); p = m.d["pos"]["MES"]; self.assertTrue(p["md"]); self.assertEqual(m.d["tel"]["midday_breakout_entries"], 1)
+        t2 = t + 900; bad = vol_market(400.0, t2, surge=False, last_close=p["md"]["low"] - 0.5)
+        self.assertEqual(m.tick("SPY", bad, t2), "midday exit"); self.assertIn("Midday failed breakout", m.d["trades"][0]["why"])
+        self.assertEqual(m.d["tel"]["midday_failed_breakout_exits"], 1)
+        wide = microfut.Micro(Path(tempfile.mkdtemp()) / "m2.json", momentum_agent, log=lambda *a: None)          # MES at 600: the 0.4% floor stop is $120, over the halved $100 cap
+        self.assertEqual(wide.tick("SPY", vol_market(600.0, t), t), "skipped: 1 contract exceeds 2% risk cap")
+
+
+if __name__ == "__main__":
+    unittest.main()

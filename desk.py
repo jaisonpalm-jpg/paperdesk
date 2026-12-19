@@ -424,11 +424,22 @@ class Desk:
                 p = dict(p, usd=usd, why=(str(p.get("why", "")) + note)[:400])
         if action in ("BUY", "SELL"):
             blocked = self.risk_check(action, usd, now, sym)
+            midday_info = None
             if not blocked and action == "BUY" and self.session and self.qty(sym) <= 0 and not str(p.get("why", "")).startswith("Manual order"):
                 blocked = sessions.why_not(self.session, now) or None
+                if blocked and self.session == "stocks" and sessions.is_midday(now) and sym in self.markets:    # midday exception: half size, only on a volume surge above VWAP
+                    ok, midday_info, miss = sessions.midday_check(self.markets[sym].get("candles"), sym, now)
+                    if ok:
+                        blocked = None
+                        usd = round(usd * sessions.MIDDAY_SIZE, 2)
+                        p = dict(p, usd=usd, why=(str(p.get("why", "")) + f" · Midday breakout (volume surge, above VWAP), size x{sessions.MIDDAY_SIZE}")[:400])
+                        self.tel("midday_breakout_entries")
+                    else:
+                        blocked = blocked + f" (midday exception not met: {miss})"
                 if blocked:
                     day = clock.day(now); s = self.get("sess_skips", {})
                     self.put("sess_skips", {"day": day, "n": (s.get("n", 0) if s.get("day") == day else 0) + 1})
+                    self.tel("skipped_session")
             if not blocked and action == "BUY" and self.entry_filter:
                 blocked = self.entry_filter(sym, self.markets.get(sym), now) or None
             if blocked:
@@ -449,6 +460,7 @@ class Desk:
                 if action == "BUY":
                     price = m["ask"]
                     if btc <= 1e-12: self.put(pos("opened", sym), now)       # when this position began, for rules with a time limit
+                    if btc <= 1e-12: self.put(pos("midday", sym), midday_info)   # set for a midday entry: the failed-breakout exit and 90-minute leash watch it
                     cash, btc = cash - usd * (1 + fee), btc + usd / price
                     self.put(pos("cost", sym), self.get(pos("cost", sym), 0.0) + usd * (1 + fee))
                     self.put(pos("peak", sym), None)  # new average price, so watch for a new high
@@ -486,6 +498,7 @@ class Desk:
         out.append(f"Size limits: at most ${L('max_order'):,.0f} an order, {L('max_symbol'):.0%} of the account in one market, {L('max_total'):.0%} in all")
         out.append(self.loss_line())
         if self.session: out.append(f"Session filter: {sessions.describe(self.session)}" + (f" ({self.session_skips_today()} entries skipped today)" if self.session_skips_today() else ""))
+        if self.session == "stocks": out.append(f"Midday exception (11:30 am-2:00 pm ET): half size, only when the last 15-minute bar's volume is {sessions.VOL_MULT}x the recent average and price is above today's VWAP; exits on a bar closing back under VWAP or the breakout bar's low, or after 90 minutes under +0.5%. {self.tel_line()}")
         if L("cool_off"): out.append(f"Cool-off: waits {L('cool_off') / 60:.0f} minutes before buying a market again after an exit")
         return out
 
@@ -592,6 +605,9 @@ class Desk:
         stop = self.stop_pct(sym)
         if gain <= -stop:
             why = f"Stop-loss: position down {-gain:.2%} after fees" + (f" (volatility stop {stop:.1%})." if stop != self.limit("stop_loss") else ".")
+        elif self.get(pos("midday", sym), None) and (mx := sessions.midday_exit(self.get(pos("midday", sym), None), m.get("candles"), sym, self.get(pos("opened", sym), now), gain, now)):
+            why = mx
+            self.tel("midday_failed_breakout_exits")
         elif self.vwap_exit and self.at_vwap(sym, m, now):
             why = f"Take profit: price reached today's VWAP, locking in {gain:.2%} after fees."
         elif peak or gain >= self.limit("take_arm"):
@@ -608,7 +624,7 @@ class Desk:
         cash, btc, _ = self.account(sym)
         usd = btc * m["bid"]
         for k, v in (("cash", cash + usd * (1 - fee_of(sym))), (pos("btc", sym), 0.0), (pos("cost", sym), 0.0),
-                     (pos("peak", sym), None), (pos("stop", sym), None), (pos("cool_until", sym), now + self.limit("cool_off"))):
+                     (pos("peak", sym), None), (pos("stop", sym), None), (pos("midday", sym), None), (pos("cool_until", sym), now + self.limit("cool_off"))):
             self.put(k, v)
         self.log(now, "SELL", usd, m["bid"], why, "Filled on paper", sym)
 
@@ -780,6 +796,14 @@ class Desk:
 
     def loss_line(self):
         return f"Daily loss stop: {self.limit('daily_loss_pct'):.1%} of the day's starting balance (${self.loss_cap():,.0f} today); no new buys after that, exits still run"
+
+    def tel(self, name, n=1):
+        """Running session counters for the freeze: skipped_session, midday_breakout_entries, midday_failed_breakout_exits."""
+        t = dict(self.get("sess_tel", {})); t[name] = t.get(name, 0) + n; self.put("sess_tel", t)
+
+    def tel_line(self):
+        t = self.get("sess_tel", {})
+        return f"Midday: {t.get('midday_breakout_entries', 0)} breakout entries, {t.get('midday_failed_breakout_exits', 0)} failed-breakout exits, {t.get('skipped_session', 0)} entries skipped by session in total"
 
     def session_skips_today(self):
         s = self.get("sess_skips", {})
@@ -1733,7 +1757,7 @@ def main():
         return {"group": "Other tests", "name": "Micro futures", "status": "Testing", "what": "One-contract micro futures on the trend rule.",
                 "start": microfut.START, "cash": v["equity"], "open": sum(1 for r in v["rows"] if r.get("open")), "open_value": 0,
                 "open_note": "open contracts are counted in the balance", "trips": micro.trips_between(0, time.time() + 1),
-                "rules": ["Entry: one contract when the trend rule turns, long or short", f"Stop (micro-v3): 2x hourly ATR under the entry (0.4% to 8%; the flat {microfut.STOP:.0%} only when there are too few hourly candles)", f"Risk cap: one contract may risk at most {microfut.RISK_CAP:.0%} of the account at that stop, or the trade is skipped ({(micro.d.get('skips') or {}).get('risk cap', 0) if (micro.d.get('skips') or {}).get('day') == micro.d['day'] else 0} skipped today)", f"Entry windows: new positions only 9:45-11:30 am and 2:00-3:45 pm ET; exits, stops and the profit lock run at all hours ({(micro.d.get('skips') or {}).get('session', 0) if (micro.d.get('skips') or {}).get('day') == micro.d['day'] else 0} skipped today)", f"Profit lock (micro-v2): at +{microfut.LOCK_AT:.1%} after fees the stop moves to break-even, then trails {microfut.LOCK_TRAIL:.1%} behind the peak",
+                "rules": ["Entry: one contract when the trend rule turns, long or short", f"Stop (micro-v3): 2x hourly ATR under the entry (0.4% to 8%; the flat {microfut.STOP:.0%} only when there are too few hourly candles)", f"Risk cap: one contract may risk at most {microfut.RISK_CAP:.0%} of the account at that stop, or the trade is skipped ({(micro.d.get('skips') or {}).get('risk cap', 0) if (micro.d.get('skips') or {}).get('day') == micro.d['day'] else 0} skipped today)", f"Entry windows: new positions only 9:45-11:30 am and 2:00-3:45 pm ET; exits, stops and the profit lock run at all hours ({(micro.d.get('skips') or {}).get('session', 0) if (micro.d.get('skips') or {}).get('day') == micro.d['day'] else 0} skipped today)", f"Midday exception (11:30 am-2:00 pm ET): one contract only when the last 15-minute bar's volume is {sessions.VOL_MULT}x the recent average and price is above VWAP, with the risk cap halved to 1%; closes on a bar back under VWAP or the breakout low, or after 90 minutes under +0.5% ({(micro.d.get('tel') or {}).get('midday_breakout_entries', 0)} breakout entries, {(micro.d.get('tel') or {}).get('midday_failed_breakout_exits', 0)} failed-breakout exits, {(micro.d.get('tel') or {}).get('skipped_session', 0)} skipped by session in total)", f"Profit lock (micro-v2): at +{microfut.LOCK_AT:.1%} after fees the stop moves to break-even, then trails {microfut.LOCK_TRAIL:.1%} behind the peak",
                           f"Limits: at most {microfut.MAX_MARGIN:.0%} of the account in margin; no new positions after losing {microfut.DAILY_LOSS_PCT:.1%} of the day's starting balance (${microfut.DAILY_LOSS_PCT * micro.d['day_start']:,.0f} today)"]}
 
     def all_accounts():
