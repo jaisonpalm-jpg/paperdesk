@@ -24,7 +24,12 @@ HUBS = ("ATL", "DFW", "DEN", "ORD", "LAX", "JFK", "CLT", "LAS", "MCO", "MIA")
 MACRO_WORDS = re.compile(r"FOMC|Fed Interest Rate|Interest Rate Decision|Fed Rate|\bCPI\b|Consumer Price|\bPCE\b|Nonfarm|Non[- ]Farm|\bGDP\b|\bECB\b|\bBoJ\b|\bBOJ\b|Bank of Japan", re.I)
 FRED_RELEASES = {10: ("CPI", "US", 8, 30), 50: ("Jobs report (nonfarm payrolls)", "US", 8, 30), 54: ("PCE inflation", "US", 8, 30),
                  53: ("GDP", "US", 8, 30), 101: ("FOMC statement", "US", 14, 0)}
-FRED_SERIES = {"cpi": "CPIAUCSL", "core": "CPILFESL", "fedfunds": "FEDFUNDS", "payrolls": "PAYEMS"}
+FRED_SERIES = {"cpi": "CPIAUCSL", "core": "CPILFESL", "fedfunds": "FEDFUNDS", "payrolls": "PAYEMS", "unrate": "UNRATE", "claims": "ICSA"}
+PYTH = "https://hermes.pyth.network/v2"
+PYTH_ASSETS = {"Gold": ("XAU", "metal", ("Metal.XAU/USD",), "PYTH_ID_GOLD"), "Silver": ("XAG", "metal", ("Metal.XAG/USD",), "PYTH_ID_SILVER"),
+               "WTI Oil": ("USOILSPOT", "commodity", ("USOILSPOT", "WTI"), "PYTH_ID_WTI")}   # asset -> (search word, Pyth asset type, symbols to prefer, optional env override of the feed id)
+PYTH_FRESH = 45       # a Pyth price older than this (seconds) is not used: the market is shut or the feed is down
+FAST = ("pyth",)      # feeds polled by their own quick thread
 NOWCAST = "https://www.clevelandfed.org/-/media/files/webcharts/inflationnowcasting/nowcast_month.json"
 WIRES = [("Fed", "https://www.federalreserve.gov/feeds/press_all.xml", "fx"), ("ECB", "https://www.ecb.europa.eu/rss/press.xml", "fx"),
          ("BoJ", "https://www.boj.or.jp/en/rss/whatsnew.xml", "fx"), ("CoinDesk", "https://www.coindesk.com/arc/outboundfeeds/rss/", "crypto"),
@@ -39,7 +44,8 @@ OI_SURGE_1H, OI_SURGE_4H = 0.03, 0.06
 FEEDS = [("macro", "Macro calendar", 1800, ("FINNHUB_API_KEY", "FRED_API_KEY")), ("fred", "FRED actuals", 3600, ("FRED_API_KEY",)),
          ("nowcast", "Cleveland Fed nowcast", 3600, ()), ("dvol", "Deribit volatility", 300, ()), ("deriv", "Funding and open interest", 300, ()),
          ("vix", "VIX", 300, ()), ("earnings", "Earnings calendar", 3600, ()), ("faa", "FAA airport status", 300, ()),
-         ("wires", "Central bank and crypto wires", 300, ()), ("nws", "NWS stations", 900, ()), ("poly", "Polymarket reference", 120, ())]
+         ("wires", "Central bank and crypto wires", 300, ()), ("nws", "NWS stations", 900, ()), ("poly", "Polymarket reference", 120, ()),
+         ("pyth", "Pyth commodities", 5, ()), ("gas", "AAA gas", 21600, ()), ("gdpnow", "Atlanta Fed GDPNow", 21600, ()), ("fomc", "Fed rate path", 1800, ())]
 TTL = {k: t for k, _, t, _ in FEEDS}
 
 
@@ -69,7 +75,9 @@ class Feeds:
         self.data, self.ok_at, self.try_at, self.err, self.note = {}, {}, {}, {}, {}
         self.oi = {}                 # asset -> [(time, open interest)] for the 1h and 4h change
         self.fetchers = {"macro": self._macro, "fred": self._fred, "nowcast": self._nowcast, "dvol": self._dvol, "deriv": self._deriv, "vix": self._vix,
-                         "earnings": self._earnings, "faa": self._faa, "wires": self._wires, "nws": self._nws, "poly": self._poly}
+                         "earnings": self._earnings, "faa": self._faa, "wires": self._wires, "nws": self._nws, "poly": self._poly,
+                         "pyth": self._pyth, "gas": self._gas, "gdpnow": self._gdpnow, "fomc": self._fomc}
+        self.pyth_ids = {}
         self.stop = False
 
     # ---------- plumbing ----------
@@ -104,6 +112,7 @@ class Feeds:
         with self.lock:
             out = []
             for k, _, ttl, _ in FEEDS:
+                if k in FAST: continue
                 last = self.try_at.get(k, 0)
                 if now - last >= (ttl if k not in self.err else min(ttl, 120)) and not self.needs(k): out.append(k)
             return out
@@ -116,6 +125,12 @@ class Feeds:
             try: self.poll()
             except Exception as e: self.log(f"Data feeds loop problem: {type(e).__name__} {e}")
             time.sleep(15)
+
+    def fast_loop(self):
+        """The quick feeds (Pyth prices every 5 seconds) on their own thread, so a slow feed elsewhere never delays a price."""
+        while not self.stop:
+            for k in FAST: self.refresh(k)
+            time.sleep(5)
 
     def state(self, k, now=None):
         now = now or self.now()
@@ -165,13 +180,79 @@ class Feeds:
         return events, ("Finnhub" if self.key("FINNHUB_API_KEY") and not errs else "FRED release dates") + f", {len(events)} upcoming; ECB and BoJ dates only if Finnhub's plan has them"
 
     def _fred(self, now):
-        out = {}
+        out, bad = {}, []
         for name, sid in FRED_SERIES.items():
-            q = f"https://api.stlouisfed.org/fred/series/observations?series_id={sid}&api_key={self.key('FRED_API_KEY')}&file_type=json&sort_order=desc&limit=14"
-            out[name] = parse_fred_series(self.get_json(q), name)
-        return out
+            q = f"https://api.stlouisfed.org/fred/series/observations?series_id={sid}&api_key={self.key('FRED_API_KEY')}&file_type=json&sort_order=desc&limit=16"
+            try: out[name] = parse_fred_series(self.get_json(q), name)
+            except Exception as e: bad.append(f"{sid} {type(e).__name__}")            # one series failing must not hide the others
+        if not out: raise RuntimeError("; ".join(bad[:2]))
+        return out, ("; ".join(bad) + " failed") if bad else ""
 
     def _nowcast(self, now): return parse_nowcast(self.get_json(NOWCAST))
+
+    # ---------- commodities: Pyth Hermes, the settlement source of Kalshi's gold, silver and oil 15-minute markets ----------
+    def _pyth_resolve(self, asset):
+        word, typ, prefer, env = PYTH_ASSETS[asset]
+        override = self.key(env)
+        if override: return override.lower().removeprefix("0x"), "env override"
+        for q in dict.fromkeys((word, prefer[-1])):
+            rows = self.get_json(f"{PYTH}/price_feeds?query={q}&asset_type={typ}") or []
+            hit = pick_pyth(rows, prefer)
+            if hit: return hit
+        raise ValueError(f"no Pyth feed found for {asset}")
+
+    def _pyth(self, now):
+        bad = []
+        for a in PYTH_ASSETS:
+            if a in self.pyth_ids: continue
+            try: self.pyth_ids[a] = self._pyth_resolve(a)
+            except Exception as e: bad.append(f"{a} {type(e).__name__}")
+        if not self.pyth_ids: raise RuntimeError("; ".join(bad) or "no feeds")
+        q = "&".join(f"ids[]={i}" for i, _ in self.pyth_ids.values())
+        got = parse_pyth(self.get_json(f"{PYTH}/updates/price/latest?{q}&parsed=true&encoding=hex"))
+        out = {}
+        for a, (i, sym) in self.pyth_ids.items():
+            if i in got: out[a] = {"price": got[i][0], "t": got[i][1], "symbol": sym}
+        if not out: raise RuntimeError("Pyth sent no prices")
+        miss = [a for a in PYTH_ASSETS if a not in out]
+        return out, "feeds: " + ", ".join(f"{a} = {v['symbol']}" for a, v in out.items()) + (f"; missing {', '.join(miss)}" if miss else "")
+
+    def pyth_price(self, asset, now=None):
+        """(publish time, price) of a commodity from Pyth, or None when it has not loaded or the price is older than 45 seconds (market shut)."""
+        now = now or self.now()
+        v = (self.get("pyth") or {}).get(asset)
+        return (v["t"], v["price"]) if v and 0 <= now - v["t"] <= PYTH_FRESH else None
+
+    # ---------- AAA national gas average ----------
+    def _gas(self, now): return parse_aaa(self.get_text("https://gasprices.aaa.com/"), now)
+
+    def gas_view(self, now=None):
+        """{'now', 'yesterday', 'week', 'month', 'year', 'drift'} for the AAA national regular average (drift is dollars a day over the last week) or None when older than 36 hours."""
+        now = now or self.now()
+        d, age = self.get("gas"), self.age("gas", now)
+        return d if d and age is not None and age <= 36 * 3600 else None
+
+    # ---------- Atlanta Fed GDPNow ----------
+    def _gdpnow(self, now):
+        try: return parse_gdpnow(self.get_text("https://www.atlantafed.org/cqer/research/gdpnow"))
+        except Exception as e:
+            if not self.key("FRED_API_KEY"): raise
+            r = self.get_json(f"https://api.stlouisfed.org/fred/series/observations?series_id=GDPNOW&api_key={self.key('FRED_API_KEY')}&file_type=json&sort_order=desc&limit=3")
+            v = parse_fred_series(r, "gdpnow")
+            return {"gdp": v["value"], "date": v["date"], "src": "FRED"}, f"Atlanta Fed page failed ({type(e).__name__}), used FRED"
+
+    # ---------- the Fed's rate path: fed funds futures and Polymarket's FOMC odds ----------
+    def _fomc(self, now):
+        out, bad = {}, []
+        try:
+            r = self.get_json("https://query1.finance.yahoo.com/v8/finance/chart/ZQ%3DF?interval=1d&range=5d")
+            out["implied"] = parse_zq(r)
+        except Exception as e: bad.append(f"futures {type(e).__name__}")
+        try:
+            out["poly"] = parse_poly_fed(self.get_json("https://gamma-api.polymarket.com/public-search?q=fed%20decision&limit_per_type=6&events_status=active"))
+        except Exception as e: bad.append(f"Polymarket {type(e).__name__}")
+        if not out.get("implied") and not out.get("poly"): raise RuntimeError("; ".join(bad) or "nothing found")
+        return out, ("; ".join(bad) + " failed") if bad else ""
 
     def macro_events(self, now=None):
         now = now or self.now()
@@ -192,19 +273,32 @@ class Feeds:
             if abs(e["t"] - now) <= window_min * 60 and (kind != "stocks" or e["ccy"] == "US"): return e
         return None
 
-    def economy_anchors(self, now=None):
-        """Plain lines for the Economy estimate prompt: official actuals, the nowcast and the next release. '' with nothing loaded."""
+    def economy_anchors(self, now=None, topic=None):
+        """Plain lines for the Economy estimate prompt. topic (a Kalshi ticker or question) narrows them to what bears on that market: inflation, jobs, GDP or the Fed.
+        '' with nothing loaded."""
         now = now or self.now()
+        t = (topic or "").upper()
+        want = lambda *keys: not t or any(k in t for k in keys) or not any(x in t for x in ("CPI", "PAYROLL", "U3", "GDP", "FED", "RATECUT"))
         lines, f, n = [], self.get("fred"), self.get("nowcast")
         if f:
             bits = []
-            if f.get("cpi"): bits.append(f"CPI {f['cpi']['yoy']:+.2f}% year on year ({f['cpi']['date']})")
-            if f.get("core"): bits.append(f"core CPI {f['core']['yoy']:+.2f}% ({f['core']['date']})")
-            if f.get("fedfunds"): bits.append(f"fed funds {f['fedfunds']['value']:.2f}% ({f['fedfunds']['date']})")
-            if f.get("payrolls"): bits.append(f"payrolls {f['payrolls']['change']:+,.0f}k on the month ({f['payrolls']['date']})")
+            if f.get("cpi") and want("CPI"):
+                c = f["cpi"]; bits.append(f"CPI {c['yoy']:+.2f}% year on year ({c['date']})" + (", recent months " + ", ".join(f"{x:+.2f}%" for x in c["hist"]) if c.get("hist") else ""))
+            if f.get("core") and want("CPI"): bits.append(f"core CPI {f['core']['yoy']:+.2f}% ({f['core']['date']})")
+            if f.get("fedfunds") and want("FED", "RATECUT"): bits.append(f"fed funds {f['fedfunds']['value']:.2f}% ({f['fedfunds']['date']})")
+            if f.get("payrolls") and want("PAYROLL", "U3"): bits.append(f"payrolls {f['payrolls']['change']:+,.0f}k on the month ({f['payrolls']['date']})")
+            if f.get("unrate") and want("PAYROLL", "U3"): bits.append(f"unemployment {f['unrate']['value']:.1f}% ({f['unrate']['date']})")
+            if f.get("claims") and want("PAYROLL", "U3"): bits.append(f"initial jobless claims {f['claims']['value']:,.0f} ({f['claims']['date']})")
             if bits: lines.append("FRED official data: " + "; ".join(bits) + ".")
-        if n:
+        if n and want("CPI"):
             lines.append("Cleveland Fed inflation nowcast: " + ", ".join(f"{k} {v:.2f}%" for k, v in n.items() if isinstance(v, float)) + (f" ({n['label']})" if n.get("label") else "") + ".")
+        g = self.get("gdpnow")
+        if g and ("GDP" in t):
+            lines.append(f"Atlanta Fed GDPNow estimate of real GDP growth: {g['gdp']:+.1f}% annualised (updated {g['date']}).")
+        fm = self.get("fomc")
+        if fm and ("FED" in t or "RATECUT" in t):
+            if fm.get("implied") is not None: lines.append(f"Fed funds futures (front month) imply an average rate of {fm['implied']:.2f}%.")
+            if fm.get("poly"): lines.append("Polymarket FOMC odds: " + "; ".join(f"{q} {p:.0%}" for q, p in fm["poly"][:5]) + ".")
         nxt = self.macro_next("fx", now)
         if nxt: lines.append(f"Next high-impact release: {nxt['name']} ({nxt['ccy']}) at {datetime.fromtimestamp(nxt['t'], timezone.utc):%Y-%m-%d %H:%M} UTC.")
         return "\n".join(lines)
@@ -420,7 +514,8 @@ def parse_fred_series(r, kind):
     d, v = obs[0]
     if kind in ("cpi", "core"):
         if len(obs) < 13: raise ValueError("under 13 months")
-        return {"date": d, "yoy": (v / obs[12][1] - 1) * 100}
+        hist = [(obs[i][1] / obs[i + 12][1] - 1) * 100 for i in range(1, 3) if len(obs) > i + 12]      # the two months before the latest
+        return {"date": d, "yoy": (v / obs[12][1] - 1) * 100, "hist": hist}
     if kind == "payrolls":
         if len(obs) < 2: raise ValueError("under 2 months")
         return {"date": d, "change": v - obs[1][1]}
@@ -565,3 +660,78 @@ def parse_poly_updown(r):
         if "up" in outs and len(prices) == len(outs) and prices[outs.index("up")] is not None:
             return {"up": prices[outs.index("up")], "liquidity": num(m.get("liquidityNum")) or num(m.get("liquidity")) or 0.0}
     return None
+
+
+# ---------- parsers for the commodity, gas, GDPNow and Fed-path feeds (written from the documented formats) ----------
+def pick_pyth(rows, prefer):
+    """The (feed id, symbol) in a Hermes price_feeds list whose symbol is exactly one of `prefer`, else one that contains the last word of it. None when nothing fits."""
+    items = []
+    for r in rows or []:
+        sym = ((r or {}).get("attributes") or {}).get("symbol") or ""
+        if (r or {}).get("id"): items.append((str(r["id"]).lower().removeprefix("0x"), sym))
+    for want in prefer:
+        for i, s in items:
+            if s == want or s.endswith("." + want) or s.endswith("." + want + "/USD"): return i, s
+    for i, s in items:
+        if prefer and prefer[-1].upper() in s.upper() and not re.search(r"\d{2}/", s): return i, s
+    return None
+
+
+def parse_pyth(r):
+    """{feed id: (price, publish time)} from a Hermes latest-price reply."""
+    out = {}
+    for p in (r or {}).get("parsed") or []:
+        pr = p.get("price") or {}
+        v, e, t = num(pr.get("price")), num(pr.get("expo")), num(pr.get("publish_time"))
+        if v is None or e is None or not t: continue
+        price = v / 10 ** int(-e) if e < 0 else v * 10 ** int(e)
+        if price > 0: out[str(p.get("id", "")).lower().removeprefix("0x")] = (price, float(t))
+    return out
+
+
+def parse_aaa(text, now):
+    """The AAA national regular average and its comparison rows from the page's text: 'Current Avg. $3.123 Yesterday Avg. ...'. The first price in each row is regular."""
+    t = re.sub(r"<[^>]+>", " ", text or ""); t = re.sub(r"\s+", " ", t)
+    row = lambda label: (lambda m: float(m.group(1)) if m else None)(re.search(label + r"\s*(?:Avg\.?|Average)?:?\s*\$?\s*(\d\.\d{2,3})", t, re.I))
+    cur = row("Current")
+    if cur is None:
+        m = re.search(r"National Average[^$]{0,60}\$\s*(\d\.\d{2,3})", t, re.I)
+        cur = float(m.group(1)) if m else None
+    if cur is None or not 1.0 < cur < 10.0: raise ValueError("no national average on the page")
+    out = {"now": cur, "yesterday": row("Yesterday"), "week": row("Week Ago"), "month": row("Month Ago"), "year": row("Year Ago"), "at": now}
+    out["drift"] = (cur - out["week"]) / 7 if out["week"] else ((cur - out["yesterday"]) if out["yesterday"] else 0.0)
+    return out
+
+
+def parse_gdpnow(text):
+    """The latest GDPNow growth estimate and its date from the Atlanta Fed page text."""
+    t = re.sub(r"<[^>]+>", " ", text or ""); t = re.sub(r"\s+", " ", t)
+    m = re.search(r"latest GDPNow estimate[^.]{0,120}?(-?\d+\.\d)\s*percent[^.]{0,40}?on\s+([A-Z][a-z]+\s+\d{1,2})", t, re.I)
+    if not m: raise ValueError("no GDPNow estimate on the page")
+    v = float(m.group(1))
+    if abs(v) > 30: raise ValueError("estimate out of range")
+    return {"gdp": v, "date": m.group(2), "src": "Atlanta Fed"}
+
+
+def parse_zq(r):
+    """The average fed funds rate implied by the front-month 30-day futures (100 minus the price), from a Yahoo chart reply."""
+    meta = r["chart"]["result"][0]["meta"]
+    p = num(meta.get("regularMarketPrice"))
+    if not p or not 80 < p < 100: raise ValueError("no futures price")
+    return round(100 - p, 3)
+
+
+def parse_poly_fed(r):
+    """[(question, yes price)] for open Fed decision markets in a Polymarket search reply, most liquid first."""
+    rows = []
+    for ev in (r or {}).get("events") or []:
+        for m in ev.get("markets") or []:
+            q = str(m.get("question") or "")
+            if not re.search(r"\b(fed|fomc|bps|basis points|rate)\b", q, re.I) or m.get("closed"): continue
+            try:
+                outs, prices = json.loads(m["outcomes"]) if isinstance(m.get("outcomes"), str) else m.get("outcomes"), json.loads(m["outcomePrices"]) if isinstance(m.get("outcomePrices"), str) else m.get("outcomePrices")
+                yes = float(prices[[str(o).lower() for o in outs].index("yes")])
+            except Exception: continue
+            rows.append((num(m.get("liquidity")) or 0.0, q[:90], yes))
+    rows.sort(key=lambda x: -x[0])
+    return [(q, y) for _, q, y in rows[:6]]

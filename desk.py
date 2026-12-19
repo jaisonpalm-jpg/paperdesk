@@ -1347,6 +1347,7 @@ def main():
     feeds = feeds_mod.Feeds(lambda url, body=None, headers=None: get_json(url, body, headers, timeout=5),      # outside data: 5 second timeouts, cached, never in a trading path
                             lambda url, headers=None: get_bytes(url, headers, timeout=5).decode("utf-8", "replace"), os.environ)
     threading.Thread(target=feeds.loop, daemon=True).start()
+    threading.Thread(target=feeds.fast_loop, daemon=True).start()      # Pyth commodity prices every 5 seconds
     crypto, stocks = parse_symbols(os.environ.get("SYMBOLS") or SYMBOLS)
     desks = {"crypto": Desk(STORE / "desk.db", team.decide, "Agent team", crypto)}
     desks["stocks"] = Desk(STORE / "stocks.db", team.decide, "Agent team", stocks or ["SPY", "QQQ"])

@@ -37,7 +37,7 @@ class HealthTests(unittest.TestCase):
 
     def test_refresh_never_raises_and_poll_only_runs_due_feeds(self):
         f = F(); f.poll(NOW)
-        self.assertEqual(set(f.try_at), {k for k, _, _, n in feeds.FEEDS if not n})        # keyed feeds are not even tried without a key
+        self.assertEqual(set(f.try_at), {k for k, _, _, n in feeds.FEEDS if not n and k not in feeds.FAST})        # keyed feeds are not even tried without a key
         self.assertEqual(f.due(NOW + 10), [])                                           # just tried
         self.assertIn("vix", f.due(NOW + 130))                                          # errors retry within two minutes, not after the full interval
 

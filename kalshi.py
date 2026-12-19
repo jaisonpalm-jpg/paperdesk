@@ -12,12 +12,15 @@ SERIES = {"KXBTC15M": ("Bitcoin", "15 min", 2), "KXETH15M": ("Ethereum", "15 min
           "KXBTC": ("Bitcoin", "1 hour", 3), "KXETH": ("Ethereum", "1 hour", 3), "KXBTCD": ("Bitcoin", "daily", 3), "KXETHD": ("Ethereum", "daily", 3),
           "KXINXHUD": ("S&P 500", "hourly index", 2), "KXNDQHUD": ("Nasdaq-100", "hourly index", 2),
           "KXFEDDECISION": ("Fed decision", "economy", 6), "KXTSAW": ("TSA screenings", "weekly TSA", 12),
-          "KXEURUSD": ("EUR/USD", "fx range", 16), "KXUSDJPY": ("USD/JPY", "fx range", 16), "KXEURUSDAW": ("EUR/USD", "fx above", 20), "KXCPIYOY": ("CPI inflation", "economy", 6), "KXCPICORE": ("Core CPI", "economy", 6)}
+          "KXEURUSD": ("EUR/USD", "fx range", 16), "KXUSDJPY": ("USD/JPY", "fx range", 16), "KXEURUSDAW": ("EUR/USD", "fx above", 20), "KXCPIYOY": ("CPI inflation", "economy", 6), "KXCPICORE": ("Core CPI", "economy", 6),
+          "KXRATECUTCOUNT": ("Rate cuts", "economy", 6), "KXCPI": ("CPI", "economy", 6), "KXGDP": ("GDP", "economy", 6), "KXPAYROLLS": ("Payrolls", "economy", 6), "KXU3": ("Unemployment", "economy", 6),
+          "KXGOLD15M": ("Gold", "15 min comm", 2), "KXSILVER15M": ("Silver", "15 min comm", 2), "KXWTI15M": ("WTI Oil", "15 min comm", 2),
+          "KXAAAGASW": ("AAA gas (week)", "gas", 10), "KXAAAGASM": ("AAA gas (month)", "gas", 10)}
 CITY = {}                                               # series -> key in weather.CITIES
 for _k, _c in weather.CITIES.items():
     SERIES[_c["series"]] = (_c["name"], "daily temp", 12); CITY[_c["series"]] = _k
-GROUP = {"15 min": "crypto", "1 hour": "crypto", "daily": "crypto", "daily temp": "temp", "hourly index": "stocks", "economy": "economy", "weekly TSA": "weekly", "fx range": "forex", "fx above": "forex"}
-HORIZON = {"economy": 75 * 86400, "weekly": 8 * 86400}                       # how far ahead a market may close and still be listed (default 40 hours)
+GROUP = {"15 min": "crypto", "1 hour": "crypto", "daily": "crypto", "daily temp": "temp", "hourly index": "stocks", "economy": "economy", "weekly TSA": "weekly", "fx range": "forex", "fx above": "forex", "15 min comm": "comm", "gas": "gas"}
+HORIZON = {"economy": 75 * 86400, "weekly": 8 * 86400, "gas": 40 * 86400}                       # how far ahead a market may close and still be listed (default 40 hours)
 PREFIX = "K:"
 SOURCE_OK = lambda ticker: bool(ticker) and all(c.isalnum() or c in "-_." for c in ticker) and len(ticker) < 80
 
@@ -104,7 +107,7 @@ def parse(m, series, now):
                          econ_question(m) if label == "economy" else
                          (f"{asset} " + (f"between {lo:g} and {hi:g}" if lo is not None and hi is not None else f"at {lo:g} or above" if lo is not None else f"below {hi:g}") + f" at {'10 am' if label == 'fx range' else '5 pm'} Eastern?") if label.startswith("fx") else
                          f"Average daily TSA screenings above {strike * 1e6 if strike < 100 else strike:,.0f} for the week ending {m['ticker'].split('-')[1]}?" if label == "weekly TSA" else
-                         f"{asset} above ${strike:,.2f} when this {label} market closes?" if label != "hourly index" else f"{asset} above {strike:,.2f} when the hour ends?"),
+                         f"{asset} above ${strike:,.{3 if label == 'gas' else 2}f} when this {label.replace(' comm', '')} market closes?" if label != "hourly index" else f"{asset} above {strike:,.2f} when the hour ends?"),
             "expires": moment(m.get("expected_expiration_time") or m.get("expiration_time") or m.get("latest_expiration_time")),
             "range": rng,
             "yes": yes, "bid": bid, "ask": ask, "volume24h": vol, "move": 0.0, "liquidity": num(m.get("open_interest_fp")) or num(m.get("open_interest")) or 0.0,
@@ -127,7 +130,7 @@ def fetch_quick(get_json, now, groups=None, report=None):
         if label == "daily temp": got.sort(key=lambda m: (m["end"], (m["range"][0] if m["range"][0] is not None else -999)))
         elif label == "weekly TSA": got.sort(key=lambda m: (m["end"], m["strike"] or 0))
         elif label.startswith("fx"): got.sort(key=lambda m: (m["end"], m["lo"] if m["lo"] is not None else -1e9))
-        elif label in ("1 hour", "daily", "economy"):
+        elif label in ("1 hour", "daily", "economy", "gas"):
             soonest = min((m["end"] for m in got), default=None)
             got = sorted((m for m in got if m["end"] == soonest), key=lambda m: abs(m["yes"] - 0.5))
         else:
