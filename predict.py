@@ -34,8 +34,8 @@ QSTALE = 60          # short Kalshi markets: odds older than this cannot be trad
 QSTALE_BY = {"crypto": 60, "stocks": 60, "temp": 150, "economy": 600, "weekly": 3600, "forex": 300}      # the same, by kind of market: slower markets are refreshed less often
 QEVERY_BY = {"crypto": 0, "stocks": 0, "temp": 45, "economy": 120, "weekly": 900, "forex": 60}         # seconds between refreshes of each kind (0: every round, which is every QEVERY seconds)
 QEVERY = 15         # seconds between rounds of the short-market loop
-PREFIX_OF = {"crypto": "Rule", "weather": "Weather", "stocks": "Index"}   # how each rule's bets are labelled
-NAME_OF = {"crypto": "Crypto rule", "weather": "Temperature rule", "stocks": "Stock rule"}
+PREFIX_OF = {"crypto": "Rule", "weather": "Weather", "stocks": "Index", "tsa": "TSA:"}   # how each rule's bets are labelled
+NAME_OF = {"crypto": "Crypto rule", "weather": "Temperature rule", "stocks": "Stock rule", "tsa": "TSA rule"}
 QMIN_LEFT = 90      # a short market is closed to new bets this many seconds before it ends
 STALE = 600         # odds older than this cannot be traded on
 EVERY = 90          # seconds between refreshes
@@ -670,7 +670,7 @@ class Predict:
     def rule_state(self):
         st = self.book.get("rule", {})
         day = clock.day(self.now())
-        return {"on": st.get("on", True), "day": day, "n": st.get("n", 0) if st.get("day") == day else 0, "seen": st.get("seen", [])[-300:], "paused": st.get("paused", ""), "since": st.get("since", 0)}
+        return {"on": st.get("on", True), "day": day, "n": st.get("n", 0) if st.get("day") == day else 0, "seen": st.get("seen", [])[-300:], "paused": st.get("paused", ""), "since": st.get("since", 0), "events": st.get("events", [])[-60:]}
 
     def set_rule(self, on):
         st = self.rule_state(); st["on"] = bool(on)
@@ -712,10 +712,15 @@ class Predict:
         opened = self.book.bets("open")
         rule_open = [b for b in opened if str(b.get("why", "")).startswith("Rule")]
         held = {b["market"] for b in opened}
-        placed = 0
+        placed, tries = 0, []
+        by_id = {m["id"]: m for m in quick}
+        cap = int(params.get("max_bets_per_event", 1))
+        event_of = lambda m: f"{m.get('asset')}|{int(m['end'])}"       # the same coin and the same expiry: a ladder of strikes all riding on one price move
+        seen_open = [event_of(by_id[b["market"]]) for b in rule_open if b["market"] in by_id]
+        listed = list(st.get("events") or [])                      # the events of bets placed, kept in case a market drops out of the feed
+        per = {e: max(seen_open.count(e), listed.count(e)) for e in set(seen_open) | set(listed)}
         for m in sorted(quick, key=lambda m: m["end"]):
-            if len(rule_open) + placed >= quickrule.MAX_OPEN or st["n"] >= quickrule.PER_DAY: break
-            if m.get("group", "crypto") != "crypto" or m["id"] in held or m["id"] in st["seen"] or m.get("asset") not in samples: continue
+            if m.get("group", "crypto") != "crypto"or m["id"] in held or m["id"] in st["seen"] or m.get("asset") not in samples: continue
             buf = samples[m["asset"]]
             if not buf: continue
             over = []
@@ -726,13 +731,18 @@ class Predict:
                 log.append({"t": now, "id": m["id"], "side": side, "paid": round(paid, 4), "fair": round(fair if side == "YES" else 1 - fair, 4),
                             "edge": round(edge, 4), "end": m["end"], "q": m.get("question", "")[:120], "won": None, "pnl": None})
                 self.book.put("edgeskips", log[-300:]); st["seen"].append(m["id"])
-            if not call: continue
+            if call: tries.append((call[2], m, call))
+        for _, m, call in sorted(tries, key=lambda x: -x[0]):     # the strongest edge first, so a ladder of strikes gets its best one
+            if len(rule_open) + placed >= quickrule.MAX_OPEN or st["n"] >= quickrule.PER_DAY: break
+            ev = event_of(m)
+            if per.get(ev, 0) >= cap: continue
             side, fair, edge = call
             if self.veto_check(m, side, m["ask"] if side == "YES" else 1 - m["bid"], "crypto", now): st["seen"].append(m["id"]); continue
             stake, tag = self.stake_for("Rule:", quickrule.STAKE, side, fair)
             r = self.book.buy(m, side, stake, now, True, f"Rule: {fair:.0%} chance of yes by price speed vs {m['yes']:.0%} in the market" + tag)
             st["seen"].append(m["id"])
-            if r.get("verdict") == "Filled on paper": st["n"] += 1; placed += 1; self.detail(r["id"], side, fair, edge, m["end"] - now)
+            if r.get("verdict") == "Filled on paper":
+                st["n"] += 1; placed += 1; per[ev] = per.get(ev, 0) + 1; st["events"] = [*(st.get("events") or [])[-60:], ev]; self.detail(r["id"], side, fair, edge, m["end"] - now)
         self.book.put("rule", st)
         return placed
 
@@ -832,7 +842,7 @@ class Predict:
         t, now = self.team, self.now()
         if t.paused(now): return {"error": "This month's AI budget is used up."}
         cur = self.params(kind)
-        user = (f"Rule: {dict(crypto='crypto up-or-down above a strike price', weather='daily high temperature ranges in several US cities', stocks='hourly stock index up-or-down, priced from the SPY and QQQ funds')[kind]}.\n"
+        user = (f"Rule: {dict(crypto='crypto up-or-down above a strike price', weather='daily high temperature ranges in several US cities', stocks='hourly stock index up-or-down, priced from the SPY and QQQ funds', tsa='weekly average TSA airport screenings above a level, from the days already published')[kind]}.\n"
                 + "Settings you may suggest changes to (current value, allowed range, meaning):\n"
                 + "\n".join(f"- {k}: now {cur[k]}, range {v[1]} to {v[2]}: {v[3]}" for k, v in tuning.SPEC[kind].items())
                 + "\n\n" + tuning.stats(rows))
@@ -1017,6 +1027,11 @@ class Predict:
         opened = self.book.bets("open")
         mine, held, placed = [b for b in opened if str(b.get("why", "")).startswith("TSA:")], {b["market"] for b in opened}, 0
         reasons, info, best, skipped = {}, {}, None, 0
+        cap = int(self.params("tsa").get("max_bets_per_event", 1))
+        week_of = lambda mid, end: str(tsa.week_end(mid) or end)           # the strikes of one week all ride on the same weekly average
+        per = {}
+        for b in mine: wk = week_of(b["market"], b["end"]); per[wk] = per.get(wk, 0) + 1
+        tries = []
         for m in quick:
             if len(mine) + placed >= tsa.MAX_OPEN:
                 say(state="full", open=len(mine) + placed); break
@@ -1029,11 +1044,16 @@ class Predict:
                 if not info and "known" in why: info = {k: why[k] for k in ("end", "known", "need", "next", "holiday") if k in why}
                 if r == "edge" and (best is None or why["edge"] > best): best, info["need_edge"] = why["edge"], why["need_edge"]
                 continue
+            tries.append((call[2], m, call))
+        for _, m, call in sorted(tries, key=lambda x: -x[0]):               # the strongest edge first, so a week's ladder of strikes gets its best one
+            if len(mine) + placed >= tsa.MAX_OPEN or st["n"] >= tsa.PER_DAY: break
+            wk = week_of(m["id"], m["end"])
+            if per.get(wk, 0) >= cap: reasons["sameweek"] = reasons.get("sameweek", 0) + 1; continue
             side, fair, edge, known = call
             stake, tag = self.stake_for("TSA:", tsa.STAKE, side, fair)
             r = self.book.buy(m, side, stake, now, True, f"TSA: {known} of 7 days published; {fair:.0%} chance of {side.lower()} in both readings of which days count, vs {m['yes']:.0%} yes in the market" + tag)
             st["seen"].append(m["id"])
-            if r.get("verdict") == "Filled on paper": st["n"] += 1; placed += 1; self.detail(r["id"], side, fair, edge, m["end"] - now)
+            if r.get("verdict") == "Filled on paper": st["n"] += 1; placed += 1; per[wk] = per.get(wk, 0) + 1; self.detail(r["id"], side, fair, edge, m["end"] - now)
         if not (getattr(self, "tsa_note", None) or {}).get("at") == now or placed:
             say(state="checked", markets=len(quick), skipped=skipped, placed=placed, reasons=reasons, best=best, **info)
         self.book.put("tsarule", st)
@@ -1086,7 +1106,7 @@ class Predict:
     def tsa_status(self):
         st, d = self.tsa_state(), self.tsa
         return {"on": st["on"], "n": st["n"], "max": tsa.PER_DAY, "stake": tsa.STAKE, "ready": bool(d and d.counts), "latest": d.latest() if d else None,
-                "error": d.error if d else "", "record": self.rule_record("TSA"), "backtest": self.tsa_backtest(), "note": getattr(self, "tsa_note", None)}
+                "error": d.error if d else "", "record": self.rule_record("TSA"), "backtest": self.tsa_backtest(), "note": getattr(self, "tsa_note", None), **self.tuning_view("tsa", st)}
 
     def tsa_backtest(self):
         c = self.tsa.cal if self.tsa else None

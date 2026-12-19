@@ -143,6 +143,30 @@ class RuleBettorTests(BookBase, unittest.TestCase):
         self.p.quick_tick(); r = self.p.snapshot()["rule"]; self.assertEqual((r["on"], r["record"]["n"], r["record"]["won"]), (True, 2, 2)); self.assertGreater(r["record"]["pnl"], 0); self.assertIn("Too early", r["record"]["verdict"])
 
 
+class LadderTests(BookBase, unittest.TestCase):
+    """Three strikes of one coin at one expiry all ride on the same price move: only the best edge is bet, unless the setting allows more."""
+    def build(self, per=None):
+        self.price = [100000.0]
+        self.markets = [km(f"KXBTC15M-W-{k}", NOW + 600, floor_strike=s, bid=0.49, ask=0.51) for k, s in enumerate((99990.0, 100000.0, 100010.0))] + [km("KXBTC15M-W-L", NOW + 1500, floor_strike=100000.0, bid=0.49, ask=0.51)]
+        self.p.prices = lambda sym: (self.price[0], self.t[0]) if sym == "BTC/USD" else None
+        for i in range(60):
+            self.t[0] = NOW - 900 + 15 * i; self.price[0] = 100000 * (1 + 0.0002 * (1 if i % 2 else -1)); self.p.sample(self.t[0])
+        self.p.book.put("params", {"crypto": {"max_edge": 0.40, **({"max_bets_per_event": per} if per else {})}})
+        self.t[0] = NOW; self.price[0] = 100150.0; self.p.quick_tick()
+        return [b for b in self.p.snapshot()["open"] if b["why"].startswith("Rule")]
+
+    def test_one_bet_per_coin_and_expiry_and_it_is_the_strongest(self):
+        mine = self.build()
+        self.assertEqual([b["market"] for b in mine], ["K:KXBTC15M-W-0"])           # two strikes clear the bar at that expiry; the lowest has the biggest edge, so it alone is bet
+        n = len(mine); self.p.quick_tick(); self.assertEqual(len([b for b in self.p.snapshot()["open"] if b["why"].startswith("Rule")]), n)
+        self.assertEqual(self.p.params("crypto")["max_bets_per_event"], 1)
+
+    def test_the_setting_can_allow_more_inside_its_limits(self):
+        self.assertEqual(sorted(b["market"] for b in self.build(per=3)), ["K:KXBTC15M-W-0", "K:KXBTC15M-W-1"])      # both strikes that clear the bar
+        import tuning
+        self.assertEqual(tuning.merged("crypto", {"max_bets_per_event": 9})["max_bets_per_event"], 1)
+
+
 class CoinChartTests(BookBase, unittest.TestCase):
     def test_chart_is_the_coins_last_hour_with_the_strike_and_a_live_point(self):
         self.p.candles = lambda sym: [[NOW - 3600 + 60 * i, 0, 0, 0, 73000 + i] for i in range(60)]

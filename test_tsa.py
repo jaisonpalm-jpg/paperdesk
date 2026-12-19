@@ -125,6 +125,14 @@ class PredictTsaTests(RigBase, unittest.TestCase):
         self.assertTrue(all(m["group"] == "weekly" for m in s["quick"])); self.assertEqual(s["tsa"]["n"], 1); self.assertTrue(s["tsa"]["ready"])
         self.p.quick_tick(); self.assertEqual(len([b for b in self.p.snapshot()["open"] if b["why"].startswith("TSA:")]), 1)
 
+    def test_a_weeks_ladder_gets_one_bet_the_strongest_unless_the_setting_allows_more(self):
+        self.rows["KXTSAW"] = [raw_tsa(2.10, .60, .64), raw_tsa(2.15, .60, .64), raw_tsa(round(WEEK_MEAN / 1e6, 2), .48, .52)]
+        self.p.quick_tick(); mine = [b for b in self.p.snapshot()["open"] if b["why"].startswith("TSA:")]
+        self.assertEqual(len(mine), 1)
+        self.p.book.put("params", {"tsa": {"max_bets_per_event": 3}}); self.p.quick_tick()
+        self.assertGreater(len([b for b in self.p.snapshot()["open"] if b["why"].startswith("TSA:")]), 1)
+        self.assertIn("params", self.p.snapshot()["tsa"]); self.assertEqual(self.p.snapshot()["tsa"]["params"][0]["name"], "max_bets_per_event")
+
     def test_off_switch_and_no_data_mean_no_bets(self):
         self.p.act({"a": "tsa_on", "on": False}); self.p.quick_tick(); self.assertFalse(self.p.snapshot()["open"])
         self.p.act({"a": "tsa_on", "on": True}); self.p.tsa.counts = {}; self.p.quick_tick(); self.assertFalse(self.p.snapshot()["open"])

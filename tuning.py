@@ -13,6 +13,7 @@ SPEC = {
                "min_edge": (0.07, 0.04, 0.20, "how much better than the price the rule's chance must be before it bets"),
                "max_gap": (0.30, 0.10, 0.40, "skip a market when the rule's chance is this far from the market's"),
                "max_edge": (0.15, 0.08, 0.40, "skip a bet whose edge is bigger than this: in the record such bets lost far more often than the rule said; 0.40 turns the cap off"),
+               "max_bets_per_event": (1, 1, 5, "bets allowed on one coin at one expiry; a ladder of strikes on the same price move wins or loses together, so only the best edge is kept"),
                "vol_scale": (1.0, 0.7, 2.5, "multiplier on how fast the rule thinks the price moves; above 1 makes it less sure"),
                "min_left": (180, 60, 900, "seconds before close when it stops betting"),
                "max_left": (3600, 600, 3600, "it only bets when at most this many seconds remain")},
@@ -22,6 +23,7 @@ SPEC = {
                "vol_scale": (1.0, 0.7, 2.5, "multiplier on how fast the rule thinks the index moves; above 1 makes it less sure"),
                "min_left": (300, 120, 900, "seconds before the hour ends when it stops betting"),
                "max_left": (3000, 600, 3500, "it only bets when at most this many seconds remain")},
+    "tsa": {"max_bets_per_event": (1, 1, 3, "bets allowed on one week's TSA markets; the strikes of one week all rest on the same weekly average, so only the best edge is kept")},
     "weather": {"min_price": (0.10, 0.03, 0.40, "the cheapest side it will pay for; cheap long shots tend to lose more often than their price says"),
                "min_edge": (0.08, 0.04, 0.25, "how much better than the price the rule's chance must be before it bets"),
                 "max_gap": (0.35, 0.10, 0.50, "skip a market when the rule's chance is this far from the market's"),
@@ -33,7 +35,7 @@ SPEC = {
                 "carry": (0.5, 0.0, 1.0, "how much of today's running gap (station now vs what the forecast said for now) is carried into the expected high"),
                 "veto": (1.0, 0.0, 1.0, "1: skip a bet that leans against what the forecaster's written discussion says; 0: ignore the discussion")},
 }
-REVIEW = ("You review a small paper-trading rule that bets on short crypto, stock index or daily temperature markets using plain math, no AI. "
+REVIEW = ("You review a small paper-trading rule that bets on short crypto, stock index, daily temperature or weekly TSA markets using plain math, no AI. "
           "You are given statistics of its settled bets: how often it won against what its own chance said, by size of edge and by time left. "
           "Explain in plain words, in under 300 characters, the most likely reason it is losing, or say it is doing fine or that the sample is too small. "
           "You may suggest changes only to the settings listed, only within the ranges given, and only when the numbers point at them; with fewer than 20 settled bets prefer no change. "

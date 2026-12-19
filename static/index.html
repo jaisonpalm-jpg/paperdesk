@@ -225,7 +225,7 @@ body:not(.deskhome) .heatallbtn{display:none}.deskname{color:var(--accent)}
 <div class="small mute" id="predwxcredit">Weather data provided by <a href="https://www.visualcrossing.com/" target="_blank" rel="noopener">Visual Crossing Weather</a>.</div><div class="row" id="predwxrow"></div><div id="predwxtune" class="col"></div></div>
 <div id="predrulestock" class="col"><div class="small" id="predstext"></div><div class="row" id="predsrow"></div><div id="predstune" class="col"></div></div>
 <div id="predrulefx" class="col"><div class="small" id="predfxtext"></div><div class="row" id="predfxrow"></div></div>
-<div id="predruletsa" class="col"><div class="small" id="predtsanote" style="font-weight:600"></div><div class="small" id="predtsatext"></div><div class="row" id="predtsarow"></div></div>
+<div id="predruletsa" class="col"><div class="small" id="predtsanote" style="font-weight:600"></div><div class="small" id="predtsatext"></div><div class="row" id="predtsarow"></div><div id="predtsatune"></div></div>
 <div id="predruleeco" class="small mute"></div></div>
 <div class="predbar"><div class="group" id="predsort" role="group" aria-label="Sort markets"></div>
 <label class="small predstake">Stake $<input id="prstake" oninput="updatePay()" type="number" min="1" max="250" step="1" value="50" inputmode="decimal" aria-label="Stake per bet, dollars"></label></div>
@@ -792,9 +792,9 @@ function renderRule(d){
     const fb=el('button',fxs.on?'Forex rule off':'Forex rule on','btn');fb.style.minHeight='36px';fb.onclick=async()=>{await predPost({a:'fx_on',on:!fxs.on});loadPredict()};$('predfxrow').replaceChildren(fb)}
   const ts=d.tsa;if(ts){const tc=ts.record||{n:0};
     set('predtsatext','TSA rule '+(ts.on?'on':'off')+' · $'+ts.stake+' a bet, '+ts.n+' of '+ts.max+' today. For Kalshi\'s weekly "average TSA screenings above X" markets, it uses the days TSA has already published (public government data, out weekday mornings) and estimates the rest from the same weekday a year earlier (near a holiday, the same day relative to that holiday), scaled by how this year compares. Kalshi averages only the days published before the market expires, so it works the chance out both ways and bets only when both beat the price. No AI, paper money only. '+tsaBacktest(ts.backtest)+
-      (ts.latest?'Latest TSA count: '+Number(ts.latest.count).toLocaleString()+' on '+ts.latest.date+'. ':(ts.error?'TSA numbers could not be loaded ('+ts.error+'). ':'Loading TSA numbers… '))+(tc.n?'Settled '+tc.n+', won '+tc.won+', '+sgn(tc.pnl)+'. ':''));
+      (ts.latest?'Latest TSA count: '+Number(ts.latest.count).toLocaleString()+' on '+ts.latest.date+'. ':(ts.error?'TSA numbers could not be loaded ('+ts.error+'). ':'Loading TSA numbers… '))+(tc.n?'Settled '+tc.n+', won '+tc.won+', '+sgn(tc.pnl)+' on '+usd(tc.staked)+' staked. ':'')+(tc.verdict||'')+' One bet per week of markets: the strikes of one week all rest on the same weekly average, so only the best edge is kept.');
     $('predtsanote').textContent=tsaNote(ts);
-    const tb=el('button',ts.on?'TSA rule off':'TSA rule on','btn');tb.style.minHeight='36px';tb.onclick=async()=>{await predPost({a:'tsa_on',on:!ts.on});loadPredict()};$('predtsarow').replaceChildren(tb)}
+    const tb=el('button',ts.on?'TSA rule off':'TSA rule on','btn');tb.style.minHeight='36px';tb.onclick=async()=>{await predPost({a:'tsa_on',on:!ts.on});loadPredict()};$('predtsarow').replaceChildren(tb);$('predtsatune').replaceChildren(tuneBlock('tsa',ts))}
   const sb=el('button',s.on?'Stock rule off':'Stock rule on','btn');sb.style.minHeight='36px';sb.onclick=async()=>{await predPost({a:'stocks_on',on:!s.on});loadPredict()};$('predsrow').replaceChildren(sb);$('predstune').replaceChildren(tuneBlock('stocks',s))}
 function renderScan(d){
   const sc=d.scan;if(!sc)return;
