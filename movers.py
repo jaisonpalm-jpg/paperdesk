@@ -41,7 +41,9 @@ def simulate(agent, bars, day, extras=False):
     for i in session:
         closes, price = [b[1] for b in bars[:i + 1]], bars[i][1]
         value = held_usd * price / entry if entry else 0.0
-        kw = {"volumes": [b[2] for b in bars[:i + 1]], "age": (bars[i][0] - opened) if entry else None, "times": [b[0] for b in bars[:i + 1]]} if extras else {}
+        kw = {"volumes": [b[2] for b in bars[:i + 1]], "age": (bars[i][0] - opened) if entry else None, "times": [b[0] for b in bars[:i + 1]],
+                                                                                                "candles": [[b[0], bars[j - 1][1] if j else b[1], max(b[1], bars[j - 1][1] if j else b[1]), min(b[1], bars[j - 1][1] if j else b[1]), b[1], b[2]]
+                                                                                                            for j, b in list(enumerate(bars[:i + 1]))[-100:]]} if extras else {}
         try: d = agent(closes, value, "SIM", **kw)
         except Exception: continue
         if d.get("action") == "BUY" and not entry:

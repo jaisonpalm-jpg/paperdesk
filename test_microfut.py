@@ -66,3 +66,37 @@ class MicroTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ProfitLockTests(unittest.TestCase):
+    def setUp(self):
+        self.m = microfut.Micro(Path(tempfile.mkdtemp()) / "m.json", momentum_agent, log=lambda *a: None)
+        self.t = OPEN + 3600
+        self.assertEqual(self.m.tick("SPY", mkt(600.0, self.t), self.t), "buy")
+
+    def go(self, price, k):
+        return self.m.tick("SPY", mkt(price, self.t + 60 * k), self.t + 60 * k)
+
+    def test_a_win_under_one_percent_is_not_locked(self):
+        self.assertEqual(self.go(604.0, 1), ""); self.assertFalse(self.m.d["pos"]["MES"]["locked"])
+        self.assertEqual(self.go(600.5, 2), "")                       # gives it all back: no lock to stop it, the trend rule or the 1% stop decide
+        self.assertIn("MES", self.m.d["pos"])
+
+    def test_one_percent_after_fees_arms_the_lock_and_a_half_percent_pullback_sells(self):
+        self.assertEqual(self.go(606.2, 1), "armed"); p = self.m.d["pos"]["MES"]
+        self.assertTrue(p["locked"]); self.assertAlmostEqual(self.m.lock_floor("MES", p), 606.19 * 0.995, places=2)
+        self.assertEqual(self.go(610.0, 2), "peak")                   # the peak moves up and is saved
+        self.assertEqual(self.go(607.5, 3), "")                       # still above 0.5% under the 610 peak
+        self.assertEqual(self.go(606.9, 4), "lock")
+        tr = self.m.d["trades"][0]
+        self.assertGreater(tr["pnl"], 0); self.assertIn("Profit lock", tr["why"]); self.assertEqual(tr["v"], "micro-v2")
+        self.assertEqual(self.m.trips_between(0, self.t + 9999)[0]["notes"]["rule_version"], "micro-v2")
+
+    def test_the_lock_never_sells_below_break_even_and_old_positions_still_work(self):
+        self.go(606.2, 1)
+        p = self.m.d["pos"]["MES"]
+        self.assertGreaterEqual(self.m.lock_floor("MES", p), p["entry"] * (1 + self.m.fee_move("MES", p["entry"])))
+        del p["peak"], p["locked"], p["v"]                             # a position saved before this change
+        self.assertEqual(self.go(601.0, 2), "")
+        self.m.d["trades"].append({"code": "MES", "opened": 1, "closed": 2, "pnl": 1.0, "fund": 0, "entry": 1, "exit": 2, "move": 0, "why": "x"})
+        self.assertEqual(self.m.trips_between(0, 9e12)[-1]["notes"]["rule_version"], "micro-v1")

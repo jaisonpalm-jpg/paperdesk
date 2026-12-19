@@ -1352,6 +1352,17 @@ class Predict:
         return out
 
     # --- what the page shows ---
+    RULE_WHY = re.compile(r"^(Rule|Weather|Index)[: ]|^(TSA|FX):")
+
+    def split(self):
+        """Settled bets and their profit split into the rules' own and the ones placed by hand (or from a team estimate)."""
+        out = {"rules": {"n": 0, "pnl": 0.0}, "manual": {"n": 0, "pnl": 0.0}}
+        for b in self.book.bets("done"):
+            if b["status"] not in ("won", "lost", "sold"): continue
+            g = out["rules" if self.RULE_WHY.match(b.get("why") or "") else "manual"]
+            g["n"] += 1; g["pnl"] = round(g["pnl"] + (b["payout"] or 0) - b["cost"], 2)
+        return out
+
     def snapshot(self):
         now = self.now()
         with self.lock:
@@ -1375,7 +1386,7 @@ class Predict:
                 "markets": [{**m, "est": ests.get(m["id"]), "held": held.get(m["id"])} for m in feed],
                 "quick": [{**m, "held": held.get(m["id"]), "est": ests.get(m["id"]) if m.get("group") == "economy" else None} for m in quick],
                 "quick_fresh": all(now - self.qat.get(g, quick_at) <= QSTALE_BY.get(g, QSTALE) for g in ({m.get("group", "crypto") for m in quick} or {"crypto"})), "quick_error": qerror, "now": now,
-                "record": self.record(), "limits": LIMITS, "fee": FEE, "qfee": QFEE, "rule": self.rule_status(), "weather": self.weather_status(), "stocks": self.index_status(), "tsa": self.tsa_status(), "fx": self.fx_status(), "team_gate": self.team_gate(), "guards": {k: dict(v) for k, v in self.guard_skips.items()}, "veto": self.veto_status(), "edgecap": self.edge_status(), "pos": self.pos.view() if self.pos else None, "qfresh": {g: now - self.qat.get(g, 0) <= QSTALE_BY[g] for g in QSTALE_BY}, "scan": {k: v for k, v in self.scan_state().items() if k in ("on", "last", "n", "found")} | {"max": SCAN_DAY}, "team_ready": bool(t and t.configured() and t.is_on("lead"))}
+                "record": self.record(), "split": self.split(), "limits": LIMITS, "fee": FEE, "qfee": QFEE, "rule": self.rule_status(), "weather": self.weather_status(), "stocks": self.index_status(), "tsa": self.tsa_status(), "fx": self.fx_status(), "team_gate": self.team_gate(), "guards": {k: dict(v) for k, v in self.guard_skips.items()}, "veto": self.veto_status(), "edgecap": self.edge_status(), "pos": self.pos.view() if self.pos else None, "qfresh": {g: now - self.qat.get(g, 0) <= QSTALE_BY[g] for g in QSTALE_BY}, "scan": {k: v for k, v in self.scan_state().items() if k in ("on", "last", "n", "found")} | {"max": SCAN_DAY}, "team_ready": bool(t and t.configured() and t.is_on("lead"))}
 
     def act(self, body):
         now, a = self.now(), body.get("a")

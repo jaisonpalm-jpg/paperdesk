@@ -32,6 +32,9 @@ MAX_MARGIN = 0.5          # at most half the account tied up in margin
 DAILY_LOSS = 1000.0       # no new positions after losing this much in a day
 STOP = 0.01               # a 1% move against a position closes it
 FLAT_AT = 15 * 60 + 55    # minutes after midnight Eastern: everything is closed by 3:55 pm
+LOCK_AT = 0.01            # +1.0% in favor after fees: the stop moves up to break-even...
+LOCK_TRAIL = 0.005        # ...and then trails 0.5% behind the peak
+RULE_VERSION = "micro-v2" # v1: the 1% stop only (12/19/2026 added the profit lock)
 STALE = 600               # a price older than this is not traded on
 
 
@@ -84,7 +87,7 @@ class Micro:
     # --- trading ---
     def open(self, code, px, now, why):
         self.d["cash"] -= FEE
-        self.d["pos"][code] = {"qty": 1, "entry": px, "t": now, "why": why}
+        self.d["pos"][code] = {"qty": 1, "entry": px, "t": now, "why": why, "peak": px, "locked": False, "v": RULE_VERSION}
 
     def close(self, code, px, now, why):
         p = self.d["pos"].pop(code)
@@ -94,13 +97,22 @@ class Micro:
         self.d["fund_pnl"] += fund
         self.d["trades"] = (self.d["trades"] + [{"code": code, "opened": p["t"], "closed": now, "entry": p["entry"], "exit": px,
                                                   "pnl": round(pnl, 2), "fund": round(fund, 2), "move": round(px / p["entry"] - 1, 5),
-                                                  "why": why}])[-200:]
+                                                  "why": why, "v": p.get("v")}])[-200:]
 
     def trips_between(self, t0, t1):
         """Closed micro-futures trades in [t0, t1), shaped like Desk round trips, for the Results breakdown."""
         with self.lock:
             return [{"symbol": x["code"], "t0": x["opened"], "t1": x["closed"], "pnl": x["pnl"], "basis": 0.0, "exit": x.get("why", ""),
-                     "why": "Trend rule: one contract"} for x in self.d["trades"] if t0 <= x["closed"] < t1]
+                     "why": "Trend rule: one contract", "notes": {"rule_version": x.get("v") or "micro-v1"}} for x in self.d["trades"] if t0 <= x["closed"] < t1]
+
+    def fee_move(self, code, entry):
+        """The round-trip fee as a share of the entry price: a move has to beat it before it is a gain."""
+        return 2 * FEE / (per_point(code) * entry)
+
+    def lock_floor(self, code, p):
+        """Where the profit lock sits once armed: break-even after fees, or 0.5% under the peak if that is higher. None until it arms."""
+        if not p.get("locked"): return None
+        return max(p["entry"] * (1 + self.fee_move(code, p["entry"])), p["peak"] * (1 - LOCK_TRAIL))
 
     def tick(self, proxy, market, now=None):
         """Feed one fund's market (the desk's shape: bid, ask, time, bars). Returns what happened, for tests."""
@@ -117,9 +129,17 @@ class Micro:
             done = ""
             if p and (mins >= FLAT_AT or not session(now)):
                 self.close(code, market["bid"], now, "Closed by 3:55 pm Eastern: no overnight positions."); done = "flat"
+            elif p and p.get("locked") and market["bid"] <= self.lock_floor(code, p):
+                self.close(code, market["bid"], now, f"Profit lock: the peak was {p['peak'] / p['entry'] - 1:+.2%} from the entry, sold on a {LOCK_TRAIL:.1%} pullback (never below break-even)."); done = "lock"
             elif p and market["bid"] <= p["entry"] * (1 - STOP):
                 self.close(code, market["bid"], now, f"Stop: down {STOP:.0%} from the entry."); done = "stop"
             elif session(now) and mins < FLAT_AT:
+                if p:      # the profit lock: track the peak, and arm once the move beats +1.0% after fees
+                    was = p.get("peak")
+                    p["peak"] = max(was or p["entry"], market["bid"])
+                    if p.get("locked") and p["peak"] != was: done = "peak"      # saved, so a restart keeps the trail
+                    if not p.get("locked") and market["bid"] / p["entry"] - 1 - self.fee_move(code, p["entry"]) >= LOCK_AT:
+                        p["locked"] = True; done = "armed"
                 closes = [c for _, c in market.get("bars") or []]
                 bar = (market.get("bars") or [[0]])[-1][0]
                 if len(closes) >= 32 and self.d["bar"].get(code) != bar:    # one decision per finished 15-minute bar, as the desks do
@@ -150,9 +170,10 @@ class Micro:
                 rows.append({"code": code, "name": c["name"], "proxy": c["proxy"], "per_point": per_point(code), "margin": c["margin"],
                              "index": round(last[1] * c["factor"], 1) if last else None, "notional": round(last[1] * per_point(code)) if last else None,
                              "trades": len(mine), "pnl": round(sum(x["pnl"] for x in mine), 2), "fund": round(sum(x["fund"] for x in mine), 2),
-                             "open": {"entry": p["entry"], "pnl": round(self.open_pnl(code), 2), "t": p["t"]} if p else None})
+                             "open": {"entry": p["entry"], "pnl": round(self.open_pnl(code), 2), "t": p["t"], "locked": bool(p.get("locked")),
+                                      "lock_at": self.lock_floor(code, p)} if p else None})
             eq = self.equity()
             return {"equity": round(eq, 2), "start": START, "cash": round(self.d["cash"], 2), "margin_used": self.margin_used(),
                     "today": round(eq - self.d["day_start"], 2), "trades": len(tr), "won": won, "fund_pnl": round(self.d["fund_pnl"], 2),
                     "futures_pnl": round(sum(x["pnl"] for x in tr), 2), "rows": rows, "recent": list(reversed(tr[-8:])), "since": self.d["born"],
-                    "limits": {"fee": FEE, "max_margin": MAX_MARGIN, "daily_loss": DAILY_LOSS, "stop": STOP, "fund_stake": FUND_STAKE}}
+                    "limits": {"fee": FEE, "max_margin": MAX_MARGIN, "daily_loss": DAILY_LOSS, "stop": STOP, "fund_stake": FUND_STAKE, "lock_at": LOCK_AT, "lock_trail": LOCK_TRAIL, "rule_version": RULE_VERSION}}

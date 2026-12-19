@@ -29,7 +29,41 @@ def card(a):
             "avg_win": round(sum(wins) / len(wins), 2) if wins else None, "avg_loss": round(sum(losses) / len(losses), 2) if losses else None,
             "best": round(max(wins), 2) if wins else None, "worst": round(min(losses), 2) if losses else None,
             "last": max((t["t1"] for t in trips), default=None), "since": a.get("since"),
-            "parts": a.get("parts") or [], "rules": a.get("rules") or []}
+            "parts": a.get("parts") or [], "rules": a.get("rules") or [], "note": a.get("note", ""), "versions": versions_of(trips)}
+
+
+def pf(trips):
+    """Profit factor: what the winners made over what the losers lost. None with no losers and no winners, 99 when nothing was lost."""
+    w, l = sum(t["pnl"] for t in trips if t["pnl"] > 0), -sum(t["pnl"] for t in trips if t["pnl"] <= 0)
+    return None if not w and not l else 99.0 if l <= 0 else w / l
+
+
+def versions_of(trips):
+    """Closed trades split by the rule version that opened them: [{name, trades, won_n, net, pf}], newest version first.
+    Trades from before versions were stamped count as one earlier version, named after the first stamped one. Empty when nothing is stamped."""
+    stamped = {}
+    for t in trips:
+        v = (t.get("notes") or {}).get("rule_version") if isinstance(t.get("notes"), dict) else None
+        stamped.setdefault(v, []).append(t)
+    names = [v for v in stamped if v]
+    if not names: return []
+    old = stamped.pop(None, [])
+    out = [{"name": v, "trades": len(g), "won_n": sum(1 for t in g if t["pnl"] > 0), "net": round(sum(t["pnl"] for t in g), 2), "pf": pf(g)} for v, g in stamped.items()]
+    out.sort(key=lambda r: max(t["t1"] for t in stamped[r["name"]]), reverse=True)
+    if old: out.append({"name": "before versions", "trades": len(old), "won_n": sum(1 for t in old if t["pnl"] > 0), "net": round(sum(t["pnl"] for t in old), 2), "pf": pf(old)})
+    return out
+
+
+STEP_UP_N, STEP_UP_PF = 25, 1.3
+
+
+def milestone(trips):
+    """The Setup rule's sizing step-up note: 25 closed trades with profit factor above 1.3 unlocks a review of the order size (never an automatic raise)."""
+    n, f = len(trips), pf(trips)
+    shown = "no losers yet" if f == 99.0 else "none yet" if f is None else f"{f:.2f}"
+    if n < STEP_UP_N: return f"Sizing step-up review: {n} of {STEP_UP_N} closed trades (profit factor {shown}, needs above {STEP_UP_PF}). Stays at the current order size until then."
+    if f is not None and f > STEP_UP_PF: return f"Sizing step-up review UNLOCKED: {n} closed trades with profit factor {shown}. Look at the numbers, then decide; nothing changes by itself."
+    return f"Sizing step-up review not unlocked: {n} closed trades but profit factor is {shown}, needs above {STEP_UP_PF}."
 
 
 def build(accounts, log=print):

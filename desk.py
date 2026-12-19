@@ -38,6 +38,7 @@ import modeltrial
 import microfut
 import catalysts
 import setups
+import trendfilter
 import newsaudit
 import accounts as accounts_mod
 import quickrule
@@ -295,6 +296,7 @@ class Desk:
         self.regime = None       # guards.Regime: size new buys by the market's mood (team desks and their twin only)
         self.guard_kind = None   # "crypto", "stocks" or "fx": which regime and time stop apply
         self.guard_links = False # refuse a new position that moves with positions already held
+        self.entry_filter = None  # (symbol, market, now) -> '' or why a buy must wait; the trend rule's extra checks
         self.vwap_exit = False    # sell when the price reaches today's VWAP, if that is above the take-profit arm level (the dip rule)
         self.rule_version = None  # stamped on every new buy's notes, so a change of rules can be told apart in the results
         self.time_stop = None    # seconds a position may go nowhere before it is sold
@@ -418,6 +420,8 @@ class Desk:
                 p = dict(p, usd=usd, why=(str(p.get("why", "")) + note)[:400])
         if action in ("BUY", "SELL"):
             blocked = self.risk_check(action, usd, now, sym)
+            if not blocked and action == "BUY" and self.entry_filter:
+                blocked = self.entry_filter(sym, self.markets.get(sym), now) or None
             if blocked:
                 verdict = "Blocked: " + blocked
                 rule = guards.rule_of(blocked) if action == "BUY" and self.guard_kind else None
@@ -607,6 +611,7 @@ class Desk:
         if "volumes" in names:                                  # trading volume per candle, lined up with the closes (None where the feed gave none)
             v = m.get("vols") or []
             extra["volumes"] = v[-len(closes):] if len(v) >= len(closes) else None
+        if "candles" in names: extra["candles"] = (m.get("candles") or [])[-len(closes):]   # the same candles with highs, lows and volume
         if "times" in names: extra["times"] = [t for t, _ in (m.get("bars") or [])][-len(closes):]
         if "entry" in names:                                    # average cost per unit of the open position, fees included
             q = self.qty(sym)
@@ -1365,6 +1370,9 @@ def main():
             x.guard_kind, x.guard_links, x.time_stop, x.fee_filter = kind, True, guards.HOLD[kind], True
             if kind == "crypto": x.rule_version = "team-crypto-v2"   # v1: 12-hour time stop
     threading.Thread(target=regime.loop, daemon=True).start()
+    for k, x in shadows.items():   # trend-v2 (12/19/2026): crypto and forex only. Longs need a trending mood, price at or above VWAP and a real (not whisker-thin) cross
+        if k in ("crypto", "fx"):
+            x.entry_filter, x.rule_version = trendfilter.make(regime if k == "crypto" else None, k), trendfilter.RULE_VERSION
 
     def setup_context(sym):
         c = team.setups.candles(sym) if team.setups else []
@@ -1385,6 +1393,11 @@ def main():
         setupdesks[k] = x
     spike_agent = spike.make_agent(team.news.items)
     spikes = {k: Desk(STORE / f"spike_{k}.db", spike_agent, "Spike rule", list(d.symbols)) for k, d in desks.items()}
+    for k, x in spikes.items():   # spike-v2 (12/19/2026): crypto and stocks wait for a retest and use the volatility stop; forex is unchanged
+        if k in ("crypto", "stocks"):
+            x.rule_version = spike.RULE_VERSION
+            if x.get("stop_mode", None) != "atr":
+                with x.lock: x.put("stop_mode", "atr"); x.db.commit()
     dip_agent = dip.make_agent(team.news.items)
     dips = {k: Desk(STORE / f"dip_{k}.db", dip_agent, "Dip rule", list(d.symbols)) for k, d in desks.items()}
     DIP_KEEP = {}
@@ -1615,7 +1628,7 @@ def main():
             out.append(("AI team", f"Setup rule + veto · {kinds.get(k, k)}", "Code finds a pullback in an uptrend; the team's Skeptic may only veto it. Same stops, guards and exits as the team.", x))
         for label, group in (("Trend rule", shadows), ("Spike rule", spikes), ("Dip rule", dips), ("Short rule", shorts)):
             for k, d in group.items(): out.append(("Comparison rules", f"{label} · {kinds.get(k, k)}", rule_what[label], d))
-        out += [("Other tests", "Copy longs", "Copies the longs of watched Hyperliquid wallets, skipping any already 0.5% past the trader's fill, with the volatility stop.", copier.desks["long"]),
+        out += [("Other tests", "Copy longs", "Copies the longs of watched Hyperliquid wallets within 3 minutes, skipping any already 0.1% past the trader's fill or against the hourly trend or VWAP, with the volatility stop. Pauses itself when the last 30 copies were bad.", copier.desks["long"]),
                 ("Other tests", "Copy shorts", "Copied the shorts of watched Hyperliquid wallets. Paused 12/18/2026: no new copies, open ones still close.", copier.desks["short"]),
                 ("Other tests", "BTC scalp test", "Code-only Bitcoin scalps from the order book. Ended 12/18/2026: 0 of 20 after the app's fees.", scalper),
                 ("Other tests", "Micro futures", "One-contract micro futures on the trend rule.", micro)]
@@ -1623,8 +1636,8 @@ def main():
 
     entry_of = {"AI team": "Entry: the AI team decides what to buy and when (chart, news and setup readers, the skeptic, risk and the Desk Lead); code can only shrink or block it",
                 "Fixed-stop twin": "Entry: takes exactly the AI team's orders, before any volatility sizing",
-                "Team shorts": "Entry: the team's own short picks on stocks", "Trend rule": "Entry: buys when the 2-hour average is above the 8-hour average, sells when it drops below. No AI",
-                "Spike rule": "Entry: buys a sudden jump on heavy volume. No AI", "Dip rule": "Entry: buys a sharp drop that looks overdone. No AI",
+                "Team shorts": "Entry: the team's own short picks on stocks", "Trend rule": "Entry: buys when the 2-hour average is above the 8-hour average, sells when it drops below. Crypto and forex (trend-v2) also need the price at or above today's VWAP, a clear gap over the 8-hour average (more than 0.25 hourly ranges) and, for crypto, a trending market mood. No AI",
+                "Spike rule": "Entry: buys a sudden jump on heavy volume. Crypto and stocks (spike-v2) wait one candle for a retest that holds the breakout level, keeps a higher low and closes at or above VWAP. No AI", "Dip rule": "Entry: buys a sharp drop that looks overdone. Exits (dip-v2): volatility stop and sizing, +2.0% take-profit arm with a 0.5% trail (crypto, stocks), or today's VWAP when that is higher. No AI",
                 "Short rule": "Entry: bets on falls with a plain price rule. No AI",
                 "Copy longs": f"Entry: copies a followed wallet's new long within {copytrade.FRESH // 60} minutes, unless the price is already {copytrade.LATE:.1%} past their fill or the coin's hourly trend is not up or it is under today's VWAP; pauses itself if the last {copytrade.PAUSE_N} copies won under {copytrade.PAUSE_WIN:.0%} and lost money; closes when they close or after {copytrade.HOLD_MAX // 3600} hours",
                 "Copy shorts": "Entry: paused, no new copies; open copies close when the trader closes or after 24 hours",
@@ -1636,7 +1649,8 @@ def main():
             held = [x for x in d.symbols if d.qty(x) > 0]
             return {"group": group, "name": name, "what": what, "status": status, "start": start, "cash": d.get("cash", start),
                     "open": len(held), "open_value": d.exposure(), "trips": d.trips_between(0, time.time() + 1), "since": d.get("born", None),
-                    "rules": [x for x in [next((v for k, v in entry_of.items() if name.startswith(k)), "")] if x] + d.rules_list()}
+                    "rules": [x for x in [next((v for k, v in entry_of.items() if name.startswith(k)), "")] if x] + d.rules_list(),
+                    **({"note": accounts_mod.milestone(d.trips_between(0, time.time() + 1))} if name.startswith("Setup rule + veto") else {})}
         one.__name__ = name
         return one
 
@@ -1677,7 +1691,7 @@ def main():
         return {"group": "Other tests", "name": "Micro futures", "status": "Testing", "what": "One-contract micro futures on the trend rule.",
                 "start": microfut.START, "cash": v["equity"], "open": sum(1 for r in v["rows"] if r.get("open")), "open_value": 0,
                 "open_note": "open contracts are counted in the balance", "trips": micro.trips_between(0, time.time() + 1),
-                "rules": ["Entry: one contract when the trend rule turns, long or short", f"Stop: closes a contract after a {microfut.STOP:.0%} move against it",
+                "rules": ["Entry: one contract when the trend rule turns, long or short", f"Stop: closes a contract after a {microfut.STOP:.0%} move against it", f"Profit lock (micro-v2): at +{microfut.LOCK_AT:.1%} after fees the stop moves to break-even, then trails {microfut.LOCK_TRAIL:.1%} behind the peak",
                           f"Limits: at most {microfut.MAX_MARGIN:.0%} of the account in margin; no new positions after losing ${microfut.DAILY_LOSS:,.0f} in a day"]}
 
     def all_accounts():

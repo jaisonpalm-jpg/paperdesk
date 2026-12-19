@@ -827,7 +827,7 @@ function renderPredict(){
   $('predsort').style.display=predMode==='quick'?'none':'';$('predscan').parentElement.style.display=predMode==='quick'?'none':'';
   $('predsort').replaceChildren(...PSORT.map(([k,w])=>{const c=el('button',w);c.setAttribute('aria-pressed',String(predSort===k));c.onclick=()=>{predSort=k;renderPredict()};return c}));renderScan(d);renderRule(d);
   const rbs=[d.rule,d.weather,d.stocks].map(x=>x&&x.record).filter(Boolean),rbn=rbs.reduce((a,x)=>a+x.n,0),rbp=rbs.reduce((a,x)=>a+x.pnl,0);
-  const sum=$('predsum');sum.replaceChildren(...[['Account value',usd(d.equity)],['Since start',sgn(d.pnl),d.pnl>=0?'up':'down'],['Cash',usd(d.cash)],['Rule bets settled',rbn?rbn+' · '+sgn(rbp):'0',rbn?(rbp>=0?'up':'down'):''],['Team estimates',d.record?d.record.n+' of '+d.record.need:'–']].map(([k,v,c])=>{const x=el('div');x.append(el('span',k,'small mute'),el('b',v,c||''));return x}));
+  const sum=$('predsum');sum.replaceChildren(...[['Account value',usd(d.equity)],['Since start',sgn(d.pnl),d.pnl>=0?'up':'down'],['Cash',usd(d.cash)],['Rule bets settled',rbn?rbn+' · '+sgn(rbp):'0',rbn?(rbp>=0?'up':'down'):''],['Rules-only P&L',d.split?d.split.rules.n+' · '+sgn(d.split.rules.pnl):'–',d.split&&d.split.rules.n?(d.split.rules.pnl>=0?'up':'down'):''],['Manual P&L',d.split?d.split.manual.n+' · '+sgn(d.split.manual.pnl):'–',d.split&&d.split.manual.n?(d.split.manual.pnl>=0?'up':'down'):''],['Team estimates',d.record?d.record.n+' of '+d.record.need:'–']].map(([k,v,c])=>{const x=el('div');x.append(el('span',k,'small mute'),el('b',v,c||''));return x}));
   set('predwarn',d.error||(!d.at?'Loading the odds…':!d.fresh?'The odds are out of date, so new bets are paused.':''));
   const who=b=>{const w=b.why||'';return /^Rule[: ]/.test(w)?'crypto':/^Weather[: ]/.test(w)?'temp':/^Index[: ]/.test(w)?'stocks':/^TSA:/.test(w)?'tsa':/^FX:/.test(w)?'fx':'yours'},
     WHO=[['all','All'],['crypto','Crypto'],['temp','Temp'],['stocks','Stocks'],['tsa','TSA'],['fx','Forex'],['yours','Yours']],
@@ -1072,6 +1072,8 @@ async function loadAccounts(){let o;try{const r=await fetch('api/accounts');if(!
       cell('Win rate',a.win_rate==null?'–':Math.round(a.win_rate*100)+'%');cell('Avg win / loss',(a.avg_win==null?'–':acMoney(a.avg_win))+' / '+(a.avg_loss==null?'–':acMoney(a.avg_loss)));cell('Best / worst',(a.best==null?'–':acMoney(a.best))+' / '+(a.worst==null?'–':acMoney(a.worst)));
       c.append(st);
       if(a.open&&Math.abs(a.unrealized)>=0.01)c.append(el('div',`Open positions are ${a.unrealized>=0?'up':'down'} ${acMoney(Math.abs(a.unrealized))}`+(a.open_note?` (${a.open_note})`:''),'small'));
+      if(a.note)c.append(el('div',a.note,'small'));
+      if(a.versions&&a.versions.length){const vl=el('div',null,'small');vl.textContent='By rule version: '+a.versions.map(v=>`${v.name} ${v.won_n}/${v.trades} ${acMoney(v.net,1)}`+(v.pf!=null&&v.trades>=5?` (PF ${v.pf>=99?'n/a':v.pf.toFixed(2)})`:'')).join(' · ');c.append(vl)}
       if(a.parts.length){const pl=el('div',null,'small');pl.textContent='By rule: '+a.parts.map(p=>`${p.name} ${p.won_n}/${p.trades} ${acMoney(p.net,1)}`).join(' · ');c.append(pl)}
       if(a.rules.length){c.append(el('div','Rules',"small mute"));const ul=el('ul',null,'acrules');a.rules.forEach(r=>ul.append(el('li',r)));c.append(ul)}
       if(a.last)c.append(el('div','Last closed '+new Date(a.last*1000).toLocaleString([],{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}),'small mute'));

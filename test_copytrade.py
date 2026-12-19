@@ -19,7 +19,7 @@ def fill(t, d, coin="BTC", px=100.0, usd=50_000): return {"t": t, "coin": coin, 
 
 def market(sym, price, t):
     c = [price] * 40; times = [t - 900 * (40 - i) for i in range(40)]
-    m = mkt(c, [1000.0] * 40, times, sym); m["time"] = t; return m
+    m = mkt(c, [1000.0] * 40, times, sym); m["time"] = t; m["candles"] = []; return m
 
 
 class CopyTests(unittest.TestCase):
