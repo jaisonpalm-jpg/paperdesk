@@ -5,8 +5,9 @@ The opposite bet to the spike rule: it bets a sudden move snaps partly back inst
 
 Buy when the last half hour fell much more than usual, the price before the drop was above its average of the last 16 hours
 (a pullback in an uptrend, not a collapse), and no headline from the last two hours names the market.
-Sell when the price recovers about half a normal-sized dip above the entry, when it falls a full dip further, or after four hours;
-the desk's own stop-loss and take-profit also apply.
+Exits (dip-v2, 12/19/2026): the desk's 2x hourly-ATR volatility stop with volatility sizing, the trailing take profit (arms at +2.0% after fees,
+sells on a 0.5% pullback from the high; crypto and stocks), a sale at today's VWAP when that is above the arm level, and four hours
+at most. The old fixed stop and half-dip bounce are gone: the agent no longer sells on price, only on the clock.
 """
 import math
 import statistics
@@ -16,6 +17,8 @@ LOOK = 64                     # candles used to judge a normal move and the tren
 DIP_X = 3.0                   # the 30-minute drop must be this many normal 15-minute moves...
 MIN_DROP = {"crypto": 0.008, "stock": 0.005, "fx": 0.002}   # ...and at least this big
 HOLD_MAX = 4 * 3600
+RULE_VERSION = "dip-v2"       # v1: fixed 1.5% stop, exit at half a dip bounce
+ARM, PULLBACK = 0.02, 0.005   # take profit arms at +2.0% after fees and trails 0.5% (crypto and stocks; forex keeps its own small exits)
 GAP = 1200
 STAKE = 2000
 NEWS_FRESH = 7200
@@ -37,13 +40,9 @@ def make_agent(news=None, now=None):
         price = closes[-1]
 
         if position_value > 0:
-            if entry and price >= entry * (1 + dip / 2):
-                return {"action": "SELL", "usd": position_value, "why": f"Dip rule: bounced {price / entry - 1:+.2%} from the entry, taking it."}
-            if entry and price <= entry * (1 - dip):
-                return {"action": "SELL", "usd": position_value, "why": f"Dip rule: kept falling ({price / entry - 1:+.2%} from the entry), getting out."}
             if age is not None and age >= HOLD_MAX:
                 return {"action": "SELL", "usd": position_value, "why": f"Dip rule: four hours without a bounce, out at {price / entry - 1:+.2%}." if entry else "Dip rule: four hours up, out."}
-            return {"action": "HOLD", "usd": 0, "why": "Dip rule: waiting for the bounce."}
+            return {"action": "HOLD", "usd": 0, "why": "Dip rule: waiting for the bounce; the desk's volatility stop and take profit are watching."}
 
         if times and len(times) >= 3 and kind != "crypto" and times[-1] - times[-3] > GAP + 900:
             return {"action": "HOLD", "usd": 0, "why": "Right after a market close: an overnight or weekend gap is not a dip."}

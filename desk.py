@@ -295,6 +295,8 @@ class Desk:
         self.regime = None       # guards.Regime: size new buys by the market's mood (team desks and their twin only)
         self.guard_kind = None   # "crypto", "stocks" or "fx": which regime and time stop apply
         self.guard_links = False # refuse a new position that moves with positions already held
+        self.vwap_exit = False    # sell when the price reaches today's VWAP, if that is above the take-profit arm level (the dip rule)
+        self.rule_version = None  # stamped on every new buy's notes, so a change of rules can be told apart in the results
         self.time_stop = None    # seconds a position may go nowhere before it is sold
         self.fee_filter = False  # refuse a new position in a market too quiet to beat the fees
         self.mirror = None # another desk that takes the same team orders with the old fixed stop (see copy_in), for the stops test
@@ -450,7 +452,10 @@ class Desk:
                 verdict = "Filled on paper"
         elif action != "HOLD":
             verdict = "Blocked: unknown action"
-        self.log(now, action, usd, price, p["why"], verdict, sym, p.get("notes"))
+        notes = p.get("notes")
+        if action == "BUY" and verdict == "Filled on paper" and getattr(self, "rule_version", None):
+            notes = dict(notes or {}, rule_version=self.rule_version)   # which version of the rules opened this trade, so old and new results stay apart
+        self.log(now, action, usd, price, p["why"], verdict, sym, notes)
 
     def rules_list(self):
         """The exit and risk rules this account trades under, in plain words, from its live settings."""
@@ -552,6 +557,12 @@ class Desk:
         if peak: out["exit"] = max(peak * (1 - self.limit("pullback")), even)  # the trailing sell only fires above break-even
         return out
 
+    def at_vwap(self, sym, m, now):
+        """True when today's VWAP sits above the take-profit arm level and the price has reached it (a dip bought well under VWAP sells there)."""
+        lv = self.levels(sym)
+        vw = setupveto.vwap_today(m.get("candles"), sym, now) if m.get("candles") and lv else None
+        return bool(vw and vw >= lv["arm"] and m["bid"] >= vw)
+
     def check_exits(self, now, sym=SYMBOL):
         """Plain code, every price check, no agent involved. Runs even while halted."""
         m, gain = self.markets[sym], self.gain(sym)
@@ -566,6 +577,8 @@ class Desk:
         stop = self.stop_pct(sym)
         if gain <= -stop:
             why = f"Stop-loss: position down {-gain:.2%} after fees" + (f" (volatility stop {stop:.1%})." if stop != self.limit("stop_loss") else ".")
+        elif self.vwap_exit and self.at_vwap(sym, m, now):
+            why = f"Take profit: price reached today's VWAP, locking in {gain:.2%} after fees."
         elif peak or gain >= self.limit("take_arm"):
             peak = max(peak or 0, m["bid"])
             self.put(pos("peak", sym), peak)
@@ -711,8 +724,11 @@ class Desk:
     def trips_between(self, t0, t1):
         """Round trips that closed in [t0, t1), with what started them and how long they were held, for the Journal recap."""
         with self.lock:
-            rows = [dict(zip(("t", "action", "usd", "price", "why", "verdict", "symbol"), r)) for r in
-                    self.db.execute("SELECT t, action, usd, price, why, verdict, symbol FROM log WHERE t < ? ORDER BY t", (t1,)).fetchall()]
+            rows = [dict(zip(("t", "action", "usd", "price", "why", "verdict", "symbol", "notes"), r)) for r in
+                    self.db.execute("SELECT t, action, usd, price, why, verdict, symbol, notes FROM log WHERE t < ? ORDER BY t", (t1,)).fetchall()]
+        for r in rows:
+            try: r["notes"] = json.loads(r["notes"]) if r["notes"] else None
+            except ValueError: r["notes"] = None
         return [t for t in stats.round_trips(rows, fee_of) if t0 <= t["t1"] < t1]
 
     def window(self, t0):
@@ -1347,6 +1363,7 @@ def main():
         for x in (d, d.mirror):
             x.regime = regime if kind != "fx" else None
             x.guard_kind, x.guard_links, x.time_stop, x.fee_filter = kind, True, guards.HOLD[kind], True
+            if kind == "crypto": x.rule_version = "team-crypto-v2"   # v1: 12-hour time stop
     threading.Thread(target=regime.loop, daemon=True).start()
 
     def setup_context(sym):
@@ -1364,17 +1381,25 @@ def main():
         if x.get("stop_mode", None) is None:
             with x.lock: x.put("stop_mode", "atr"); x.db.commit()
         x.regime, x.guard_kind, x.guard_links, x.time_stop, x.fee_filter = regime, k, True, guards.HOLD[k], True
+        x.rule_version = setupveto.RULE_VERSION[k]
         setupdesks[k] = x
     spike_agent = spike.make_agent(team.news.items)
     spikes = {k: Desk(STORE / f"spike_{k}.db", spike_agent, "Spike rule", list(d.symbols)) for k, d in desks.items()}
     dip_agent = dip.make_agent(team.news.items)
     dips = {k: Desk(STORE / f"dip_{k}.db", dip_agent, "Dip rule", list(d.symbols)) for k, d in desks.items()}
+    DIP_KEEP = {}
+    for k, x in dips.items():   # dip-v2 (12/19/2026): the team's volatility stop and sizing, a +2.0% / 0.5% trailing take profit (crypto, stocks), a sale at VWAP when that is higher
+        x.rule_version, x.vwap_exit = dip.RULE_VERSION, True
+        DIP_KEEP[k] = {"take_arm": dip.ARM, "pullback": dip.PULLBACK} if k != "fx" else {}
+        if x.get("stop_mode", None) != "atr":
+            with x.lock: x.put("stop_mode", "atr"); x.db.commit()
     shorts = {k: Desk(STORE / f"short_{k}.db", short.make_agent(), "Short rule", list(d.symbols)) for k, d in desks.items()}
     tshort = Desk(STORE / "team_short.db", lambda c, h, symbol="SPY": {"action": "HOLD", "usd": 0, "why": "Starting up."}, "Team shorts", list(desks["stocks"].symbols))
     teamshort.fund(tshort)
     copies = {"long": Desk(STORE / "copy_long.db", copytrade.agent, "Copy longs", list(desks["crypto"].symbols)),
               "short": Desk(STORE / "copy_short.db", copytrade.agent, "Copy shorts", list(desks["crypto"].symbols))}
     for c in copies.values(): copytrade.fund(c)
+    copies["long"].rule_version = copytrade.RULE_VERSION
     if copies["long"].get("stop_mode", None) is None:   # copy longs: the volatility stop, so a copy is not shaken out of the trader's idea
         with copies["long"].lock: copies["long"].put("stop_mode", "atr"); copies["long"].db.commit()
     alerts = Alerts(STORE / "alerts.db", os.environ)
@@ -1418,7 +1443,7 @@ def main():
                         except Exception as e:
                             print("Spike desk problem:", sym, type(e).__name__, e)
                         try:
-                            scoreboard.follow(desk, dips[k], m)     # and the dip rule
+                            scoreboard.follow(desk, dips[k], m, keep=DIP_KEEP[k])     # and the dip rule
                         except Exception as e:
                             print("Dip desk problem:", sym, type(e).__name__, e)
                         try:
@@ -1601,7 +1626,7 @@ def main():
                 "Team shorts": "Entry: the team's own short picks on stocks", "Trend rule": "Entry: buys when the 2-hour average is above the 8-hour average, sells when it drops below. No AI",
                 "Spike rule": "Entry: buys a sudden jump on heavy volume. No AI", "Dip rule": "Entry: buys a sharp drop that looks overdone. No AI",
                 "Short rule": "Entry: bets on falls with a plain price rule. No AI",
-                "Copy longs": f"Entry: copies a followed wallet's new long within {copytrade.FRESH // 60} minutes, unless the price is already {copytrade.LATE:.1%} past their fill; closes when they close or after {copytrade.HOLD_MAX // 3600} hours",
+                "Copy longs": f"Entry: copies a followed wallet's new long within {copytrade.FRESH // 60} minutes, unless the price is already {copytrade.LATE:.1%} past their fill or the coin's hourly trend is not up or it is under today's VWAP; pauses itself if the last {copytrade.PAUSE_N} copies won under {copytrade.PAUSE_WIN:.0%} and lost money; closes when they close or after {copytrade.HOLD_MAX // 3600} hours",
                 "Copy shorts": "Entry: paused, no new copies; open copies close when the trader closes or after 24 hours",
                 "Setup rule + veto": f"Entry: buys ${setupveto.STAKE:,.0f} when the 15-minute and hourly trends are up, RSI is {setupveto.RSI_LO}-{setupveto.RSI_HI}, the price is at or above today's VWAP and the last candle closed up, unless the Skeptic vetoes it; sells when the 15-minute trend turns down"}
 

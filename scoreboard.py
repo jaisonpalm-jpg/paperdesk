@@ -15,11 +15,11 @@ MIN_TRADES = 20      # ...and this many closed team trades; before that the card
 POINT = 0.0025       # returns closer than a quarter of a point are called level
 
 
-def follow(live, shadow, market, now=None, own_limits=False):
+def follow(live, shadow, market, now=None, own_limits=False, keep=None):
     """Feed the shadow desk the same market tick the live desk just got. Keeps its markets, and unless own_limits its limits, in step with the live desk."""
     for sym in live.symbols:
         if sym not in shadow.symbols: shadow.add_symbol(sym)   # a market removed from the live desk is left alone: its position would otherwise vanish
-    limits = live.get("limits", {})
+    limits = dict(live.get("limits", {}), **(keep or {}))   # keep: limits this shadow holds to whatever the live desk uses
     if not own_limits and shadow.get("limits", {}) != limits: shadow.put("limits", limits)
     if shadow.get("born", None) is None: shadow.put("born", now or time.time())
     if market.get("symbol") in shadow.symbols: shadow.tick(market, now)

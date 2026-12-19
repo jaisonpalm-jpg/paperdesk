@@ -149,7 +149,7 @@ class FairTestTests(unittest.TestCase):
         self.w.rows = [fill(T0 - 900, "Open Long")]; self.c.step(T0)
         self.w.rows.append(fill(T0 + 30, "Open Long", px=99.0)); self.assertEqual(self.c.step(T0 + 60), 0)   # now 100: 1% past their fill
         self.assertIn("already 1.0% above their fill", self.c.view()["last"][0]["text"])
-        self.w.rows.append(fill(T0 + 90, "Open Long", px=99.8)); self.assertEqual(self.c.step(T0 + 120), 1)  # 0.2%: copied
+        self.w.rows.append(fill(T0 + 90, "Open Long", px=99.95)); self.assertEqual(self.c.step(T0 + 120), 1)  # 0.05%: copied
 
     def test_copy_longs_use_the_volatility_stop_from_hourly_candles(self):
         class P:

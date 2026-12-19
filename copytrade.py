@@ -2,18 +2,20 @@
 
 When a followed wallet opens a long on a coin your Crypto desk watches, the copy-longs account buys $1,000 of it; when that same
 wallet closes the long, the copy sells. Shorts go to the copy-shorts account, which sees flipped prices like the short rule (see short.py),
-so it gains when the price falls. A trade is copied only if the app sees it within 20 minutes, and every copy is closed after 24 hours
+so it gains when the price falls. A trade is copied only if the app sees it within 3 minutes, and every copy is closed after 24 hours
 whatever the trader does. Same fees, risk limits and stop-losses as every desk. Paper only: nothing here can trade a real wallet.
 
 It answers one question on the Scoreboard: does following these traders pay after the delay and the fees?
 """
 import time
 
-LATE = 0.005        # skip a copy when the price has already moved this much past the trader's fill
+RULE_VERSION = "copylong-v2"   # 12/19/2026: 3-minute lag, +0.1% chase cap, trend + VWAP confirmation, auto-pause (v1: 20 minutes, +0.5%, no filter)
+LATE = 0.001        # skip a copy when the price has already moved this much past the trader's fill
 SHORTS = False      # copy shorts paused (12/18/2026, 7 of 31 won): open copies still close as before, no new ones
 START = 10_000.0
 STAKE = 1_000.0
-FRESH = 20 * 60
+FRESH = 3 * 60
+PAUSE_N, PAUSE_WIN, PAUSE_PNL = 30, 0.35, 0.0   # pause new copies when the last 30 closed copies won under 35% and lost money net
 HOLD_MAX = 24 * 3600
 
 
@@ -22,6 +24,39 @@ def agent(closes, position_value, symbol="BTC/USD", age=None):
     if position_value > 0 and age is not None and age >= HOLD_MAX:
         return {"action": "SELL", "usd": position_value, "why": "Copy rule: 24 hours since the copy, closing it."}
     return {"action": "HOLD", "usd": 0, "why": "Copy rule: waiting for a followed trader."}
+
+
+def confirm(sym, m, price, prices, now):
+    """(ok, why): a long is copied only when the coin's hourly trend is up and its price is at or above today's VWAP.
+    Uses the desk's own 15-minute candles when it has them, else Hyperliquid's hourly ones. Fails closed on Hyperliquid with no data;
+    a desk with no candle history at all (no price feed to judge by) is not filtered."""
+    import guards
+    if m.get("candles"):
+        ok, why = guards.own_strength(sym, m["candles"], price, now)
+        return ok, ("trend up and at or above today's VWAP: " if ok else "") + why
+    if not prices: return True, "no candle history to check"
+    rows = prices.candles(sym, now)
+    done = [c for c in rows if c[0] + 3600 <= now]
+    if len(done) < 6: return False, "not enough hourly history to check the trend"
+    closes = [c[4] for c in done]
+    if not (closes[-1] > closes[-4] and closes[-1] > sum(closes[-6:]) / 6): return False, "the 1-hour trend is not up"
+    day = int(now // 86400)
+    today = [c for c in rows if int(c[0] // 86400) == day and c[5] > 0]
+    vol = sum(c[5] for c in today)
+    if vol <= 0: return False, "no VWAP yet today"
+    vwap = sum((c[2] + c[3] + c[4]) / 3 * c[5] for c in today) / vol
+    if price < vwap: return False, f"price is {price / vwap - 1:+.2%} under today's VWAP"
+    return True, f"1-hour trend up and {price / vwap - 1:+.2%} vs today's VWAP"
+
+
+def paused(desk, now=None):
+    """(True, why) when the last PAUSE_N closed copies on this account won under PAUSE_WIN and lost money net. Open copies still close as usual."""
+    trips = desk.trips_between(0, (now or time.time()) + 1)[-PAUSE_N:]
+    if len(trips) < PAUSE_N: return False, ""
+    rate, net = sum(1 for t in trips if t["pnl"] > 0) / len(trips), sum(t["pnl"] for t in trips)
+    if rate < PAUSE_WIN and net < PAUSE_PNL:
+        return True, f"auto-paused: the last {PAUSE_N} copies won {rate:.0%} and lost ${-net:,.0f}"
+    return False, ""
 
 
 def fund(desk):
@@ -134,6 +169,13 @@ class Copier:
                 px = float(r.get("px") or 0)
                 if px > 0 and m.get("ask") and side == "long" and m["ask"] > px * (1 + LATE):
                     note(f"{label} {verb} on {r['coin']}: not copied, the price is already {m['ask'] / px - 1:.1%} above their fill."); return 0
+                if side == "long":
+                    stop, why = paused(desk, now)
+                    if stop:
+                        note(f"{label} {verb} on {r['coin']}: not copied, copy longs {why}."); return 0
+                    ok, why = confirm(sym, m, m.get("ask") or px, self.prices, now)
+                    if not ok:
+                        note(f"{label} {verb} on {r['coin']}: not copied, {why}."); return 0
                 if self.prices and side == "long":
                     m["hourly"] = self.prices.hourly(sym, now)   # for the volatility stop
                 p = {"action": "BUY", "usd": STAKE, "why": f"Copy rule: {label} {verb} on {r['coin']} (${r['usd']:,.0f})."}

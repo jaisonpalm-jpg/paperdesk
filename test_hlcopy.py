@@ -9,6 +9,10 @@ class FakeHL:
     def __init__(self): self.px, self.calls = {"BTC": 100000.0, "HYPE": 30.0, "@107": 5.0}, []
     def __call__(self, url, body, headers):
         self.calls.append(body)
+        if body.get("type") == "candleSnapshot":          # a steady climb for 30 hours: the hourly trend is up and the price sits above VWAP
+            coin, hr = body["req"]["coin"], int(body["req"]["endTime"] / 1000 // 3600)
+            p = self.px.get(coin, 100.0)
+            return [{"t": (hr - 29 + i) * 3600 * 1000, "o": p, "h": p, "l": p * 0.9, "c": p * (0.9 + 0.1 * i / 29), "v": "10"} for i in range(30)]
         if body.get("dex") == "xyz": return {"xyz:AVGO": 360.0, "ANT": 131.0}
         return dict(self.px)
 

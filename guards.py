@@ -79,7 +79,7 @@ def block_report(log):
     return out
 
 # --- time stop ---
-HOLD = {"crypto": 12 * 3600, "stocks": 24 * 3600, "fx": 24 * 3600}
+HOLD = {"crypto": 6 * 3600, "stocks": 24 * 3600, "fx": 24 * 3600}   # crypto 12h -> 6h on 12/19/2026 (AI team and Setup rule: team-crypto-v2, setup-crypto-v2)
 
 
 def sma(xs, n):

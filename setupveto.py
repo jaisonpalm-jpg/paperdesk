@@ -19,6 +19,7 @@ import time
 
 import setups
 
+RULE_VERSION = {"crypto": "setup-crypto-v2", "stocks": "setup-stocks-v2"}   # v2 (12/19/2026): crypto 6h time stop; every closed trade carries its version
 STAKE = 600.0          # about the team's usual order before its confidence scaling
 RSI_LO, RSI_HI = 40, 60
 VWAP_SLACK = 0.003

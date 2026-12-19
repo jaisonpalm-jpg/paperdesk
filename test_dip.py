@@ -42,10 +42,10 @@ class AgentTests(unittest.TestCase):
         c, t = series(drop=-0.02); t[-1] = t[-2] + 17 * 3600
         self.assertIn("gap is not a dip", self.a(c, 0, "SPY", None, t)["why"]); self.assertEqual(self.a(c, 0, "BTC/USD", None, t)["action"], "BUY")
 
-    def test_sells_on_a_bounce_a_further_drop_or_after_four_hours(self):
+    def test_the_rule_only_sells_on_the_clock_the_desk_owns_the_price_exits(self):
         c, t = series(); e = c[-1]
-        self.assertIn("bounced", self.a(c[:-1] + [e * 1.02], 500, "BTC/USD", 900, t, e)["why"])
-        self.assertIn("kept falling", self.a(c[:-1] + [e * 0.97], 500, "BTC/USD", 900, t, e)["why"])
+        self.assertEqual(self.a(c[:-1] + [e * 1.02], 500, "BTC/USD", 900, t, e)["action"], "HOLD")    # no half-dip bounce exit any more
+        self.assertEqual(self.a(c[:-1] + [e * 0.97], 500, "BTC/USD", 900, t, e)["action"], "HOLD")    # no fixed dip stop either: the volatility stop handles it
         self.assertIn("four hours", self.a(c, 500, "BTC/USD", 4 * 3600, t, e)["why"])
         self.assertEqual(self.a(c, 500, "BTC/USD", 1800, t, e)["action"], "HOLD")
 
@@ -55,12 +55,30 @@ class AgentTests(unittest.TestCase):
 
 
 class DeskTests(unittest.TestCase):
-    def test_the_desk_hands_over_the_entry_price_and_the_rule_takes_its_bounce(self):
+    def make(self):
         d = Desk(":memory:", dip.make_agent(None, lambda: T0), "Dip rule", ["BTC/USD"])
-        c, t = series(drop=-0.015); v = [1000.0] * len(c)
+        d.rule_version = dip.RULE_VERSION; d.put("limits", {"take_arm": dip.ARM, "pullback": dip.PULLBACK})
+        return d
+
+    def test_a_bounce_arms_the_two_percent_take_profit_and_it_sells_on_a_half_percent_pullback(self):
+        d = self.make(); c, t = series(drop=-0.015); v = [1000.0] * len(c)
         d.tick(mkt(c, v, t), now=t[-1] + 60); self.assertGreater(d.qty("BTC/USD"), 0)
-        c.append(c[-1] * 1.02); t.append(t[-1] + 900); v.append(1000.0); d.tick(mkt(c, v, t), now=t[-1] + 60)
-        self.assertEqual(d.qty("BTC/USD"), 0); self.assertIn("bounced", d.recent(1)[0]["why"])
+        self.assertIn("dip-v2", d.db.execute("SELECT notes FROM log WHERE action='BUY'").fetchone()[0])
+        e = c[-1]
+        for k, f in enumerate((1.01, 1.03)):     # +1% does nothing (not armed); +3% arms it
+            c.append(e * f); t.append(t[-1] + 900); v.append(1000.0); d.tick(mkt(c, v, t), now=t[-1] + 60)
+            self.assertGreater(d.qty("BTC/USD"), 0)
+        c.append(e * 1.03 * 0.99); t.append(t[-1] + 900); v.append(1000.0); d.tick(mkt(c, v, t), now=t[-1] + 60)
+        self.assertEqual(d.qty("BTC/USD"), 0); self.assertIn("Take profit", d.recent(1)[0]["why"])
+
+    def test_it_sells_at_todays_vwap_when_that_is_above_the_arm_level(self):
+        d = self.make(); d.vwap_exit = True; c, t = series(drop=-0.015); v = [1000.0] * len(c)
+        d.tick(mkt(c, v, t), now=t[-1] + 60)
+        m = d.markets["BTC/USD"]; lv = d.levels("BTC/USD")
+        x = lv["arm"] * 1.01; m["candles"] = [[t[-1], x, x, x, x, 5.0]]       # today's VWAP sits a little above the arm level
+        m = dict(m, bid=lv["arm"] * 1.02, ask=lv["arm"] * 1.0205, time=t[-1] + 60)
+        self.assertTrue(d.at_vwap("BTC/USD", m, t[-1] + 60))
+        m2 = dict(m, bid=lv["arm"] * 1.005, ask=lv["arm"] * 1.0055); self.assertFalse(d.at_vwap("BTC/USD", m2, t[-1] + 60))
 
 
 class BoardTests(unittest.TestCase):

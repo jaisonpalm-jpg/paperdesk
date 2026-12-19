@@ -38,6 +38,18 @@ class Mids:
             self.log(f"Hyperliquid candles problem: {sym}: {type(e).__name__} {e}")
             return []
 
+    def candles(self, sym, now=None, hours=30):
+        """1-hour candles [t, open, high, low, close, volume] (t in seconds), oldest first, the hour still forming included. [] when there are none.
+        For the copy rule's trend and VWAP check."""
+        now = now or self.now()
+        try:
+            rows = self.get_json(URL, {"type": "candleSnapshot", "req": {"coin": coin_of(sym), "interval": "1h",
+                                                                         "startTime": int(now - hours * 3600) * 1000, "endTime": int(now) * 1000}}, None) or []
+            return [[int(r["t"]) / 1000, float(r["o"]), float(r["h"]), float(r["l"]), float(r["c"]), float(r.get("v") or 0)] for r in rows if isinstance(r, dict)]
+        except Exception as e:
+            self.log(f"Hyperliquid candles problem: {sym}: {type(e).__name__} {e}")
+            return []
+
     def want(self, coin):
         """Remember a separate exchange a followed trader uses (the part before ':'), so its prices are fetched too."""
         if ":" in coin: self.dexes.add(coin.split(":", 1)[0])
