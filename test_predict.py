@@ -168,7 +168,7 @@ class ServiceTests(unittest.TestCase):
 
 class EstimateTests(unittest.TestCase):
     def setUp(self):
-        self.t = [NOW]; self.say = ['{"probability": 0.62, "confidence": "medium", "reason": "Base rates favour yes."}']; self.seen = []
+        self.t = [NOW]; self.say = ['{"probability": 0.62, "confidence": "medium", "reason": "Base rates favour yes.", "cited": "Fed holds rates (Reuters, 2026-12-14 14:00 UTC)"}']; self.seen = []
         def call(url, body, headers):
             self.seen.append(body["messages"])
             r = self.say[0]
@@ -202,11 +202,11 @@ class EstimateTests(unittest.TestCase):
 
     def test_parse_suggests_a_side_only_with_real_edge_and_confidence(self):
         m = mk(1, 0.40)
-        good = Predict.parse_estimate('Sure: {"probability": 0.62, "confidence": "medium", "reason": "<i>base rates</i>"}', m, NOW)
+        good = Predict.parse_estimate('Sure: {"probability": 0.62, "confidence": "medium", "reason": "<i>base rates</i>", "cited": "Jobs report beat forecasts (AP, 2026-12-14 13:30 UTC)"}', m, NOW)
         self.assertEqual((good["p"], good["side"], good["reason"]), (0.62, "YES", "ibase rates/i")); self.assertAlmostEqual(good["edge"], 0.22)
-        self.assertEqual(Predict.parse_estimate('{"probability": 20, "confidence": "high", "reason": "x"}', m, NOW)["side"], "NO")      # 20 means 20%
-        self.assertIsNone(Predict.parse_estimate('{"probability": 0.45, "confidence": "high", "reason": "x"}', m, NOW)["side"])         # inside the 10 point band
-        self.assertIsNone(Predict.parse_estimate('{"probability": 0.9, "confidence": "low", "reason": "x"}', m, NOW)["side"])           # low confidence never suggests
+        self.assertEqual(Predict.parse_estimate('{"probability": 20, "confidence": "high", "reason": "x", "cited": "CPI release (BLS, 2026-12-14 13:30 UTC)"}', m, NOW)["side"], "NO")      # 20 means 20%
+        self.assertIsNone(Predict.parse_estimate('{"probability": 0.45, "confidence": "high", "reason": "x", "cited": "CPI release (BLS, 2026-12-14 13:30 UTC)"}', m, NOW)["side"])         # inside the 10 point band
+        self.assertIsNone(Predict.parse_estimate('{"probability": 0.9, "confidence": "low", "reason": "x", "cited": "CPI release (BLS, 2026-12-14 13:30 UTC)"}', m, NOW)["side"])           # low confidence never suggests
         self.assertEqual(Predict.parse_estimate('{"probability": 0.9, "confidence": "certain"}', m, NOW)["conf"], "low")
         for bad in ("no json", '{"probability": "x"}', '{"probability": 700}', "{"):
             self.assertIsNone(Predict.parse_estimate(bad, m, NOW), bad)
@@ -255,7 +255,7 @@ class RecordTests(EstimateTests):
         self.p = Predict(Book(":memory:"), lambda url, *a, **k: self.feed, self.team, now=lambda: self.t[0], log=lambda *a, **k: None); self.p.tick()
 
     def test_only_the_first_estimate_of_a_market_is_scored(self):
-        self.p.act({"a": "ask", "id": "1"}); self.t[0] += 2000; self.say[0] = '{"probability": 0.10, "confidence": "high", "reason": "x"}'; self.p.act({"a": "ask", "id": "1"})
+        self.p.act({"a": "ask", "id": "1"}); self.t[0] += 2000; self.say[0] = '{"probability": 0.10, "confidence": "high", "reason": "x", "cited": "CPI release (BLS, 2026-12-14 13:30 UTC)"}'; self.p.act({"a": "ask", "id": "1"})
         fc = self.p.book.get("forecasts", {}); self.assertEqual((len(fc), fc["1"]["p"], fc["1"]["yes"]), (1, 0.62, 0.40))
 
     def test_resolved_markets_are_scored_against_the_market_price(self):

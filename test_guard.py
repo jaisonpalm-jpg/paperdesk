@@ -115,14 +115,14 @@ class BrierTests(unittest.TestCase):
 
 
 class PauseTests(BookBase, unittest.TestCase):
-    def add(self, n, p_model, p_market, win_every, base=3 * 86400, pad=True):
+    def add(self, n, p_model, p_market, win_every, base=3 * 86400, pad=True, version="crypto-v2"):
         log = self.p.book.get("rulelog", {})
-        if pad: self.add(12, 0.5, 0.5, 1, base=5 * 86400, pad=False)                 # a long, fine record behind it: the older pause rules only look at short or same-day trouble
+        if pad: self.add(12, 0.5, 0.5, 1, base=5 * 86400, pad=False, version=version)                 # a long, fine record behind it: the older pause rules only look at short or same-day trouble
         for i in range(n):
             won = i % win_every == 0
             cur = self.p.book.db.execute("INSERT INTO bets (market, question, side, shares, cost, entry, opened, end, status, closed, payout, why, url) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
                                          (f"K:KXBTC15M-X-{i}", "q", "YES", 50.0, 25.0, 0.5, NOW - 5000 + i, NOW - 4000 + i, "won" if won else "lost", NOW - base + i, 50.0 if won else 0.0, "Rule: x", ""))
-            log[str(cur.lastrowid)] = {"fair": p_model, "p_model": p_model, "p_market": p_market, "edge": 0.1, "left": 600}
+            log[str(cur.lastrowid)] = {"fair": p_model, "p_model": p_model, "p_market": p_market, "edge": 0.1, "left": 600, **({"rule_version": version} if version else {})}
         self.p.book.db.commit(); self.p.book.put("rulelog", log)
 
     def test_twenty_overconfident_bets_pause_the_rule_and_a_switch_back_on_starts_fresh(self):
@@ -136,6 +136,23 @@ class PauseTests(BookBase, unittest.TestCase):
         self.add(20, 0.5, 0.5, 2)
         self.assertFalse(self.p.check_pause("crypto", "rule", "Rule", self.p.rule_state(), NOW)); self.assertEqual(self.p.rule_record("Rule")["brier"]["n"], 20)
         self.p.book.db.execute("DELETE FROM bets"); self.add(9, 0.5, 0.5, 2, pad=False); self.assertIsNone(self.p.rule_record("Rule")["brier"])
+
+    def test_older_bets_count_as_version_one_and_stay_out_of_the_current_scores(self):
+        self.add(20, 0.95, 0.4, 4, version=None)                      # placed before bets were stamped
+        self.assertFalse(self.p.check_pause("crypto", "rule", "Rule", self.p.rule_state(), NOW))
+        r = self.p.rule_record("Rule"); self.assertEqual(set(r["versions"]), {"crypto-v1"}); self.assertIsNone(r["brier"])
+        self.add(12, 0.6, 0.5, 1, pad=False)
+        r = self.p.rule_record("Rule"); self.assertEqual(r["versions"]["crypto-v2"]["n"], 12); self.assertEqual(r["versions"]["crypto-v1"]["n"], 32)
+        self.assertEqual({t["rule_version"] for t in self.p.trades("crypto")}, {"crypto-v1", "crypto-v2"})
+
+
+class ReviewStatsTests(unittest.TestCase):
+    def test_the_review_text_carries_brier_spread_expiry_and_stacking(self):
+        import tuning
+        rows = [row(i % 3 == 0, 0.7, 0.55, closed=i, cost=25.0, price=0.55, edge=0.12, left=300 + 60 * i, spread_at_entry=0.02 + 0.01 * (i % 3), event=f"BTC|{i // 2}") for i in range(12)]
+        text = tuning.stats(rows)
+        for want in ("Overall Brier score", "the market's own price at entry", "Average order-book spread at entry", "Same-event stacking: 6 of 6 events had more than one bet", "time to expiry", "Brier rule"): self.assertIn(want, text)
+        self.assertIn("structural leak", tuning.REVIEW)
 
 
 if __name__ == "__main__": unittest.main()

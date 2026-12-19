@@ -219,7 +219,7 @@ class EconomyTests(RigBase, unittest.TestCase):
         from test_agents import Team, ENV
         def call(url, body, headers):
             self.asked.append(body["messages"][1]["content"]); self.systems.append(body["messages"][0]["content"])
-            return {"choices": [{"message": {"content": '{"probability": 0.97, "confidence": "medium", "reason": "Held at the last two meetings."}'}}], "usage": {"prompt_tokens": 100, "completion_tokens": 30}}
+            return {"choices": [{"message": {"content": '{"probability": 0.97, "confidence": "medium", "reason": "Held at the last two meetings.", "cited": "Fed statement (Fed, 2026-12-14 19:00 UTC)"}'}}], "usage": {"prompt_tokens": 100, "completion_tokens": 30}}
         self.p.team = Team(":memory:", call, dict(ENV), lambda c, h: {"action": "HOLD", "usd": 0, "why": "-"}, None)
         self.p.quick_tick()
 
@@ -262,3 +262,31 @@ class MinuteClosesTests(unittest.TestCase):
             self.assertIn("timeframe=1Min", seen[0]); self.assertIn("feed=iex", seen[0])
         finally:
             desk.stock_keys, desk.get_json = keys, gj; os.environ.clear(); os.environ.update(old)
+
+
+class MacroVetoTests(VetoTests):
+    """The same stand-aside check for Forex and TSA, with each rule's own headlines and its own numbers on the card."""
+    test_it_is_off_until_switched_on_and_needs_a_model = test_a_news_shock_makes_the_rule_stand_aside_once_and_logs_why = None
+    test_no_veto_means_the_bet_goes_ahead_and_so_does_a_bet_with_no_headlines_or_a_failed_call = test_skipped_bets_are_followed_to_their_result_so_the_veto_can_be_judged = None
+
+    def test_forex_and_tsa_ask_with_their_own_prompts_and_keep_separate_books(self):
+        import predict
+        m = {"id": "K:KXEURUSD-X", "asset": "EUR/USD", "end": NOW + 3600}
+        seen = []
+        self.p.team.news = lambda sym, now=None: [f"ECB holds rates, Lagarde presser at 2 pm ({sym})", "Local bakery opens"]
+        self.assertFalse(self.p.veto_macro(m, "YES", 0.4, "fx", NOW))                           # switched off: never asks
+        self.p.act({"a": "veto_on", "on": True})
+        self.assertTrue(self.p.veto_macro(m, "YES", 0.4, "fx", NOW))
+        self.assertIn("ECB holds rates", self.asked[0]); self.assertNotIn("bakery", self.asked[0])    # only macro headlines go to the forex check
+        t = {"id": "K:KXTSAW-X", "asset": "TSA", "end": NOW + 3600}
+        self.assertTrue(self.p.veto_macro(t, "NO", 0.4, "tsa", NOW)); self.assertEqual(len(self.asked), 2)
+        by = self.p.snapshot()["veto"]["by"]
+        self.assertEqual((by["fx"]["n"], by["tsa"]["n"], by["crypto"]["n"], by["stocks"]["n"]), (1, 1, 0, 0))
+        self.p.team.news = lambda sym, now=None: []
+        self.assertFalse(self.p.veto_macro({**m, "id": "K:other", "asset": "USD/JPY"}, "YES", 0.4, "fx", NOW))      # no headlines: no veto
+        self.verdict[0] = "boom"; self.p.veto_cache.clear(); self.p.team.news = lambda sym, now=None: ["ECB decision today"]
+        self.assertFalse(self.p.veto_macro({**m, "id": "K:another", "asset": "USD/JPY"}, "YES", 0.4, "fx", NOW))   # a failed call never blocks
+
+    def test_a_vetoed_bet_is_logged_and_scored_with_net_saved(self):
+        self.p.book.put("vetoes", [{"t": NOW, "kind": "fx", "id": "K:a", "side": "YES", "paid": 0.4, "end": NOW, "reason": "ECB", "won": False, "pnl": -25.0}, {"t": NOW, "kind": "fx", "id": "K:b", "side": "NO", "paid": 0.4, "end": NOW, "reason": "ECB", "won": True, "pnl": 12.0}])
+        fx = self.p.veto_status()["by"]["fx"]; self.assertEqual((fx["n"], fx["resolved"], fx["would_win"], fx["net_saved"]), (2, 2, 1, 13.0))

@@ -680,7 +680,7 @@ function predWords(o){return o.error||(o.verdict==='Filled on paper'?(o.payout!=
 function predBuy(m,side,label,sfx=''){
   const b=el('button',label,'btn');b.style.minHeight='36px';b.id='pb'+m.id+side+sfx;
   arm(b,async()=>{const stake=Number($('prstake').value);if(!(stake>=1)){set('prmsg','Enter a stake of at least $1.');return}
-    set('prmsg','Sending…');const o=await predPost({a:'buy',id:m.id,side,stake});if(o.verdict==='Filled on paper')o.side=side;set('prmsg',predWords(o));loadPredict()});return b}
+    set('prmsg','Sending…');const o=await predPost({a:'buy',id:m.id,side,stake,team:sfx==='t'});if(o.verdict==='Filled on paper')o.side=side;set('prmsg',predWords(o));loadPredict()});return b}
 
 // --- prediction odds chart ---
 const predOpen=new Map(),predPts={};   // market id -> chosen range; "id|range" -> points
@@ -763,8 +763,8 @@ function renderRule(d){
       el('div',rows.length?(ps.ok?'':'Out of date. ')+'Context only: no rule or bet uses this. The team sees it as one line when it weighs a crypto trade. Normal funding is about +11% a year; a high number means many traders are leaning long. The 1h and 24h changes fill in as the app collects history. Data: Hyperliquid public feed.':'Not loaded yet'+(ps.error?' ('+ps.error+')':'')+'.','small mute'))}
   {const e=d.edgecap,box=$('predecap');box.style.display=e&&predGroup==='crypto'?'':'none';
     if(e){const money=x=>(x>=0?'+':'−')+usd(Math.abs(x));box.textContent=`Edge cap: the crypto rule skips any bet whose edge is over ${Math.round(e.cap*100)}%, because in its record those bets won far less often than it said. `+(e.n?`${e.n} skipped so far`+(e.resolved?`; of ${e.resolved} settled, ${e.would_win} would have won (the rule said about ${Math.round(e.said*100)}%), for ${money(e.would_pnl)} in total. A minus means the cap saved money.`:'; none settled yet.'):'None skipped yet.')}}
-  const vv=d.veto,vbox=$('predveto');vbox.style.display=vv&&(predGroup==='crypto'||predGroup==='stocks')?'':'none';
-  if(vv){const money=x=>(x>=0?'+':'−')+usd(Math.abs(x)),t=el('div','News veto '+(vv.on?'on':'off')+'. Before a crypto or stock bet, if there are headlines from the last 2 hours, the team is asked whether news could make the price jump or drop sharply. If so, the rule stands aside. The team never picks a direction and never starts a bet. '+(vv.n?vv.n+' skipped so far'+(vv.resolved?'; of '+vv.resolved+' that have settled, '+vv.would_win+' would have won, and the bets would have made '+money(vv.would_pnl)+' in total (a minus means the veto saved money)':'')+'. Last reason: '+vv.last+'. ':'None skipped yet. '),'small'),
+  const vv=d.veto,vbox=$('predveto');vbox.style.display=vv&&['crypto','stocks','forex','weekly'].includes(predGroup)?'':'none';
+  if(vv){const money=x=>(x>=0?'+':'−')+usd(Math.abs(x)),t=el('div','News veto '+(vv.on?'on':'off')+'. Before a crypto, stock, forex or TSA bet, if there are recent headlines (asset news for crypto and stocks, central-bank and macro news for forex, air-travel news for TSA), the team is asked whether a concrete event could make the rule math stale. If so, the rule stands aside. The team never picks a direction and never starts a bet. '+(vv.n?vv.n+' skipped so far'+(vv.resolved?'; of '+vv.resolved+' that have settled, '+vv.would_win+' would have won, and the bets would have made '+money(vv.would_pnl)+' in total (a minus means the veto saved money)':'')+'. Last reason: '+vv.last+'. ':'None skipped yet. '),'small'),
     b=el('button',vv.on?'News veto off':'News veto on','btn');b.style.minHeight='36px';b.disabled=!vv.on&&!vv.ready;
     b.onclick=async()=>{const o=await predPost({a:'veto_on',on:!vv.on});set('prmsg',o.error||'');loadPredict()};
     vbox.replaceChildren(t,b);if(!vv.ready&&!vv.on)vbox.append(el('div','Connect an AI model and turn the Desk Lead on in Agents to use this.','small mute'))}
@@ -801,8 +801,11 @@ function ruleNotes(d){
   [['predruletext',d.rule,'Rule'],['predwxtext',d.weather,'Weather'],['predstext',d.stocks,'Index'],['predtsatext',d.tsa,'TSA:'],['predfxtext',d.fx,'FX:']].forEach(([id,x,label])=>{
     const e=$(id);if(!e||!x)return;const rec=x.record||{},b=rec.brier,sk=g[label]||{},bits=[];
     if(b&&b.n>=10&&b.market!=null)bits.push('Calibration over '+b.n+' settled bets (Brier, lower is better): the rule '+b.rule.toFixed(3)+', the market '+b.market.toFixed(3)+(b.rule<b.market?', ahead of the market.':', not better than the market.'));
+    const vs=Object.entries(rec.versions||{});if(vs.length>1)bits.push('By rule version: '+vs.map(([k,x])=>k+' '+x.n+' settled, '+x.won+' won, '+(x.pnl>=0?'+':'−')+usd(Math.abs(x.pnl))).join('; ')+'. Calibration and the circuit breaker count only the current version.');
     const wide=sk.spread||0,thin=(sk.depth||0)+(sk.empty||0);
     if(wide+thin)bits.push('Order-book guard passed over '+(wide+thin)+' bet'+(wide+thin===1?'':'s')+' since the last restart ('+wide+' wide spread, '+thin+' thin book).');
+    const vz=(d.veto&&d.veto.by||{})[{Rule:'crypto',Index:'stocks','FX:':'fx','TSA:':'tsa'}[label]];
+    if(vz&&vz.n)bits.push('News veto skipped '+vz.n+' bet'+(vz.n===1?'':'s')+(vz.resolved?'; of '+vz.resolved+' settled, '+vz.would_win+' would have won, net '+(vz.net_saved>=0?'saved ':'cost ')+usd(Math.abs(vz.net_saved))+'.':'.'));
     if(sk.feed)bits.push(sk.feed+' bet'+(sk.feed===1?'':'s')+' used the quoted price because the order book could not be read.');
     if(bits.length)e.textContent+=' '+bits.join(' ')})}
 function renderScan(d){
@@ -875,14 +878,14 @@ function renderPredict(){
       const pay=el('div',null,'small predpay');pay.dataset.y=m.ask;pay.dataset.n=1-m.bid;if(qk)pay.dataset.q='1';box.append(pay);
       const act=el('div',null,'predactions'),odds=oddsPanel(m);
       act.append(predBuy(m,'YES','Buy YES '+cents(m.ask)),predBuy(m,'NO','Buy NO '+cents(1-m.bid)));
-      if(m.est&&m.est.side)act.append(predBuy(m,m.est.side,'Team: '+m.est.side,'t'));
+      if(m.est&&m.est.side&&d.team_gate&&d.team_gate.open)act.append(predBuy(m,m.est.side,'Team: '+m.est.side,'t'));
       if(qk&&(gOf(m)==='temp'||gOf(m)==='stocks')){box.append(act);return box}
       if(qk&&gOf(m)==='crypto'){const q=quickPanel(m);act.append(q.btn);box.append(act,q.box);return box}
       const ask=el('button',m.est?'Re-ask':'Ask','btn');ask.style.minHeight='36px';ask.disabled=!d.team_ready;if(!d.team_ready)ask.title='Connect an AI model and turn on the Desk Lead in Agents';
       ask.onclick=async()=>{ask.disabled=true;ask.textContent='Asking…';set('prmsg','Asking the team… this takes a few seconds.');const o=await predPost({a:'ask',id:m.id});set('prmsg',o.error||(o.cached?'Showing the estimate from a few minutes ago.':''));loadPredict()};
       act.append(ask);if(!qk)act.append(odds.btn);box.append(act);if(!qk)box.append(odds.box);
       if(m.est){const e=m.est,line=el('div',null,'small');line.append(el('b',`Team: ${Math.round(e.p*100)}% yes (${e.conf} confidence)`),document.createTextNode(` vs market ${Math.round(m.yes*100)}%. ${e.reason}`));box.append(line);
-        if(!e.side)line.append(document.createTextNode(e.conf==='low'?' Low confidence, so no bet is suggested.':' Within 10 points of the market, so no bet is suggested.'))}
+        if(!e.side)line.append(document.createTextNode(e.conf==='low'?' Low confidence, so no bet is suggested.':' Within 10 points of the market, so no bet is suggested.'));else if(d.team_gate&&!d.team_gate.open)line.append(document.createTextNode(' The team can only suggest bets after '+d.team_gate.need+' resolved estimates with a better Brier score than the market ('+d.team_gate.n+' resolved; team '+(d.team_gate.team_brier??'–')+' vs market '+(d.team_gate.market_brier??'–')+').'));if(e.cited)line.append(document.createTextNode(' Cited: '+e.cited))}
       return box}):[el('div',qk?(predGroup==='crypto'&&d.quick_error?d.quick_error:none[predGroup]):(d.error||'Loading the markets…'),'small mute')]));updatePay();
 }
 async function loadPredict(){try{const r=await fetch('api/predict');if(!r.ok)throw 0;predData=await r.json();renderPredict()}catch(e){set('predwarn','Could not load predictions.')}}
