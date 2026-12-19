@@ -123,3 +123,26 @@ class DayHighWordsTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AuditTests(unittest.TestCase):
+    """The probability model never puts any chance below the high already recorded, and sources are not 'apart' just because the day's peak is behind us."""
+    def test_no_probability_below_the_recorded_high_in_any_part_of_the_model(self):
+        import random
+        rnd = random.Random(7)
+        for _ in range(400):
+            mu, sg, fl = rnd.uniform(20, 95), rnd.uniform(0.5, 3.5), rnd.randint(15, 100)
+            for d in (weather.distribution(mu, sg, fl), weather.mixture([mu + rnd.uniform(-5, 5) for _ in range(12)], rnd.uniform(0.4, 2), fl)):
+                self.assertTrue(d and min(d) >= fl and abs(sum(d.values()) - 1) < 1e-6)
+            both = weather.blend(weather.distribution(mu, sg, fl), weather.distribution(mu + 3, sg, fl), 0.3)
+            self.assertGreaterEqual(min(both), fl); self.assertAlmostEqual(sum(both.values()), 1.0, 6)
+
+    def test_an_evening_forecast_far_below_the_high_so_far_pins_the_answer_and_is_not_a_spread(self):
+        w = weather.NYTemp(with_vc(api({14: 52, 15: 50}, [(10, 60), (12, 70), (13, 66)]), 70.0)); w.refresh_vc(NOW)
+        e = w.expected(NOW)
+        self.assertEqual(round(e["seen"]), 70); self.assertGreaterEqual(min(e["dist"]), 70); self.assertGreater(weather.bucket_prob(e["dist"], 70, 70), 0.9)
+        self.assertEqual(e["spread"], 0.0)
+
+    def test_sources_that_differ_about_a_high_still_to_come_do_count(self):
+        w = weather.NYTemp(with_vc(api({14: 46, 15: 44}, [(9, 38), (13, 42)]), 41.0)); w.refresh_vc(NOW)
+        self.assertGreater(w.expected(NOW)["spread"], 3.0)

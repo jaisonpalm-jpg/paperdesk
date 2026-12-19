@@ -260,6 +260,7 @@ class CityTemp:
                 comps.append(("vc", v, VC_WEIGHT / (1 - VC_WEIGHT) * sum(x[2] for x in comps), vst))     # a third of the whole, as before any record
                 vc = {"high": self.vc[1], "centre": centre}
         spread = max(raw.values()) - min(raw.values()) if len(raw) >= 2 else 0.0      # as each source published it, before any lean is corrected
+        if seen is not None and raw and seen >= max(raw.values()) - 0.5: spread = 0.0   # the record already tops every source: they only differ about hours that no longer matter (a rest-of-day forecast is far below the high so far)
         if card and raw: card.forecast(self.key, date, raw, lt.hour)
         scored = [x for x in comps if x[3]]
         if len(scored) == len(comps) and len(comps) > 1:         # every source has a record here: weight by accuracy, drop the clearly worse
